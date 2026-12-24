@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 0
       - name: Apply v0.0.5 patch
         run: |
-          sed -i 's/+9efv81ct/+9edv81ct/' .github/v005/v2/c13
+          sed -i 's/+9edv81ct/+9efv81ct/' .github/v005/v2/c13
           cat .github/v005/v2/c* | tr -d '\n' | base64 -d | gunzip > /tmp/v005.patch
           git apply --index /tmp/v005.patch
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.0.5: live tools, neutral owner name, short prompt, persistent decisions, read/edit tools, honest hands"
