@@ -52,6 +52,9 @@ impl BrowserDriver for WebviewDriver {
     fn open(&mut self, _url: &str) -> Result<String, String> {
         Err(PLATFORM_REASON.to_string())
     }
+    fn open_local(&mut self, _path: &std::path::Path) -> Result<String, String> {
+        Err(PLATFORM_REASON.to_string())
+    }
     fn page_text(&mut self) -> Result<String, String> {
         Err(PLATFORM_REASON.to_string())
     }
@@ -481,6 +484,16 @@ impl BrowserDriver for WebviewDriver {
         // The page may have redirected to another host: check where it landed.
         roster_core::playbooks::check_navigation_url(&final_url, &self.allowed)
             .map_err(|e| format!("The page went somewhere not allowed: {e}"))
+    }
+
+    fn open_local(&mut self, path: &std::path::Path) -> Result<String, String> {
+        // The caller checked the canonical path stays inside the hand folder.
+        let clean = path
+            .canonicalize()
+            .map_err(|e| format!("Could not open the local page: {e}"))?;
+        let url = tauri::Url::from_file_path(&clean)
+            .map_err(|_| "Could not turn the local page path into a file URL.".to_string())?;
+        win::open_url(&self.app, &self.cancel, url.as_str())
     }
 
     fn page_text(&mut self) -> Result<String, String> {

@@ -12,6 +12,7 @@ import type {
   PlaybookRun,
   PlaybookStep,
   SettingsInput,
+  StartFreshResult,
   TestResult,
   UpdateInfo,
 } from '../types';
@@ -47,6 +48,8 @@ export interface RosterApi {
   editRule(id: number, text: string): Promise<CompanyState>;
   deleteRule(id: number): Promise<CompanyState>;
   saveSettings(input: SettingsInput): Promise<CompanyState>;
+  startFresh(confirm: string): Promise<StartFreshResult>;
+  allowPageSite(handId: number, channel: string, url: string): Promise<CompanyState>;
   testProvider(input: SettingsInput): Promise<TestResult>;
   checkUpdate(): Promise<UpdateInfo>;
   downloadUpdate(url: string): Promise<string>;
@@ -113,6 +116,8 @@ const tauriApi: RosterApi = {
     }
     return next;
   },
+  startFresh: (confirm) => invoke<StartFreshResult>('start_fresh', { confirm }),
+  allowPageSite: (handId, channel, url) => invoke<CompanyState>('allow_page_site', { handId, channel, url }),
   testProvider: (input) => invoke<TestResult>('test_provider', { input }),
   checkUpdate: () => invoke<UpdateInfo>('check_update'),
   downloadUpdate: (url) => invoke<string>('download_update', { url }),

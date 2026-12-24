@@ -11,7 +11,7 @@ pub struct PositionDef {
     pub signoff: &'static [&'static str],
 }
 
-pub const ALL_TOOLS: [&str; 46] = [
+pub const ALL_TOOLS: [&str; 54] = [
     "add_job",
     "move_job",
     "assign_job",
@@ -58,6 +58,14 @@ pub const ALL_TOOLS: [&str; 46] = [
     "save_order",
     "save_schedule",
     "set_blocker",
+    "my_machine",
+    "list_my_files",
+    "read_my_file",
+    "write_my_file",
+    "edit_my_file",
+    "run_command",
+    "open_page",
+    "read_page",
 ];
 
 /// The role that owns a record tool, or None for a shared tool.

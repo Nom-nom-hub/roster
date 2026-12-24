@@ -124,6 +124,7 @@ export interface MachineView {
   bytes: number;
   browserState: string;
   error?: string | null;
+  fileList?: MachineFile[];
 }
 
 export interface MachineFile {
@@ -564,6 +565,11 @@ export interface TestResult {
   latencyMs: number;
 }
 
+export interface StartFreshResult {
+  backupPath: string;
+  state: CompanyState;
+}
+
 export interface UpdateInfo {
   status: 'current' | 'available' | 'none' | 'error';
   currentVersion: string;
@@ -599,7 +605,17 @@ export type ChatEvent =
   | { type: 'refresh' }
   | { type: 'stopped'; requestId: string }
   | { type: 'error'; requestId: string; message: string }
-  | { type: 'done'; requestId: string };
+  | { type: 'done'; requestId: string }
+  | { type: 'siteRequest'; requestId: string; handId: number; handName: string; host: string; url: string; channel: string };
+
+export interface SiteRequest {
+  requestId: string;
+  handId: number;
+  handName: string;
+  host: string;
+  url: string;
+  channel: string;
+}
 
 export interface Draft {
   requestId: string;

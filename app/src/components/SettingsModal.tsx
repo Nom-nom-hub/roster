@@ -33,6 +33,31 @@ export function SettingsModal({
   const [siteInput, setSiteInput] = useState('');
   const [siteError, setSiteError] = useState<string | null>(null);
   const [siteBusy, setSiteBusy] = useState(false);
+  const [freshConfirm, setFreshConfirm] = useState('');
+  const [freshBusy, setFreshBusy] = useState(false);
+  const [freshError, setFreshError] = useState<string | null>(null);
+  const [freshBackup, setFreshBackup] = useState<string | null>(null);
+
+  const startFresh = async () => {
+    if (freshBusy) return;
+    if (freshConfirm.trim().toLowerCase() !== 'start fresh') {
+      setFreshError('Type start fresh to confirm.');
+      return;
+    }
+    setFreshBusy(true);
+    setFreshError(null);
+    try {
+      const result = await api.startFresh(freshConfirm);
+      onState(result.state);
+      setFreshBackup(result.backupPath);
+      setFreshConfirm('');
+      notify('ok', `Started fresh. Backup saved at ${result.backupPath}`);
+    } catch (err) {
+      setFreshError(String(err));
+    } finally {
+      setFreshBusy(false);
+    }
+  };
 
   const addSite = async () => {
     if (siteBusy) return;
@@ -292,6 +317,44 @@ export function SettingsModal({
           </div>
           {siteError ? (
             <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {siteError}</p>
+          ) : null}
+        </div>
+
+        <div className="settings__fresh">
+          <div className="settings__allow-head">
+            <strong>Start fresh</strong>
+            <span className="mini-pill">Keeps your model settings</span>
+          </div>
+          <p className="field__help">
+            Clears hands, jobs, chats, messages, records, machines and runs, approvals, audit history and incidents. Keeps the company name and your base URL, model, key, spend cap and prices exactly as they are. A backup file is written in the company folder first, and nothing is cleared unless that backup exists.
+          </p>
+          <div className="allow-add">
+            <input
+              className="field__input"
+              value={freshConfirm}
+              onChange={(e) => { setFreshConfirm(e.target.value); setFreshError(null); }}
+              placeholder="Type start fresh"
+              aria-label="Type start fresh to confirm"
+              spellCheck={false}
+              autoComplete="off"
+              disabled={freshBusy}
+            />
+            <button
+              type="button"
+              className="btn btn--ghost btn--small machine-confirm__danger"
+              disabled={freshBusy || freshConfirm.trim().toLowerCase() !== 'start fresh'}
+              onClick={() => void startFresh()}
+            >
+              <Icon name="trash" size={12} /> {freshBusy ? 'Starting fresh…' : 'Start fresh'}
+            </button>
+          </div>
+          {freshError ? (
+            <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {freshError}</p>
+          ) : null}
+          {freshBackup ? (
+            <p className="form-note fresh-backup" role="status">
+              <Icon name="check" size={14} /> Started fresh. Backup saved at <code>{freshBackup}</code>
+            </p>
           ) : null}
         </div>
 

@@ -168,7 +168,7 @@ fn prompt_forbids_salary_and_human_recruiting_words_and_teaches_team_talk() {
     assert!(prompt.contains("Roster desktop app"));
     assert!(prompt.contains("You report to the owner."));
     // No invented services or channels, no human recruiting.
-    assert!(prompt.contains("You have no internet, no email, no phone and no ability to recruit humans."));
+    assert!(prompt.contains("You have your own machine with a browser for pages the owner allows; you have no email, no phone and no ability to recruit humans."));
     assert!(prompt.contains("Never invent a service, recipient, number or website."));
     assert!(prompt.contains("A bot is a bot here, never a human hire."));
     // Team talk in # general.

@@ -194,6 +194,31 @@ export function Machines({
               )}
 
               {m.hasMachine && m.exists ? (
+                <div className="machine-files" aria-label={`Files on ${hand.name}'s machine`}>
+                  <div className="machine-files__head">
+                    <span>Files on this machine</span>
+                    <span>{m.files === 0 ? 'Empty' : `${m.files} ${m.files === 1 ? 'file' : 'files'}`}</span>
+                  </div>
+                  {(m.fileList ?? []).length === 0 ? (
+                    <p className="machine-files__empty">No files yet. Files a hand writes or saves in chat appear here.</p>
+                  ) : (
+                    <ul className="machine-files__list">
+                      {(m.fileList ?? []).map((f) => (
+                        <li key={f.name}>
+                          <code title={f.name}>{f.name}</code>
+                          <span>{formatBytes(f.size)}</span>
+                          <time dateTime={new Date(f.modifiedAt).toISOString()}>{formatWhen(f.modifiedAt)}</time>
+                        </li>
+                      ))}
+                      {m.files > (m.fileList ?? []).length ? (
+                        <li className="machine-files__more">+{m.files - (m.fileList ?? []).length} more on disk; use Open folder or Inspect.</li>
+                      ) : null}
+                    </ul>
+                  )}
+                </div>
+              ) : null}
+
+              {m.hasMachine && m.exists ? (
                 <p className="machine-path" title={m.path}>{m.path}</p>
               ) : null}
 

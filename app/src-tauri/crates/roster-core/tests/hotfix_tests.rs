@@ -140,7 +140,10 @@ fn system_prompt_states_bot_in_roster_identity_tools_and_act_first_rules() {
     assert!(prompt.contains("You report to the owner."));
     assert!(prompt.contains("You live in this app"));
     // No invented services or channels.
-    assert!(prompt.contains("You have no internet, no email, no phone and no ability to recruit humans."));
+    assert!(prompt.contains("You have your own machine with a browser for pages the owner allows; you have no email, no phone and no ability to recruit humans."));
+    assert!(prompt.contains("Your machine: you work on your own machine, folder"));
+    assert!(prompt.contains("You can open pages, read and write files and run commands there."));
+    assert!(prompt.contains("Answer about your own abilities from your live tool list"));
     assert!(prompt.contains("Never invent a service, recipient, number or website."));
     assert!(prompt.contains("A bot is a bot here, never a human hire."));
     // Real tools, including the hiring and new read/edit tools.

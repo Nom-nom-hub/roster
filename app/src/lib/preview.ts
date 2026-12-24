@@ -34,6 +34,7 @@ import type {
   PositionView,
   Settings,
   SettingsInput,
+  StartFreshResult,
   TestResult,
   Tone,
   UpdateInfo,
@@ -80,7 +81,7 @@ function virtualFolder(companyName: string, handName: string): string {
   return `${slugify(companyName)}/${slugify(handName)}`;
 }
 
-const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'waiting_on_owner', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat', 'sales_records', 'save_contact', 'save_deal', 'support_records', 'save_ticket', 'add_ticket_note', 'escalate_ticket', 'log_refund', 'finance_records', 'save_spend', 'save_invoice', 'ops_records', 'save_supplier', 'save_order', 'save_schedule', 'set_blocker'];
+const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'waiting_on_owner', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat', 'sales_records', 'save_contact', 'save_deal', 'support_records', 'save_ticket', 'add_ticket_note', 'escalate_ticket', 'log_refund', 'finance_records', 'save_spend', 'save_invoice', 'ops_records', 'save_supplier', 'save_order', 'save_schedule', 'set_blocker', 'my_machine', 'list_my_files', 'read_my_file', 'write_my_file', 'edit_my_file', 'run_command', 'open_page', 'read_page'];
 const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
 const RELEASES_PAGE = 'https://github.com/Nom-nom-hub/roster/releases';
 
@@ -183,6 +184,13 @@ function previewHandLine(hand: Hand, state: CompanyState, text: string, opts: { 
       case 'marketing': return "Fired? Bold campaign. Wrong audience.";
       default: return "I'd rather keep the job. What's the real question?";
     }
+  }
+  if (!opts.banter && /\b(browser|internet|machines?|tools?|abilities|ability)\b/i.test(text)) {
+    const machine = (state.machines ?? []).find((m) => m.handId === hand.id);
+    const folder = machine?.path || machine?.folderName || 'my machine folder';
+    return hand.position === 'chief-of-staff'
+      ? `Yes. I work on my own machine in ${folder} and can open pages on sites you allow, read and write files and run commands there. I'm a bot in this app, not a person.`
+      : `I work on my own machine in ${folder}. I can open pages on sites you allow, read and write files and run commands there. I'm a bot in this app, not a person.`;
   }
   const openJobs = state.jobs.filter((j) => !j.archived && j.status !== 'done');
   const invoices = state.finance?.invoices?.length ?? 0;
@@ -479,6 +487,7 @@ export function createPreviewApi(): RosterApi {
         enabled: vm.enabled,
         files: vm.missing ? 0 : files.length,
         bytes: vm.missing ? 0 : bytes,
+        fileList: vm.missing ? [] : [...files].sort((a, b) => a.name.localeCompare(b.name)).map((f) => ({ name: f.name, size: f.size, modifiedAt: f.modifiedAt })),
         browserState,
         error: vm.missing ? `The folder ${rel} was deleted outside Roster.` : null,
       };
@@ -892,7 +901,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.0.13',
+        version: '0.0.14',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -1657,6 +1666,87 @@ export function createPreviewApi(): RosterApi {
         audit: [auditRow(state, ownerOf(state), null, 'playbook', 'site_removed', `Removed ${host} from the allowed sites`, 'settings', host), ...(state.audit ?? [])],
       });
     },
+    async allowPageSite(handId: number, channel: string, url: string) {
+      const state = require();
+      const host = normalizeHost(url);
+      if (!host) throw new Error('That page address is not valid.');
+      const now = Date.now();
+      let next = state;
+      if (!(state.allowedSites ?? []).some((s) => s.host === host)) {
+        next = await commit({
+          ...state,
+          allowedSites: [...(state.allowedSites ?? []), { host, addedAt: now }].sort((a, b) => a.host.localeCompare(b.host)),
+          audit: [auditRow(state, ownerOf(state), handId, 'playbook', 'site_allowed', `Allowed ${host} so a hand can open ${url}`, 'settings', host), ...(state.audit ?? [])],
+        });
+      }
+      const fresh = require();
+      const hand = fresh.hands.find((h) => h.id === handId);
+      const map = loadMachines();
+      const vm = map[String(handId)];
+      if (vm && !vm.missing) {
+        vm.files = [...(vm.files ?? []), { name: `screenshots/page-${now}.jpg`, size: 2048, modifiedAt: now }];
+        storeMachines(map);
+      }
+      const rel = vm?.folder ?? virtualFolder(fresh.company.name, hand?.name ?? 'hand');
+      const base = machinePath(fresh, rel);
+      const message: Message = {
+        id: nextId(fresh.messages),
+        channel,
+        role: 'hand',
+        author: hand?.name ?? 'Hand',
+        handId,
+        content: `Allowed ${host} and opened ${url} on my machine in ${base}. Screenshot saved at screenshots/page-${now}.jpg.`,
+        createdAt: now,
+        tools: [{ kind: 'page', id: null, label: `opened ${url}` }],
+      };
+      return commit({
+        ...fresh,
+        messages: [...fresh.messages, message],
+        audit: [auditRow(fresh, hand?.name ?? 'A hand', handId, 'machine', 'page_opened', `Opened ${url} from machine ${rel}`, 'hand', String(handId)), ...(fresh.audit ?? [])],
+      });
+    },
+    async startFresh(confirm: string): Promise<StartFreshResult> {
+      if (confirm.trim().toLowerCase() !== 'start fresh') throw new Error('Start fresh needs the typed confirmation: type start fresh.');
+      const state = require();
+      const now = Date.now();
+      const backupName = `roster-backup-${now}.db`;
+      const backupPath = `${state.company.folder}/${backupName}`;
+      try {
+        const raw = localStorage.getItem('roster-browser-preview-backups-v1');
+        const backups = raw ? (JSON.parse(raw) as unknown[]) : [];
+        backups.push({ path: backupPath, at: now, hands: state.hands.length, jobs: state.jobs.length });
+        localStorage.setItem('roster-browser-preview-backups-v1', JSON.stringify(backups));
+      } catch {
+        /* preview only: backup marker is best effort in the browser */
+      }
+      storeMachines({});
+      const audit = auditRow(state, ownerOf(state), null, 'settings', 'start_fresh', `Started fresh. Cleared hands, chats, jobs, records, machines and runs. Backup saved at ${backupName}.`, 'settings', backupName);
+      const cleared: CompanyState = {
+        ...state,
+        hands: [],
+        jobs: [],
+        messages: [],
+        approvals: [],
+        log: [],
+        incidents: [],
+        notifications: [],
+        rules: [],
+        channels: [],
+        allowedSites: [],
+        playbooks: [],
+        playbookRuns: [],
+        archivedJobs: [],
+        sales: { contacts: [], deals: [] },
+        support: { tickets: [], refunds: [] },
+        finance: { spend: [], invoices: [] },
+        ops: { suppliers: [], orders: [], schedules: [], blocker: { line: '', updatedAt: 0, updatedBy: '' } },
+        machines: [],
+        org: null,
+        audit: [audit],
+      };
+      const next = commit(cleared);
+      return { backupPath, state: next };
+    },
     async saveJobSchedule(jobId: number, playbookId: number, kind: 'hours' | 'daily', everyHours: number, atTime: string, tzOffsetMin: number) {
       const state = require();
       const job = state.jobs.find((j) => j.id === jobId);
@@ -1880,7 +1970,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.13';
+      const current = '0.0.14';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -2078,8 +2168,60 @@ export function createPreviewApi(): RosterApi {
         if (cancelled.has(requestId) || tokens.get(requestId)) return;
         const fresh = require();
         let line: string;
+        let tools: Message['tools'] = [];
+        const siteBuild = picked.length === 1 && (previewHas(cleanText, ['website', 'web site']) || (previewHas(cleanText, ['one page', 'small site', 'landing page']) && previewHas(cleanText, ['build', 'make', 'create', 'save'])));
+        const domainMatch = cleanText.match(/\b((?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|co|ai|example|test|site|xyz))\b/i);
+        const wantsOpen = previewHas(cleanText, ['open', 'visit', 'go to', 'check out']) && domainMatch;
         if (fails) {
           line = previewFailureLine(hand);
+        } else if (siteBuild) {
+          const view = (fresh.machines ?? []).find((m) => m.handId === hand.id);
+          const rel = view?.folderName ?? virtualFolder(fresh.company.name, hand.name);
+          const base = machinePath(fresh, rel);
+          const now = Date.now();
+          const map = loadMachines();
+          const key = String(hand.id);
+          const vm = map[key] ?? { handId: hand.id, folder: rel, enabled: true, createdAt: now, missing: false, files: [] };
+          const files: Array<[string, string]> = [
+            ['index.html', '<!doctype html><html><head><link rel="stylesheet" href="styles.css"><title>Pine Cafe</title></head><body><h1>Pine Cafe</h1><p>Fresh coffee on Oak Street.</p><img src="picture.svg" alt="A cup of coffee"></body></html>'],
+            ['styles.css', 'body { margin: 0; background: #12161c; color: #f4f1ea; font-family: sans-serif; }'],
+            ['picture.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#c98b4a"/></svg>'],
+            [`screenshots/page-${now}.jpg`, 'screenshot-bytes'],
+          ];
+          const kept = (vm.files ?? []).filter((f) => !files.some(([name]) => name === f.name));
+          vm.files = [...kept, ...files.map(([name, data]) => ({ name, size: data.length, modifiedAt: now, data }))];
+          map[key] = vm;
+          storeMachines(map);
+          tools = [
+            { kind: 'file', id: null, label: 'wrote index.html' },
+            { kind: 'file', id: null, label: 'wrote styles.css' },
+            { kind: 'file', id: null, label: 'wrote picture.svg' },
+            { kind: 'page', id: null, label: 'opened index.html' },
+            { kind: 'page', id: null, label: 'read page and saved screenshot' },
+          ];
+          line = `Done. I built the one-page site on my machine in ${base} with index.html, styles.css and picture.svg, opened it, read it and saved a screenshot at screenshots/page-${now}.jpg.`;
+        } else if (wantsOpen && domainMatch) {
+          const host = domainMatch[1].toLowerCase();
+          const urlMatch = cleanText.match(/https?:\/\/[^\s]+/i);
+          const pageUrl = urlMatch ? urlMatch[0] : `https://${host}/`;
+          if (!(fresh.allowedSites ?? []).some((s) => s.host === host)) {
+            emit({ type: 'siteRequest', requestId, handId: hand.id, handName: hand.name, host, url: pageUrl, channel });
+            tools = [{ kind: 'note', id: null, label: `asked the owner to allow ${host}` }];
+            line = `I need your okay to open ${host}. Press Allow and I'll open it on my machine and show you the page.`;
+          } else {
+            const view = (fresh.machines ?? []).find((m) => m.handId === hand.id);
+            const rel = view?.folderName ?? virtualFolder(fresh.company.name, hand.name);
+            const base = machinePath(fresh, rel);
+            const now = Date.now();
+            const map = loadMachines();
+            const key = String(hand.id);
+            if (map[key]) {
+              map[key].files = [...(map[key].files ?? []), { name: `screenshots/page-${now}.jpg`, size: 2048, modifiedAt: now }];
+              storeMachines(map);
+            }
+            tools = [{ kind: 'page', id: null, label: `opened ${pageUrl}` }];
+            line = `Opened ${pageUrl} in the browser on my machine in ${base} and saved a screenshot at screenshots/page-${now}.jpg.`;
+          }
         } else {
           const topicHand = hands.find((h) => previewTopicPositions(cleanText).includes(h.position) && h.id !== hand.id && h.position !== 'chief-of-staff');
           const leads = picked.find((h) => h.position !== 'chief-of-staff' && h.id !== hand.id);
@@ -2098,6 +2240,7 @@ export function createPreviewApi(): RosterApi {
           handId: hand.id,
           content: line,
           createdAt: Date.now(),
+          tools,
         };
         commit({ ...fresh, messages: [...fresh.messages, next] });
         if (!fails) emit({ type: 'delta', requestId, handId: hand.id, text: line });

@@ -108,9 +108,14 @@ pub fn ensure_tables(conn: &Connection) -> Result<(), String> {
 
 /// The browser surface a run drives. The app uses a hidden WebView2 window on
 /// Windows; tests use a local page driver or a mock.
-pub trait BrowserDriver {
+pub trait BrowserDriver: Send {
     /// Open a page and return the address it really landed on (after redirects).
     fn open(&mut self, url: &str) -> Result<String, String>;
+    /// Open a local page inside the hand's own machine folder. The caller has
+    /// already checked that the path stays inside that folder.
+    fn open_local(&mut self, _path: &std::path::Path) -> Result<String, String> {
+        Err("This browser cannot open local files.".to_string())
+    }
     /// Return the visible text of the open page.
     fn page_text(&mut self) -> Result<String, String>;
     fn fill(&mut self, field: &str, value: &str) -> Result<(), String>;

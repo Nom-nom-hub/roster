@@ -12,7 +12,7 @@ use crate::db::{
 use crate::models::{CardFact, CustomRoleInput, Hand, JobPatch, ToolAction, APPROVAL_KINDS};
 
 /// One plain line for each live tool, used by the prompt and the tool specs.
-pub const TOOL_LINES: [(&str, &str); 46] = [
+pub const TOOL_LINES: [(&str, &str); 54] = [
     ("add_job", "add a new job; you own it unless another hand is named"),
     ("move_job", "move a job (open -> doing -> done) and save the deliverable in detail"),
     ("assign_job", "give a job to the role that owns it"),
@@ -59,6 +59,14 @@ pub const TOOL_LINES: [(&str, &str); 46] = [
     ("save_order", "Ops only: add or update an order"),
     ("save_schedule", "Ops only: add or update a schedule"),
     ("set_blocker", "Ops only: set or clear the one-line blocker flag"),
+    ("my_machine", "see your own machine folder, power, file count, size and last activity"),
+    ("list_my_files", "list the files on your own machine with size and time"),
+    ("read_my_file", "read a text file inside your own machine folder"),
+    ("write_my_file", "write a file inside your own machine folder; creates folders as needed"),
+    ("edit_my_file", "replace exact text in a file inside your own machine folder"),
+    ("run_command", "run a simple shell command inside your own machine folder, 60 second limit"),
+    ("open_page", "open a web page on the allowed list, or a local page inside your own folder"),
+    ("read_page", "read the open page text and save a screenshot in your own machine folder"),
 ];
 
 pub fn tool_line(name: &str) -> Option<&'static str> {
@@ -347,6 +355,69 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                     "why": { "type": "string", "description": "One line on why (for endorse or decline)." }
                 }),
                 &["candidate", "decision", "why"],
+            ),
+            "my_machine" => tool_spec(
+                name,
+                "Show the real state of your own machine: its folder path on this computer, whether it is on or off, how many files it holds, total size in bytes and last activity.",
+                json!({}),
+                &[],
+            ),
+            "list_my_files" => tool_spec(
+                name,
+                "List the files inside your own machine folder with name, size and change time. Give path to list one subfolder (optional).",
+                json!({
+                    "path": { "type": "string", "description": "Optional subfolder inside your own machine folder, for example screenshots." }
+                }),
+                &[],
+            ),
+            "read_my_file" => tool_spec(
+                name,
+                "Read a text file inside your own machine folder. Paths outside your folder, parent paths (..) and links that point outside are refused. Files up to 256 KB can be read.",
+                json!({
+                    "path": { "type": "string", "description": "Path inside your own machine folder, for example index.html or src/styles.css." }
+                }),
+                &["path"],
+            ),
+            "write_my_file" => tool_spec(
+                name,
+                "Write a file inside your own machine folder. Creates folders as needed. Paths outside your folder, parent paths (..), absolute paths and links that point outside are refused. Each write is limited to 256 KB.",
+                json!({
+                    "path": { "type": "string", "description": "Path inside your own machine folder, for example index.html or styles.css." },
+                    "content": { "type": "string", "description": "The full text to write. Up to 256 KB." }
+                }),
+                &["path", "content"],
+            ),
+            "edit_my_file" => tool_spec(
+                name,
+                "Replace exact text once in a file inside your own machine folder. The old text must match exactly; the result must stay under 256 KB.",
+                json!({
+                    "path": { "type": "string", "description": "Path inside your own machine folder." },
+                    "old": { "type": "string", "description": "Exact existing text to replace." },
+                    "new": { "type": "string", "description": "New text to put in its place." }
+                }),
+                &["path", "old", "new"],
+            ),
+            "run_command" => tool_spec(
+                name,
+                "Run a simple shell command with the working directory pinned to your own machine folder. No elevation, no parent or absolute paths, no network downloads, no destructive or disk commands. Stops after 60 seconds and keeps at most 32 KB of output.",
+                json!({
+                    "command": { "type": "string", "description": "Simple command to run in your own machine folder, for example dir or ls, or python -m http.server." }
+                }),
+                &["command"],
+            ),
+            "open_page" => tool_spec(
+                name,
+                "Open a page in the browser. For a local page inside your own machine folder pass a relative path such as index.html. For a website pass a full http or https URL; the site must be on the owner's allowed list. If it is not allowed the owner sees an Allow button in chat and the page does not open yet.",
+                json!({
+                    "url": { "type": "string", "description": "A full http or https URL, or a relative file path inside your own machine folder such as index.html." }
+                }),
+                &["url"],
+            ),
+            "read_page" => tool_spec(
+                name,
+                "Read the visible text of the page you opened (trimmed to 4000 characters) and save a screenshot in your own machine folder under screenshots/.",
+                json!({}),
+                &[],
             ),
             "sales_records" => tool_spec(name, "Sales only: read your contacts and deals.", json!({}), &[]),
             "save_contact" => tool_spec(
@@ -723,6 +794,18 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
 /// Same as dispatch_tool, with the chat the hand is talking in so a card it
 /// raises knows which chat it belongs to.
 pub fn dispatch_tool_at(conn: &Connection, hand: &Hand, name: &str, args: &Value, current_channel: &str) -> Result<String, String> {
+    dispatch_tool_with_driver(conn, hand, name, args, current_channel, None)
+}
+
+/// Same as dispatch_tool_at, with an optional page driver for open_page and read_page.
+pub fn dispatch_tool_with_driver(
+    conn: &Connection,
+    hand: &Hand,
+    name: &str,
+    args: &Value,
+    current_channel: &str,
+    driver: Option<&mut dyn crate::playbooks::BrowserDriver>,
+) -> Result<String, String> {
     if let Some(role) = crate::positions::record_tool_role(name) {
         if hand.position != role {
             let role_title = crate::positions::find_position(role).map(|p| p.title).unwrap_or(role);
@@ -739,6 +822,14 @@ pub fn dispatch_tool_at(conn: &Connection, hand: &Hand, name: &str, args: &Value
         ));
     }
     match name {
+        "my_machine" => crate::machine_tools::my_machine(conn, hand),
+        "list_my_files" => crate::machine_tools::list_my_files(conn, hand, args),
+        "read_my_file" => crate::machine_tools::read_my_file(conn, hand, args),
+        "write_my_file" => crate::machine_tools::write_my_file(conn, hand, args),
+        "edit_my_file" => crate::machine_tools::edit_my_file(conn, hand, args),
+        "run_command" => crate::machine_tools::run_command(conn, hand, args),
+        "open_page" => crate::machine_tools::open_page(conn, hand, args, driver),
+        "read_page" => crate::machine_tools::read_page(conn, hand, driver),
         "add_job" => {
             let title = arg_str(args, "title").ok_or_else(|| "add_job needs a title.".to_string())?;
             let detail = arg_str(args, "detail").unwrap_or("");
@@ -1568,6 +1659,14 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
         "save_order" => format!("Saved order: {}", arg_str(args, "item").unwrap_or("order")),
         "save_schedule" => format!("Saved schedule: {}", arg_str(args, "title").unwrap_or("schedule")),
         "set_blocker" => "Set the ops blocker flag".to_string(),
+        "my_machine" => "Checked own machine".to_string(),
+        "list_my_files" => "Listed own files".to_string(),
+        "read_my_file" => format!("Read {}", arg_str(args, "path").unwrap_or("a file")),
+        "write_my_file" => format!("Wrote {}", arg_str(args, "path").unwrap_or("a file")),
+        "edit_my_file" => format!("Edited {}", arg_str(args, "path").unwrap_or("a file")),
+        "run_command" => format!("Ran {}", arg_str(args, "command").unwrap_or("a command")),
+        "open_page" => format!("Opened {}", arg_str(args, "url").unwrap_or("a page")),
+        "read_page" => "Read the page and saved a screenshot".to_string(),
         _ => result.chars().take(80).collect(),
     }
 }
@@ -1595,6 +1694,38 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
         };
     }
     match name {
+        "my_machine" => ToolAction { kind: "note".to_string(), id: None, label: "checked own machine".to_string() },
+        "list_my_files" => ToolAction { kind: "note".to_string(), id: None, label: "listed own files".to_string() },
+        "read_my_file" => ToolAction {
+            kind: "file".to_string(),
+            id: None,
+            label: format!("read {}", arg_str(args, "path").unwrap_or("a file")),
+        },
+        "write_my_file" => ToolAction {
+            kind: "file".to_string(),
+            id: None,
+            label: format!("wrote {}", arg_str(args, "path").unwrap_or("a file")),
+        },
+        "edit_my_file" => ToolAction {
+            kind: "file".to_string(),
+            id: None,
+            label: format!("edited {}", arg_str(args, "path").unwrap_or("a file")),
+        },
+        "run_command" => ToolAction {
+            kind: "command".to_string(),
+            id: None,
+            label: format!("ran {}", arg_str(args, "command").unwrap_or("a command").chars().take(60).collect::<String>()),
+        },
+        "open_page" => ToolAction {
+            kind: "page".to_string(),
+            id: None,
+            label: format!("opened {}", arg_str(args, "url").unwrap_or("a page")),
+        },
+        "read_page" => ToolAction {
+            kind: "page".to_string(),
+            id: None,
+            label: "read page and saved screenshot".to_string(),
+        },
         "add_job" => {
             let id = first_number_after(result, "Added job #");
             ToolAction {
