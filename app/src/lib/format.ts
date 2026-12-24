@@ -54,6 +54,7 @@ export const KIND_LABEL: Record<string, string> = {
   payment: 'Payment',
   post: 'Post',
   other: 'Other',
+  hire: 'Hire',
 };
 
 export const TOOL_LABEL: Record<string, string> = {
@@ -63,4 +64,7 @@ export const TOOL_LABEL: Record<string, string> = {
   propose_rule: 'Add a handbook rule',
   report_incident: 'Report an incident',
   list_board: 'Read the board',
+  open_candidate: 'Open a candidate',
+  ask_candidate: 'Interview a candidate',
+  propose_hire: 'Propose a hire',
 };

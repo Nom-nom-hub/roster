@@ -1,5 +1,6 @@
 pub mod chat;
 pub mod db;
+pub mod hire;
 pub mod models;
 pub mod positions;
 pub mod provider;

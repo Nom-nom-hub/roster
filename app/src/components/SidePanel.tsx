@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import type { Approval, CompanyState, Rule } from '../types';
+import type { Approval, CompanyState, PositionView, Rule } from '../types';
 import { api } from '../lib/api';
 import { KIND_LABEL, formatTime, formatWhen } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
 
 export function SidePanel({
   state,
+  positions,
   onState,
   onOpenBoard,
   notify,
 }: {
   state: CompanyState;
+  positions: PositionView[];
   onState: (state: CompanyState) => void;
   onOpenBoard: () => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
@@ -22,6 +24,8 @@ export function SidePanel({
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
+  const [hireName, setHireName] = useState('');
+  const [hirePosition, setHirePosition] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [showSigned, setShowSigned] = useState(true);
@@ -45,12 +49,35 @@ export function SidePanel({
       onState(next);
       if (action === 'approve') {
         setShowSigned(true);
-        notify('ok', `Approved: ${approval.title}`);
+        if (approval.kind === 'hire' && approval.hire) {
+          notify('ok', `${approval.hire.name} joined the team · ${approval.hire.title}`);
+        } else {
+          notify('ok', `Approved: ${approval.title}`);
+        }
       } else if (action === 'edit') {
         notify('info', 'Saved your edit. It still waits for sign-off.');
       } else {
         notify('info', 'Discarded. Nothing was sent.');
       }
+      setEditingId(null);
+    } catch (err) {
+      setApprovalError(String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const saveHireEdit = async (approval: Approval) => {
+    if (!hireName.trim()) {
+      setApprovalError('Give the hand a name.');
+      return;
+    }
+    setBusyId(approval.id);
+    setApprovalError(null);
+    try {
+      const next = await api.editHireApproval(approval.id, hireName, hirePosition || undefined);
+      onState(next);
+      notify('info', 'Saved the hire card. It still waits for sign-off.');
       setEditingId(null);
     } catch (err) {
       setApprovalError(String(err));
@@ -220,7 +247,44 @@ export function SidePanel({
                   {approval.handName} · {formatWhen(approval.createdAt)}
                 </p>
 
-                {editing ? (
+                {editing && approval.kind === 'hire' && approval.hire ? (
+                  <>
+                    <label className="field approval-card__edit">
+                      <span className="field__label">Bot name</span>
+                      <input
+                        className="field__input"
+                        value={hireName}
+                        onChange={(e) => setHireName(e.target.value)}
+                        maxLength={32}
+                        autoFocus
+                        aria-label={`Edit name for ${approval.title}`}
+                      />
+                    </label>
+                    <label className="field approval-card__edit">
+                      <span className="field__label">Role</span>
+                      <select
+                        className="field__input"
+                        value={hirePosition}
+                        onChange={(e) => setHirePosition(e.target.value)}
+                        aria-label={`Edit role for ${approval.title}`}
+                      >
+                        {positions.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.title} · {p.dept}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="approval-card__actions">
+                      <button type="button" className="btn btn--dark btn--small" disabled={busy || !hireName.trim()} onClick={() => void saveHireEdit(approval)}>
+                        {busy ? 'Saving…' : 'Save edit'}
+                      </button>
+                      <button type="button" className="btn btn--light btn--small" disabled={busy} onClick={() => setEditingId(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </>
+                ) : editing ? (
                   <>
                     <label className="field approval-card__edit">
                       <span className="field__label">Exact content</span>
@@ -239,6 +303,56 @@ export function SidePanel({
                       </button>
                       <button type="button" className="btn btn--light btn--small" disabled={busy} onClick={() => setEditingId(null)}>
                         Cancel
+                      </button>
+                    </div>
+                  </>
+                ) : approval.kind === 'hire' && approval.hire ? (
+                  <>
+                    <div className="hire-card">
+                      <div className="hire-card__row">
+                        <span>Bot</span>
+                        <b>{approval.hire.name}</b>
+                      </div>
+                      <div className="hire-card__row">
+                        <span>Role</span>
+                        <b>{approval.hire.title}</b>
+                      </div>
+                      <p className="hire-card__why">{approval.hire.why}</p>
+                      {approval.hire.interview.length > 0 ? (
+                        <div className="hire-card__qa">
+                          <span className="field__label">Interview</span>
+                          {approval.hire.interview.slice(0, 3).map((qa, index) => (
+                            <div className="hire-card__qa-row" key={index}>
+                              <p>
+                                <b>Q:</b> {qa.question}
+                              </p>
+                              <p>
+                                <b>A:</b> {qa.answer}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="approval-card__actions">
+                      <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void decide(approval, 'approve')}>
+                        {busy ? 'Saving…' : 'Approve hire'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--light btn--small"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingId(approval.id);
+                          setHireName(approval.hire?.name ?? '');
+                          setHirePosition(approval.hire?.position ?? '');
+                          setApprovalError(null);
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={() => void decide(approval, 'discard')}>
+                        Discard
                       </button>
                     </div>
                   </>
@@ -268,7 +382,10 @@ export function SidePanel({
                   </>
                 )}
                 <p className="approval-card__foot">
-                  <Icon name="shield" size={12} /> Nothing leaves Roster until you approve.
+                  <Icon name="shield" size={12} />{' '}
+                  {approval.kind === 'hire'
+                    ? 'Approving creates the hand for real. Discard adds nobody.'
+                    : 'Nothing leaves Roster until you approve.'}
                 </p>
               </div>
             );

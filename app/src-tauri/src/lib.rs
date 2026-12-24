@@ -168,6 +168,12 @@ fn edit_approval(app: AppHandle, id: i64, content: String) -> Result<core::Compa
 }
 
 #[tauri::command]
+fn edit_hire_approval(app: AppHandle, id: i64, name: Option<String>, position: Option<String>) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::edit_hire_approval(&folder, id, name.as_deref(), position.as_deref(), "Teck")
+}
+
+#[tauri::command]
 fn discard_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
     core::decide_approval(&folder, id, core::Decision::Discard, None, "Teck")
@@ -259,6 +265,7 @@ pub fn run() {
             move_job,
             approve_approval,
             edit_approval,
+            edit_hire_approval,
             discard_approval,
             add_rule,
             edit_rule,

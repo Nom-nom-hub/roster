@@ -211,7 +211,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.1.0'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.2'}`;
     }
   })();
 
@@ -318,7 +318,13 @@ export default function App() {
           <Board state={state} onState={setState} onOpenHire={() => setModal('hire')} notify={notify} />
         )}
 
-        <SidePanel state={state} onState={setState} onOpenBoard={() => setView('board')} notify={notify} />
+        <SidePanel
+          state={state}
+          positions={boot.positions}
+          onState={setState}
+          onOpenBoard={() => setView('board')}
+          notify={notify}
+        />
       </div>
 
       {modal === 'hire' ? (

@@ -1,0 +1,65 @@
+/* ------------------------------------------------------------- hire card */
+.hire-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-sunken, rgba(0, 0, 0, 0.22));
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  margin-bottom: 10px;
+}
+
+.hire-card__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hire-card__row span {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted, #8b8b98);
+}
+
+.hire-card__row b {
+  font-size: 13px;
+  color: var(--text, #f4f4f6);
+  text-align: right;
+}
+
+.hire-card__why {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2, #c9c9d2);
+}
+
+.hire-card__qa {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line, rgba(255, 255, 255, 0.1));
+}
+
+.hire-card__qa-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hire-card__qa-row p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2, #c9c9d2);
+}
+
+.hire-card__qa-row b {
+  color: var(--muted, #8b8b98);
+  font-weight: 600;
+}

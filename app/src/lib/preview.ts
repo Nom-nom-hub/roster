@@ -28,7 +28,7 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 
-const ALL_TOOLS = ['add_job', 'move_job', 'request_approval', 'propose_rule', 'report_incident', 'list_board'];
+const ALL_TOOLS = ['add_job', 'move_job', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'open_candidate', 'ask_candidate', 'propose_hire'];
 
 const POSITIONS: PositionView[] = [
   {
@@ -146,7 +146,7 @@ export function createPreviewApi(): RosterApi {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.1.0',
+        version: '0.0.2',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -235,11 +235,75 @@ export function createPreviewApi(): RosterApi {
       if (approval.status !== 'pending') throw new Error(`This approval is already ${approval.status}.`);
       const now = Date.now();
       const updated: Approval = { ...approval, status: 'approved', decidedAt: now, decidedBy: 'Teck' };
-      return commit({
+      let next: CompanyState = {
         ...state,
         approvals: state.approvals.map((a) => (a.id === id ? updated : a)),
         log: [
           { id: nextId(state.log), at: now, actor: 'Teck', action: 'approved', approvalId: id, detail: `Approved ${approval.kind} "${approval.title}"${approval.recipient ? ` to ${approval.recipient}` : ''} for ${approval.handName}` },
+          ...state.log,
+        ],
+      };
+      // Approving a hire card creates the hand for real, straight away.
+      if (approval.kind === 'hire' && approval.hire) {
+        const draft = approval.hire;
+        const def = POSITIONS.find((p) => p.id === draft.position);
+        if (def) {
+          const hand: Hand = {
+            id: nextId(state.hands),
+            name: draft.name,
+            position: def.id,
+            title: def.title,
+            tone: def.tone as Tone,
+            variant: (def.variant + (nameHash(draft.name) % 2)) % 4,
+            duties: def.duties,
+            tools: def.tools,
+            signoff: def.signoff,
+            model: '',
+            hiredAt: now,
+          };
+          const welcome: Message = {
+            id: nextId(state.messages),
+            channel: 'general',
+            role: 'hand',
+            author: hand.name,
+            handId: hand.id,
+            content: `Hi Teck, I'm ${hand.name} — your new ${hand.title}. ${hand.duties[0] ?? ''} Approved by Teck.`,
+            createdAt: now,
+          };
+          next = { ...next, hands: [...state.hands, hand], messages: [...state.messages, welcome] };
+        }
+      }
+      return commit(next);
+    },
+    async editHireApproval(id: number, name?: string, position?: string) {
+      const state = require();
+      const approval = state.approvals.find((a) => a.id === id);
+      if (!approval || !approval.hire) throw new Error('That hire card does not exist.');
+      if (approval.status !== 'pending') throw new Error(`This approval is already ${approval.status}. It can no longer be edited.`);
+      const draft = { ...approval.hire };
+      if (name !== undefined) {
+        if (!name.trim()) throw new Error('Give the hand a name.');
+        draft.name = name.trim();
+      }
+      if (position !== undefined) {
+        const def = POSITIONS.find((p) => p.id === position);
+        if (!def) throw new Error(`Unknown position: ${position}`);
+        draft.position = def.id;
+        draft.title = def.title;
+      }
+      const title = `Hire ${draft.name} as ${draft.title}`;
+      const content = [
+        `Hire: ${draft.name}`,
+        `Role: ${draft.title} (${draft.position})`,
+        `Why: ${draft.why}`,
+        ...(draft.interview.length ? ['', 'Interview:', ...draft.interview.flatMap((qa) => [`Q: ${qa.question}`, `A: ${qa.answer}`])] : []),
+      ].join('\n');
+      const now = Date.now();
+      return commit({
+        ...state,
+        approvals: state.approvals.map((a) => (a.id === id ? { ...a, title, content, hire: draft } : a)),
+        log: [
+          { id: nextId(state.log), at: now, actor: 'Teck', action: 'edited', approvalId: id, detail: `Edited hire card to ${draft.name} as ${draft.title}` },
           ...state.log,
         ],
       });
@@ -311,7 +375,7 @@ export function createPreviewApi(): RosterApi {
     async checkUpdate(): Promise<UpdateInfo> {
       return {
         status: 'error',
-        currentVersion: '0.1.0',
+        currentVersion: '0.0.2',
         latestVersion: null,
         url: null,
         message: 'Update check runs in the desktop app.',

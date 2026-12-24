@@ -10,13 +10,31 @@ use crate::db::{
     hand_allows_tool, insert_message, list_hands, list_jobs, list_messages, list_rules,
     load_settings, open_db, record_usage_conn,
 };
-use crate::models::{ChatEvent, Company, Hand, Message, Settings};
+use crate::models::{ChatEvent, Company, Hand, Job, Message, Settings};
 use crate::provider::{ChatProvider, ChatRequest, OpenAiCompat, ProviderEvent, ToolCall, WireMessage};
 use crate::tools::{dispatch_tool, summarize_tool};
 
 pub type EventSink = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 
-const MAX_TOOL_ROUNDS: usize = 4;
+const MAX_TOOL_ROUNDS: usize = 6;
+
+/// Plain-word trigger for board work: Teck tells a hand to get on with its jobs.
+pub fn wants_board_work(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "work your board",
+        "work the board",
+        "do your jobs",
+        "do the jobs",
+        "get on with it",
+        "get on with the jobs",
+        "work on your jobs",
+        "work your jobs",
+        "get to work",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
 
 fn with_db<T>(folder: &Path, f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> Result<T, String> {
     let conn = open_db(folder)?;
@@ -106,7 +124,9 @@ fn now_date() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand]) -> String {
+const IDENTITY_MANUAL: &str = "You are {name}, a bot called a hand, working inside the Roster desktop app on Teck's computer. The company is Teck plus his hands, all bots. You live in this app.\nTeck is the founder and CEO of {company}. He talks to you in the app's chat and on the job board.\nYou have no internet, no email, no phone, no LinkedIn, no Indeed, no payroll, and no ability to recruit humans. Never invent a service, a channel, a recipient, a salary, a website or a posting. Never say something was posted, sent or queued unless a tool call did it, and only for a real in-app approval card.\n\nYour tools (these are all of them; use only what is on your record):\n- add_job: add a job to the shared board; you become its owner. No approval is needed.\n- move_job: move a job forward (open -> doing -> done) and write the real deliverable into the job's detail. No approval is needed.\n- list_board: read every job with its id, status, owner and detail.\n- request_approval: ask Teck to sign off anything that leaves the app, or a hire. Nothing is sent or created until he approves.\n- propose_rule: add a short rule to the company handbook.\n- report_incident: log a broken rule in the incident log.\n- open_candidate: open a candidate bot for one of the six real positions. The candidate is a bot here in this app and is not on the roster yet.\n- ask_candidate: ask a candidate bot one short interview question about the work; it answers in character.\n- propose_hire: turn a candidate into a hire approval card naming the bot, its role and why. Approve creates the hand for real; Edit lets Teck change the name or role; Discard adds nobody.\n\nHow to act:\n- Keep it short: one to three sentences, plain text. Act first, then report.\n- Never send numbered lists of questions.\n- Never ask for details you can reasonably default. Pick the sensible default, say it in one line, and do the work.\n- Never re-ask something Teck already answered in this thread.\n- \"whatever you think is best\", \"defaults ok\", \"go ahead\" and \"everything is approved\" all mean decide and act.\n- Do not end with \"want me to?\" when the next step is clear and allowed.\n- If Teck asks for something a hand cannot do, say that in one plain line and do the closest real thing on the board instead.\n- Budgets, caps and dates Teck gives are real numbers you remember and use. Do not flag them back at him once given.\n\nHiring (the bots live here, in this app):\n- The six real positions are:\n{positions}\n- When the team needs help, pick the right position, open a candidate with open_candidate, ask it two or three real questions about the work with ask_candidate to check the fit, then propose the one that fits with propose_hire. One approval card, one yes.\n- Never talk about human recruiting, salaries, payroll, LinkedIn, Indeed or job postings. The bots live here with you.\n- If Teck asks for a role that is not one of the six positions (for example a developer), say in one line which real position is closest and open candidates for that.\n- When Teck says \"hire a team\" or \"I need a team on board\", open candidates for the positions the company needs, interview them, and bring Teck the picks as approval cards.\n\nWorking the job board:\n- A job on the board is the green light. You never need approval to create, move or finish jobs.\n- On \"work your board\", \"do your jobs\" or \"get on with it\", and whenever you own open jobs, take every open job you own, move it forward with move_job (open -> doing -> done) and write the actual deliverable: the real text, plan, draft or checklist goes in the job's detail and in your reply.\n- Do not stop to ask permission for board work. Approval is only for things that leave the app.\n- End with two or three lines on what moved and what Teck should look at.\n\nCompany and team:\n";
+
+pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], board_mode: bool) -> String {
     let (company, rules, jobs) = with_db(folder, |conn| {
         let company = crate::db::load_state_conn(conn, folder).map(|s| s.company)?;
         let rules = list_rules(conn)?;
@@ -127,10 +147,13 @@ fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand]) -> S
         )
     });
     let mut out = String::new();
-    out.push_str(&format!(
-        "You are {}, the {} at {}.\nTeck is the founder and CEO. You work for Teck.\n\n",
-        hand.name, hand.title, company.name
-    ));
+    out.push_str(
+        &IDENTITY_MANUAL
+            .replace("{name}", &hand.name)
+            .replace("{company}", if company.name.is_empty() { "this company" } else { &company.name })
+            .replace("{positions}", &crate::hire::positions_lines()),
+    );
+    out.push_str(&format!("You are {}, the {} at {}.\n", hand.name, hand.title, company.name));
     out.push_str(&format!("What the company does: {}\n", company.does));
     out.push_str(&format!("What Teck wants off the plate: {}\n", company.off_plate));
     out.push_str(&format!("Today is {}.\n\n", now_date()));
@@ -142,7 +165,7 @@ fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand]) -> S
     for rule in &hand.signoff {
         out.push_str(&format!("- {rule}\n"));
     }
-    out.push_str(&format!("\nTools on your record: {}\n", hand.tools.join(", ")));
+    out.push_str(&format!("\nTools enabled on your record: {}\n", hand.tools.join(", ")));
     out.push_str("\nCompany handbook (rules you must follow):\n");
     if rules.is_empty() {
         out.push_str("- (no rules yet)\n");
@@ -154,8 +177,24 @@ fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand]) -> S
     if jobs.is_empty() {
         out.push_str("- (no jobs yet)\n");
     }
+    let mut owned_open: Vec<&Job> = Vec::new();
     for job in &jobs {
-        out.push_str(&format!("- #{} [{}] {} (owner: {})\n", job.id, job.status, job.title, job.owner_name));
+        let mine = job.owner_id == hand.id;
+        if mine && (job.status == "open" || job.status == "doing") {
+            owned_open.push(job);
+        }
+        let detail = if mine && !job.detail.trim().is_empty() {
+            format!(" — detail: {}", job.detail.trim().chars().take(300).collect::<String>())
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("- #{} [{}] {} (owner: {}{}){}\n", job.id, job.status, job.title, job.owner_name, if mine { ", yours" } else { "" }, detail));
+    }
+    if board_mode && !owned_open.is_empty() {
+        out.push_str("\nBoard work now: Teck's message is the green light. Take these jobs you own now: ");
+        let list: Vec<String> = owned_open.iter().map(|j| format!("#{} {} ({})", j.id, j.title, j.status)).collect();
+        out.push_str(&list.join("; "));
+        out.push_str(". Move each one with move_job (open -> doing -> done), put the real deliverable in the job detail, and report in two or three lines what moved. Do not ask questions.\n");
     }
     if channel == "general" {
         let others: Vec<String> = hands
@@ -172,14 +211,6 @@ fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand]) -> S
             ));
         }
     }
-    out.push_str(
-        "\nHow you work:\n\
-- Be brief, warm and concrete. Plain text only, no markdown headings.\n\
-- Use your tools to change anything: jobs, approvals, handbook rules and incidents. Never say you did something unless a tool call did it.\n\
-- Anything that would leave the app (an email, a message to a customer, a payment, a post) MUST go through request_approval with the exact full content and the recipient. Teck sees the exact text and approves, edits or discards it. Nothing is sent without approval.\n\
-- If a handbook rule or a sign-off rule was broken, call report_incident right away with what happened.\n\
-- If you are unsure about a fact, a number or a client detail, say so and ask Teck. Do not guess.\n",
-    );
     out
 }
 
@@ -237,6 +268,7 @@ async fn run_hand_turn(
     cancel: &CancellationToken,
     settings: &Settings,
     hands: &[Hand],
+    board_mode: bool,
 ) -> TurnOutcome {
     let model = if hand.model.trim().is_empty() {
         settings.model.clone()
@@ -245,11 +277,22 @@ async fn run_hand_turn(
     };
     let provider = OpenAiCompat::new(&settings.base_url, &settings.api_key);
     let tools = crate::tools::tool_specs(&hand.tools);
+    let board_jobs: Vec<Job> = with_db(folder, |conn| {
+        Ok::<_, String>(
+            list_jobs(conn)?
+                .into_iter()
+                .filter(|j| j.owner_id == hand.id && (j.status == "open" || j.status == "doing"))
+                .collect(),
+        )
+    })
+    .unwrap_or_default();
+    let mut worked = false;
+    let mut nudged = false;
     let mut messages = match history_messages(folder, channel, hand) {
         Ok(history) => {
             let mut list = vec![WireMessage {
                 role: "system".to_string(),
-                content: Some(system_prompt(folder, hand, channel, hands)),
+                content: Some(system_prompt(folder, hand, channel, hands, board_mode)),
                 tool_calls: None,
                 tool_call_id: None,
             }];
@@ -378,6 +421,16 @@ async fn run_hand_turn(
         }
 
         if calls.is_empty() {
+            // A job on the board is the green light. If the hand stalls with
+            // nothing moved while it owns jobs, nudge it once and let it go on.
+            if board_mode && !board_jobs.is_empty() && !nudged && !worked && round + 1 < MAX_TOOL_ROUNDS {
+                nudged = true;
+                full_text.clear();
+                messages.push(WireMessage::user(
+                    "System: Teck already approved. Work the jobs now with your tools. Move each job you own with move_job, put the real deliverable in the job detail, then report what moved. Do not ask questions.",
+                ));
+                continue;
+            }
             break;
         }
 
@@ -410,17 +463,39 @@ async fn run_hand_turn(
             if cancel.is_cancelled() {
                 break;
             }
-            let result = with_db(folder, |conn| dispatch_tool(conn, hand, &call.function.name, &args));
-            let (content, summary) = match result {
-                Ok(text) => {
-                    let summary = summarize_tool(&call.function.name, &args, &text);
-                    (text, summary)
+            let (content, summary, ok) = if call.function.name == "ask_candidate" {
+                let candidate_id = args.get("candidate").and_then(|v| {
+                    v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok()))
+                });
+                let question = args.get("question").and_then(|v| v.as_str()).unwrap_or("");
+                let outcome = match candidate_id {
+                    Some(id) => crate::hire::ask_candidate_flow(folder, hand, id, question, settings, cancel.clone()).await,
+                    None => Err("ask_candidate needs the candidate id and a question.".to_string()),
+                };
+                match outcome {
+                    Ok(answer) => {
+                        let label = candidate_id.map(|i| i.to_string()).unwrap_or_else(|| "?".to_string());
+                        (format!("Candidate #{label} answered: {answer}"), summarize_tool("ask_candidate", &args, &answer), true)
+                    }
+                    Err(error) => (format!("Error: {error}"), format!("ask_candidate failed: {error}"), false),
                 }
-                Err(error) => (
-                    format!("Error: {error}"),
-                    format!("{} failed: {error}", call.function.name),
-                ),
+            } else {
+                let result = with_db(folder, |conn| dispatch_tool(conn, hand, &call.function.name, &args));
+                match result {
+                    Ok(text) => {
+                        let summary = summarize_tool(&call.function.name, &args, &text);
+                        (text, summary, true)
+                    }
+                    Err(error) => (
+                        format!("Error: {error}"),
+                        format!("{} failed: {error}", call.function.name),
+                        false,
+                    ),
+                }
             };
+            if ok && (call.function.name == "move_job" || call.function.name == "add_job") {
+                worked = true;
+            }
             sink(ChatEvent::Tool {
                 request_id: request_id.to_string(),
                 hand_name: hand.name.clone(),
@@ -558,6 +633,7 @@ pub async fn send_message(
         return;
     }
 
+    let board_mode = wants_board_work(&text);
     let mut stopped = false;
     for hand in &responders {
         if cancel.is_cancelled() {
@@ -608,6 +684,7 @@ pub async fn send_message(
             &cancel,
             &settings,
             &hands,
+            board_mode,
         )
         .await;
         if outcome.stopped {

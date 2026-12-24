@@ -50,7 +50,41 @@ pub fn open_db(folder: &Path) -> Result<Connection, String> {
         .map_err(|e| format!("Could not prepare the company database: {e}"))?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| format!("Could not prepare the company database: {e}"))?;
+    migrate_conn(&conn)?;
     Ok(conn)
+}
+
+/// Bring a company database from an older version up to date without losing
+/// data: add the candidates table and the hire details column on approvals.
+fn migrate_conn(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS candidates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            position TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            profile TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            interview TEXT NOT NULL DEFAULT '[]',
+            hired INTEGER NOT NULL DEFAULT 0
+        );
+        "#,
+    )
+    .map_err(|e| format!("Could not prepare the candidates table: {e}"))?;
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(approvals)")
+        .map_err(|e| format!("Could not read the approvals table: {e}"))?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| format!("Could not read the approvals table: {e}"))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    if !columns.iter().any(|c| c == "hire_json") {
+        conn.execute("ALTER TABLE approvals ADD COLUMN hire_json TEXT NOT NULL DEFAULT ''", [])
+            .map_err(|e| format!("Could not add the hire column: {e}"))?;
+    }
+    Ok(())
 }
 
 fn init_schema(conn: &Connection) -> Result<(), String> {
@@ -103,7 +137,17 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'discarded')),
             created_at INTEGER NOT NULL,
             decided_at INTEGER,
-            decided_by TEXT
+            decided_by TEXT,
+            hire_json TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS candidates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            position TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            profile TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            interview TEXT NOT NULL DEFAULT '[]',
+            hired INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS approval_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -336,6 +380,12 @@ pub fn get_job(conn: &Connection, id: i64) -> Result<Option<Job>, String> {
 }
 
 fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
+    let hire_raw: String = row.get(11)?;
+    let hire = if hire_raw.trim().is_empty() {
+        None
+    } else {
+        serde_json::from_str(&hire_raw).ok()
+    };
     Ok(Approval {
         id: row.get(0)?,
         hand_id: row.get(1)?,
@@ -348,11 +398,12 @@ fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
         created_at: row.get(8)?,
         decided_at: row.get(9)?,
         decided_by: row.get(10)?,
+        hire,
     })
 }
 
 const APPROVAL_COLS: &str =
-    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by";
+    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by, hire_json";
 
 pub fn list_approvals(conn: &Connection) -> Result<Vec<Approval>, String> {
     let mut stmt = conn
@@ -539,16 +590,34 @@ pub fn add_job_conn(conn: &Connection, title: &str, detail: &str, owner_id: i64)
 }
 
 pub fn move_job_conn(conn: &Connection, job_id: i64, status: &str) -> Result<Job, String> {
+    move_job_with_detail_conn(conn, job_id, status, None)
+}
+
+/// Move a job and, when given, write the deliverable into the job's detail.
+pub fn move_job_with_detail_conn(conn: &Connection, job_id: i64, status: &str, detail: Option<&str>) -> Result<Job, String> {
     if !JOB_STATUSES.contains(&status) {
         return Err(format!("Unknown job status: {status}"));
     }
     if get_job(conn, job_id)?.is_none() {
         return Err(format!("Job {job_id} does not exist."));
     }
-    conn.execute(
-        "UPDATE jobs SET status = ?1, updated_at = ?2 WHERE id = ?3",
-        params![status, now_ms(), job_id],
-    )
+    let clean_detail = detail.map(|d| d.trim()).filter(|d| !d.is_empty());
+    if let Some(text) = clean_detail {
+        if text.chars().count() > 4000 {
+            return Err("Keep the job deliverable under 4000 characters.".to_string());
+        }
+    }
+    let now = now_ms();
+    match clean_detail {
+        Some(text) => conn.execute(
+            "UPDATE jobs SET status = ?1, detail = ?2, updated_at = ?3 WHERE id = ?4",
+            params![status, text, now, job_id],
+        ),
+        None => conn.execute(
+            "UPDATE jobs SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            params![status, now, job_id],
+        ),
+    }
     .map_err(|e| format!("Could not move the job: {e}"))?;
     get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
 }
@@ -568,6 +637,17 @@ fn log_approval_conn(
     )
     .map_err(|e| format!("Could not write the sign-off log: {e}"))?;
     Ok(())
+}
+
+/// Public wrapper so the hire module can write to the same sign-off log.
+pub fn log_approval_action(
+    conn: &Connection,
+    actor: &str,
+    action: &str,
+    approval_id: Option<i64>,
+    detail: &str,
+) -> Result<(), String> {
+    log_approval_conn(conn, actor, action, approval_id, detail)
 }
 
 pub fn request_approval_conn(
@@ -650,6 +730,10 @@ pub fn decide_approval_conn(
                 .as_ref()
                 .map(|r| format!(" to {r}"))
                 .unwrap_or_default();
+            // A hire card creates the hand for real, through the same path as Hire.
+            if current.kind == "hire" {
+                crate::hire::on_hire_approved(conn, &current, actor)?;
+            }
             log_approval_conn(
                 conn,
                 actor,
@@ -661,6 +745,9 @@ pub fn decide_approval_conn(
         Decision::Edit => {
             if current.status != "pending" {
                 return Err(format!("This approval is already {}. It can no longer be edited.", current.status));
+            }
+            if current.kind == "hire" {
+                return Err("Edit the hire card's name or role instead.".to_string());
             }
             let text = new_content.map(|s| s.trim()).unwrap_or("");
             if text.is_empty() {
@@ -879,6 +966,20 @@ pub fn decide_approval(
 ) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
         decide_approval_conn(conn, id, decision, new_content, actor)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+/// Edit a pending hire card: change the bot's name and/or its role.
+pub fn edit_hire_approval(
+    folder: &Path,
+    id: i64,
+    name: Option<&str>,
+    position: Option<&str>,
+    actor: &str,
+) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        crate::hire::edit_hire_conn(conn, id, name, position, actor)?;
         load_state_conn(conn, folder)
     })
 }
