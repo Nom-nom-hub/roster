@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -6,6 +7,7 @@ use crate::models::UpdateInfo;
 
 pub const RELEASES_API: &str = "https://api.github.com/repos/Nom-nom-hub/roster/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/Nom-nom-hub/roster/releases";
+pub const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/Nom-nom-hub/roster/releases/download/";
 
 /// Compare two dotted version strings ("v0.1.0" vs "0.2.0"). Returns true when
 /// `candidate` is newer than `current`.
@@ -30,69 +32,77 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     false
 }
 
-/// Check GitHub Releases for a newer version of the app. Never fails hard:
-/// the result always carries a message the UI can show at startup.
-pub async fn check_update(current_version: &str) -> UpdateInfo {
-    let client = match reqwest::Client::builder().timeout(Duration::from_secs(6)).build() {
-        Ok(c) => c,
-        Err(error) => {
-            return UpdateInfo {
-                status: "error".to_string(),
-                current_version: current_version.to_string(),
-                latest_version: None,
-                url: None,
-                message: format!("Could not check for updates: {error}"),
-            }
-        }
-    };
-    let response = client
-        .get(RELEASES_API)
-        .header("User-Agent", format!("Roster/{current_version}"))
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await;
-    let response = match response {
-        Ok(r) => r,
-        Err(_) => {
-            return UpdateInfo {
-                status: "error".to_string(),
-                current_version: current_version.to_string(),
-                latest_version: None,
-                url: Some(RELEASES_PAGE.to_string()),
-                message: format!("Update check: offline. You are on v{current_version}."),
-            }
-        }
-    };
-    if response.status().as_u16() == 404 {
-        return UpdateInfo {
-            status: "none".to_string(),
-            current_version: current_version.to_string(),
-            latest_version: None,
-            url: Some(RELEASES_PAGE.to_string()),
-            message: format!("Update check: no release published yet. You are on v{current_version}."),
-        };
+fn info(status: &str, current: &str, latest: Option<String>, url: Option<String>, message: String) -> UpdateInfo {
+    UpdateInfo {
+        status: status.to_string(),
+        current_version: current.to_string(),
+        latest_version: latest,
+        url,
+        notes: None,
+        setup_url: None,
+        setup_name: None,
+        portable_url: None,
+        portable: false,
+        message,
     }
-    if !response.status().is_success() {
-        return UpdateInfo {
-            status: "error".to_string(),
-            current_version: current_version.to_string(),
-            latest_version: None,
-            url: Some(RELEASES_PAGE.to_string()),
-            message: format!("Update check failed (HTTP {}). You are on v{current_version}.", response.status().as_u16()),
-        };
+}
+
+/// True when Roster is running from the portable exe (no uninstaller beside it
+/// and not inside an installed app folder). Non-Windows builds are never marked
+/// portable for the update flow.
+#[cfg(windows)]
+pub fn is_portable_build() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    if let Some(parent) = exe.parent() {
+        if parent.join("uninstall.exe").exists() {
+            return false;
+        }
     }
-    let body: Value = match response.json().await {
-        Ok(v) => v,
-        Err(_) => {
-            return UpdateInfo {
-                status: "error".to_string(),
-                current_version: current_version.to_string(),
-                latest_version: None,
-                url: Some(RELEASES_PAGE.to_string()),
-                message: format!("Update check got an unexpected reply. You are on v{current_version}."),
+    let path = exe.to_string_lossy().to_lowercase();
+    !(path.contains("\\appdata\\local\\roster\\") || path.contains("\\program files"))
+}
+
+#[cfg(not(windows))]
+pub fn is_portable_build() -> bool {
+    false
+}
+
+/// Find the Windows setup exe and the portable exe in a GitHub release.
+fn assets_from_release(body: &Value) -> (Option<String>, Option<String>, Option<String>) {
+    let mut setup_url = None;
+    let mut setup_name = None;
+    let mut portable_url = None;
+    if let Some(assets) = body.get("assets").and_then(|a| a.as_array()) {
+        for asset in assets {
+            let Some(name) = asset.get("name").and_then(|n| n.as_str()) else {
+                continue;
+            };
+            let Some(url) = asset.get("browser_download_url").and_then(|u| u.as_str()) else {
+                continue;
+            };
+            let lower = name.to_lowercase();
+            if lower.contains("portable") && lower.ends_with(".exe") {
+                if portable_url.is_none() {
+                    portable_url = Some(url.to_string());
+                }
+                continue;
+            }
+            if lower.ends_with(".exe") && (lower.contains("setup") || lower.contains("installer")) {
+                if setup_url.is_none() || lower.contains("x64") {
+                    setup_url = Some(url.to_string());
+                    setup_name = Some(name.to_string());
+                }
             }
         }
-    };
+    }
+    (setup_url, setup_name, portable_url)
+}
+
+/// Read a GitHub release JSON payload into an UpdateInfo. Pure so tests and the
+/// live check use the same parsing.
+pub fn parse_release(current_version: &str, body: &Value) -> UpdateInfo {
     let tag = body
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -104,31 +114,153 @@ pub async fn check_update(current_version: &str) -> UpdateInfo {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .unwrap_or_else(|| RELEASES_PAGE.to_string());
-    if tag.is_empty() {
-        return UpdateInfo {
-            status: "none".to_string(),
-            current_version: current_version.to_string(),
-            latest_version: None,
-            url: Some(url),
-            message: format!("Update check: no version tag found. You are on v{current_version}."),
-        };
-    }
-    let latest = tag.trim_start_matches(['v', 'V']).to_string();
-    if is_newer(&latest, current_version) {
-        UpdateInfo {
-            status: "available".to_string(),
-            current_version: current_version.to_string(),
-            latest_version: Some(latest.clone()),
-            url: Some(url),
-            message: format!("Update available: v{latest} (you are on v{current_version})."),
-        }
+    let notes = body
+        .get("body")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let (setup_url, setup_name, portable_url) = assets_from_release(body);
+    let mut result = if tag.is_empty() {
+        info(
+            "none",
+            current_version,
+            None,
+            Some(url),
+            format!("Update check: no version tag found. You are on v{current_version}."),
+        )
     } else {
-        UpdateInfo {
-            status: "current".to_string(),
-            current_version: current_version.to_string(),
-            latest_version: Some(latest.clone()),
-            url: Some(url),
-            message: format!("Update check: v{current_version} is the latest version."),
+        let latest = tag.trim_start_matches(['v', 'V']).to_string();
+        if is_newer(&latest, current_version) {
+            let message = if setup_url.is_some() {
+                format!("Update available: v{latest} (you are on v{current_version}).")
+            } else {
+                format!(
+                    "Update available: v{latest} (you are on v{current_version}). The release has no Windows setup file; download from the release page."
+                )
+            };
+            info("available", current_version, Some(latest), Some(url), message)
+        } else {
+            info(
+                "current",
+                current_version,
+                Some(latest.clone()),
+                Some(url),
+                format!("Update check: v{current_version} is the latest version."),
+            )
         }
+    };
+    result.notes = notes;
+    result.setup_url = setup_url;
+    result.setup_name = setup_name;
+    result.portable_url = portable_url;
+    result.portable = is_portable_build();
+    result
+}
+
+/// Check a releases endpoint for a newer version of the app. Never fails hard:
+/// the result always carries a message the UI can show.
+pub async fn check_update_from_url(current_version: &str, api_url: &str) -> UpdateInfo {
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(6)).build() {
+        Ok(c) => c,
+        Err(error) => {
+            return info(
+                "error",
+                current_version,
+                None,
+                None,
+                format!("Could not check for updates: {error}"),
+            )
+        }
+    };
+    let response = client
+        .get(api_url)
+        .header("User-Agent", format!("Roster/{current_version}"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await;
+    let response = match response {
+        Ok(r) => r,
+        Err(_) => {
+            return info(
+                "error",
+                current_version,
+                None,
+                Some(RELEASES_PAGE.to_string()),
+                format!("Update check: offline. You are on v{current_version}."),
+            )
+        }
+    };
+    if response.status().as_u16() == 404 {
+        return info(
+            "none",
+            current_version,
+            None,
+            Some(RELEASES_PAGE.to_string()),
+            format!("Update check: no release published yet. You are on v{current_version}."),
+        );
     }
+    if !response.status().is_success() {
+        return info(
+            "error",
+            current_version,
+            None,
+            Some(RELEASES_PAGE.to_string()),
+            format!(
+                "Update check failed (HTTP {}). You are on v{current_version}.",
+                response.status().as_u16()
+            ),
+        );
+    }
+    let body: Value = match response.json().await {
+        Ok(v) => v,
+        Err(_) => {
+            return info(
+                "error",
+                current_version,
+                None,
+                Some(RELEASES_PAGE.to_string()),
+                format!("Update check got an unexpected reply. You are on v{current_version}."),
+            )
+        }
+    };
+    parse_release(current_version, &body)
+}
+
+/// Check GitHub Releases for a newer version of the app.
+pub async fn check_update(current_version: &str) -> UpdateInfo {
+    check_update_from_url(current_version, RELEASES_API).await
+}
+
+/// Download the setup exe from a release asset URL into `dest`. Only GitHub
+/// release download URLs from this repo are accepted.
+pub async fn download_update_file(url: &str, dest: &Path) -> Result<u64, String> {
+    let url = url.trim();
+    if !url.starts_with(RELEASE_DOWNLOAD_PREFIX) || !url.to_lowercase().ends_with(".exe") {
+        return Err("The update link is not a Roster release setup file.".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("Could not prepare the download: {e}"))?;
+    let response = client
+        .get(url)
+        .header("User-Agent", format!("Roster/{}", crate::APP_VERSION))
+        .send()
+        .await
+        .map_err(|e| format!("Could not download the update: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("The update download failed (HTTP {}).", response.status().as_u16()));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("The update download stopped: {e}"))?;
+    if bytes.len() < 1024 {
+        return Err("The downloaded update file is too small to be the installer.".to_string());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not prepare the update folder: {e}"))?;
+    }
+    std::fs::write(dest, &bytes).map_err(|e| format!("Could not save the update file: {e}"))?;
+    Ok(bytes.len() as u64)
 }

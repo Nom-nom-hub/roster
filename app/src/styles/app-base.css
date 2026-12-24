@@ -366,6 +366,22 @@
   background: var(--accent);
   box-shadow: 0 0 0 3px rgba(255, 122, 82, 0.22);
 }
+.update-chip--button {
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.2;
+  cursor: pointer;
+  appearance: none;
+  transition: transform 0.2s var(--spring), background 0.2s, border-color 0.2s;
+}
+.update-chip--button:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  background: rgba(255, 122, 82, 0.18);
+}
+.update-chip--button:active {
+  transform: translateY(0) scale(0.98);
+}
 .update-chip--error .update-chip__dot,
 .update-chip--none .update-chip__dot {
   background: var(--orange);

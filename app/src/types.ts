@@ -11,11 +11,20 @@ export interface Company {
   createdAt: number;
 }
 
+export interface CustomRoleInput {
+  title: string;
+  dept: string;
+  duties: string[];
+  tone: Tone;
+  tools: string[];
+}
+
 export interface Hand {
   id: number;
   name: string;
   position: string;
   title: string;
+  dept: string;
   tone: Tone;
   variant: number;
   duties: string[];
@@ -60,6 +69,7 @@ export interface Job {
   status: JobStatus;
   ownerId: number;
   ownerName: string;
+  ownerTitle: string;
   ownerTone: Tone;
   ownerVariant: number;
   createdAt: number;
@@ -80,6 +90,12 @@ export interface HireDraft {
   profile: string;
   interview: InterviewQa[];
   chiefAgreed?: boolean;
+  dept?: string;
+  tone?: Tone;
+  variant?: number;
+  duties?: string[];
+  tools?: string[];
+  signoff?: string[];
 }
 
 export interface Approval {
@@ -173,6 +189,11 @@ export interface UpdateInfo {
   currentVersion: string;
   latestVersion: string | null;
   url: string | null;
+  notes?: string | null;
+  setupUrl?: string | null;
+  setupName?: string | null;
+  portableUrl?: string | null;
+  portable?: boolean;
   message: string;
 }
 

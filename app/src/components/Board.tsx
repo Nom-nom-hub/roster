@@ -234,7 +234,8 @@ export function Board({
                           {job.detail ? <p className="job-card__detail">{job.detail}</p> : null}
                           <div className="job-card__foot">
                             <span className="job-card__owner">
-                              {job.ownerName} · #{job.id}
+                              {job.ownerName}
+                              {job.ownerTitle ? ` · ${job.ownerTitle}` : ''} · #{job.id}
                             </span>
                             <select
                               className="job-card__move"

@@ -60,6 +60,7 @@ export const KIND_LABEL: Record<string, string> = {
 export const TOOL_LABEL: Record<string, string> = {
   add_job: 'Add jobs',
   move_job: 'Move jobs',
+  assign_job: 'Assign jobs',
   request_approval: 'Ask for sign-off',
   propose_rule: 'Add a handbook rule',
   report_incident: 'Report an incident',
@@ -67,4 +68,29 @@ export const TOOL_LABEL: Record<string, string> = {
   open_candidate: 'Open a candidate',
   ask_candidate: 'Interview a candidate',
   propose_hire: 'Propose a hire',
+  endorse_hire: 'Endorse a hire',
 };
+
+export const ALL_TOOLS = [
+  'add_job',
+  'move_job',
+  'assign_job',
+  'request_approval',
+  'propose_rule',
+  'report_incident',
+  'list_board',
+  'open_candidate',
+  'ask_candidate',
+  'propose_hire',
+  'endorse_hire',
+] as const;
+
+export const TONE_OPTIONS: Array<{ id: 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'pink'; label: string }> = [
+  { id: 'orange', label: 'Orange' },
+  { id: 'purple', label: 'Purple' },
+  { id: 'blue', label: 'Blue' },
+  { id: 'green', label: 'Green' },
+  { id: 'pink', label: 'Pink' },
+  { id: 'brown', label: 'Brown' },
+  { id: 'red', label: 'Red' },
+];

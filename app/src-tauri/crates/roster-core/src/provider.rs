@@ -10,6 +10,22 @@ use tokio_util::sync::CancellationToken;
 
 use crate::models::TestResult;
 
+/// Hard limit for every model call, including streaming and candidate interviews.
+pub const MODEL_TIMEOUT_DEFAULT_SECS: u64 = 30;
+pub const MODEL_TIMEOUT_MESSAGE: &str = "The model did not answer in time.";
+
+/// The timeout for one model call. Tests can lower it with ROSTER_MODEL_TIMEOUT_MS.
+pub fn model_timeout() -> Duration {
+    if let Ok(raw) = std::env::var("ROSTER_MODEL_TIMEOUT_MS") {
+        if let Ok(ms) = raw.trim().parse::<u64>() {
+            if ms > 0 {
+                return Duration::from_millis(ms);
+            }
+        }
+    }
+    Duration::from_secs(MODEL_TIMEOUT_DEFAULT_SECS)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WireMessage {
     pub role: String,
@@ -330,6 +346,7 @@ impl ChatProvider for OpenAiCompat {
         let client = self.client.clone();
         let api_key = self.api_key.clone();
         tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + model_timeout();
             let mut body = json!({
                 "model": request.model,
                 "stream": true,
@@ -346,6 +363,10 @@ impl ChatProvider for OpenAiCompat {
             let send = builder.send();
             let response = tokio::select! {
                 _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep_until(deadline) => {
+                    let _ = tx.send(ProviderEvent::Error(MODEL_TIMEOUT_MESSAGE.to_string())).await;
+                    return;
+                }
                 result = send => result,
             };
             let response = match response {
@@ -361,7 +382,14 @@ impl ChatProvider for OpenAiCompat {
             };
             if !response.status().is_success() {
                 let status = response.status().as_u16();
-                let text = response.text().await.unwrap_or_default();
+                let text = tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        let _ = tx.send(ProviderEvent::Error(MODEL_TIMEOUT_MESSAGE.to_string())).await;
+                        return;
+                    }
+                    text = response.text() => text.unwrap_or_default(),
+                };
                 let _ = tx.send(ProviderEvent::Error(status_message(status, &text))).await;
                 return;
             }
@@ -371,6 +399,10 @@ impl ChatProvider for OpenAiCompat {
             loop {
                 let chunk = tokio::select! {
                     _ = cancel.cancelled() => return,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        let _ = tx.send(ProviderEvent::Error(MODEL_TIMEOUT_MESSAGE.to_string())).await;
+                        return;
+                    }
                     chunk = stream.next() => chunk,
                 };
                 let events = match chunk {

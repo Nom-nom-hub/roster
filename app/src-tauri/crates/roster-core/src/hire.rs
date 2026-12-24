@@ -6,24 +6,197 @@ use std::path::Path;
 
 use futures_util::StreamExt;
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::{
-    get_approval, hire_hand_conn, insert_message, log_approval_action, now_ms,
-    request_approval_conn,
+    custom_position_id, get_approval, hire_hand_with_role_conn, insert_message, log_approval_action,
+    now_ms, request_approval_conn,
 };
-use crate::models::{Approval, Candidate, Hand, HireDraft, InterviewQa, Settings};
-use crate::positions::{find_position, POSITIONS};
+use crate::models::{Approval, Candidate, CustomRoleInput, Hand, HireDraft, InterviewQa, Settings, TONES};
+use crate::positions::{find_position, ALL_TOOLS, POSITIONS};
 use crate::provider::{ChatProvider, ChatRequest, OpenAiCompat, ProviderEvent, WireMessage};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct StoredRole {
+    title: String,
+    dept: String,
+    tone: String,
+    variant: i64,
+    duties: Vec<String>,
+    tools: Vec<String>,
+    signoff: Vec<String>,
+}
+
+fn builtin_role(def: &crate::positions::PositionDef) -> StoredRole {
+    StoredRole {
+        title: def.title.to_string(),
+        dept: def.dept.to_string(),
+        tone: def.tone.to_string(),
+        variant: def.variant,
+        duties: def.duties.iter().map(|s| s.to_string()).collect(),
+        tools: def.tools.iter().map(|s| s.to_string()).collect(),
+        signoff: def.signoff.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+pub fn title_case(raw: &str) -> String {
+    raw.split(|c: char| c.is_whitespace() || c == '-' || c == '_')
+        .filter(|s| !s.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Build and validate a custom role, with a position id derived from its title
+/// (or a built-in id when the role is laid over a built-in position).
+fn normalize_custom_role(input: &CustomRoleInput, position_hint: &str) -> Result<(String, StoredRole), String> {
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Err("Give the custom role a title.".to_string());
+    }
+    if title.chars().count() > 64 {
+        return Err("Keep the role title to 64 characters or fewer.".to_string());
+    }
+    let dept = if input.dept.trim().is_empty() { "Team" } else { input.dept.trim() };
+    if dept.chars().count() > 40 {
+        return Err("Keep the department to 40 characters or fewer.".to_string());
+    }
+    let tone = if input.tone.trim().is_empty() { "blue" } else { input.tone.trim() };
+    if !TONES.contains(&tone) {
+        return Err(format!("Unknown colour \"{tone}\". Use one of: {}.", TONES.join(", ")));
+    }
+    let mut duties: Vec<String> = input
+        .duties
+        .iter()
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty())
+        .collect();
+    if duties.is_empty() {
+        duties.push(format!("Own {title} work on the board and report clearly."));
+    }
+    if duties.len() > 8 {
+        return Err("Keep the duty list to 8 lines or fewer.".to_string());
+    }
+    if duties.iter().any(|d| d.chars().count() > 160) {
+        return Err("Keep each duty to 160 characters or fewer.".to_string());
+    }
+    let mut tools: Vec<String> = Vec::new();
+    for tool in &input.tools {
+        let clean = tool.trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if !ALL_TOOLS.contains(&clean) {
+            return Err(format!("Unknown tool \"{clean}\". Use only real Roster tools."));
+        }
+        if !tools.iter().any(|t| t == clean) {
+            tools.push(clean.to_string());
+        }
+    }
+    if tools.is_empty() {
+        tools = ALL_TOOLS.iter().map(|t| t.to_string()).collect();
+    }
+    let signoff = vec!["Anything that leaves the company needs Teck's approval.".to_string()];
+    let hint = position_hint.trim();
+    let position_id = if find_position(hint).is_some() {
+        hint.to_string()
+    } else if hint.starts_with("custom-") {
+        hint.to_string()
+    } else {
+        custom_position_id(title)
+    };
+    Ok((
+        position_id,
+        StoredRole {
+            title: title.to_string(),
+            dept: dept.to_string(),
+            tone: tone.to_string(),
+            variant: 0,
+            duties,
+            tools,
+            signoff,
+        },
+    ))
+}
+
+fn resolve_role(position: &str, input: Option<&CustomRoleInput>) -> Result<(String, StoredRole), String> {
+    let position = position.trim();
+    if let Some(input) = input {
+        if !input.title.trim().is_empty() {
+            return normalize_custom_role(input, position);
+        }
+    }
+    if let Some(def) = find_position(position) {
+        return Ok((def.id.to_string(), builtin_role(def)));
+    }
+    if !position.is_empty() {
+        let fallback = CustomRoleInput {
+            title: title_case(position),
+            dept: "Team".to_string(),
+            duties: Vec::new(),
+            tone: "blue".to_string(),
+            tools: Vec::new(),
+        };
+        return normalize_custom_role(&fallback, "");
+    }
+    Err(format!(
+        "open_candidate needs one of the built-in positions ({}) or a custom role title.",
+        position_ids().join(", ")
+    ))
+}
+
+fn candidate_profile(role: &StoredRole, reason: &str) -> String {
+    let duties = role.duties.join(" ");
+    let reason = reason.trim();
+    if reason.is_empty() {
+        format!("Candidate bot for {} ({}). Duties: {}", role.title, role.dept, duties)
+    } else {
+        format!("Candidate bot for {} ({}). Opened because: {}. Duties: {}", role.title, role.dept, reason, duties)
+    }
+}
 
 fn candidate_from_row(row: &Row<'_>) -> rusqlite::Result<Candidate> {
     let interview_raw: String = row.get(5)?;
     let position: String = row.get(1)?;
-    let title = find_position(&position).map(|p| p.title.to_string()).unwrap_or_else(|| position.clone());
+    let role_raw: String = row.get(10)?;
+    let role = if role_raw.trim().is_empty() {
+        match find_position(&position) {
+            Some(def) => builtin_role(def),
+            None => StoredRole {
+                title: position.clone(),
+                dept: "Team".to_string(),
+                tone: "blue".to_string(),
+                variant: 0,
+                duties: vec![format!("Own {position} work on the board and report clearly.")],
+                tools: ALL_TOOLS.iter().map(|s| s.to_string()).collect(),
+                signoff: vec!["Anything that leaves the company needs Teck's approval.".to_string()],
+            },
+        }
+    } else {
+        serde_json::from_str::<StoredRole>(&role_raw).unwrap_or_else(|_| match find_position(&position) {
+            Some(def) => builtin_role(def),
+            None => StoredRole {
+                title: position.clone(),
+                dept: "Team".to_string(),
+                tone: "blue".to_string(),
+                variant: 0,
+                duties: vec![],
+                tools: ALL_TOOLS.iter().map(|s| s.to_string()).collect(),
+                signoff: vec![],
+            },
+        })
+    };
     Ok(Candidate {
         id: row.get(0)?,
         position,
-        title,
+        title: role.title.clone(),
         reason: row.get(2)?,
         profile: row.get(3)?,
         interview: serde_json::from_str(&interview_raw).unwrap_or_default(),
@@ -32,12 +205,18 @@ fn candidate_from_row(row: &Row<'_>) -> rusqlite::Result<Candidate> {
         proposed_by: row.get(7)?,
         proposed_name: row.get(8)?,
         proposed_why: row.get(9)?,
+        dept: role.dept,
+        tone: role.tone,
+        variant: role.variant,
+        duties: role.duties,
+        tools: role.tools,
+        signoff: role.signoff,
     })
 }
 
 pub fn get_candidate_conn(conn: &Connection, id: i64) -> Result<Option<Candidate>, String> {
     conn.query_row(
-        "SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why FROM candidates WHERE id = ?1",
+        "SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why, role_json FROM candidates WHERE id = ?1",
         params![id],
         candidate_from_row,
     )
@@ -47,7 +226,7 @@ pub fn get_candidate_conn(conn: &Connection, id: i64) -> Result<Option<Candidate
 
 pub fn list_candidates_conn(conn: &Connection) -> Result<Vec<Candidate>, String> {
     let mut stmt = conn
-        .prepare("SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why FROM candidates ORDER BY id")
+        .prepare("SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why, role_json FROM candidates ORDER BY id")
         .map_err(|e| format!("Could not read candidates: {e}"))?;
     let rows = stmt
         .query_map([], candidate_from_row)
@@ -56,34 +235,55 @@ pub fn list_candidates_conn(conn: &Connection) -> Result<Vec<Candidate>, String>
         .map_err(|e| format!("Could not read candidates: {e}"))
 }
 
-fn candidate_profile(def: &crate::positions::PositionDef, reason: &str) -> String {
-    let duties = def.duties.join(" ");
-    let reason = reason.trim();
-    if reason.is_empty() {
-        format!("Candidate bot for {} ({}). Duties: {}", def.title, def.dept, duties)
-    } else {
-        format!("Candidate bot for {} ({}). Opened because: {}. Duties: {}", def.title, def.dept, reason, duties)
-    }
+/// Create a candidate bot for a built-in position. It is not on the roster yet
+/// and has no channel.
+pub fn open_candidate_conn(conn: &Connection, position: &str, reason: &str) -> Result<Candidate, String> {
+    open_candidate_with_role_conn(conn, position, reason, None)
 }
 
-/// Create a candidate bot for one of the six real positions. It is not on the
-/// roster yet and has no channel.
-pub fn open_candidate_conn(conn: &Connection, position: &str, reason: &str) -> Result<Candidate, String> {
-    let def = find_position(position.trim())
-        .ok_or_else(|| format!("Unknown position: {position}. Use one of: {}.", position_ids().join(", ")))?;
+/// Create a candidate bot for a built-in position or a custom role.
+pub fn open_candidate_with_role_conn(
+    conn: &Connection,
+    position: &str,
+    reason: &str,
+    role: Option<&CustomRoleInput>,
+) -> Result<Candidate, String> {
     let reason = reason.trim();
     if reason.chars().count() > 280 {
         return Err("Keep the reason for a candidate to 280 characters or fewer.".to_string());
     }
-    let profile = candidate_profile(def, reason);
+    let (position_id, stored) = resolve_role(position, role)?;
+    let profile = candidate_profile(&stored, reason);
+    let raw = serde_json::to_string(&stored).map_err(|e| format!("Could not save the role: {e}"))?;
     let now = now_ms();
     conn.execute(
-        "INSERT INTO candidates(position, reason, profile, created_at, interview, hired, stage) VALUES (?1, ?2, ?3, ?4, '[]', 0, 'open')",
-        params![def.id, reason, profile, now],
+        "INSERT INTO candidates(position, role_json, reason, profile, created_at, interview, hired, stage) VALUES (?1, ?2, ?3, ?4, ?5, '[]', 0, 'open')",
+        params![position_id, raw, reason, profile, now],
     )
     .map_err(|e| format!("Could not open the candidate: {e}"))?;
     let id = conn.last_insert_rowid();
     get_candidate_conn(conn, id)?.ok_or_else(|| "The candidate could not be read back.".to_string())
+}
+
+/// Replace a candidate's role with a custom role (used by propose_hire when a
+/// hand sets the role at proposal time).
+pub fn update_candidate_role_conn(
+    conn: &Connection,
+    candidate_id: i64,
+    position_hint: &str,
+    input: &CustomRoleInput,
+) -> Result<Candidate, String> {
+    let candidate = get_candidate_conn(conn, candidate_id)?
+        .ok_or_else(|| format!("Candidate {candidate_id} does not exist. Open one with open_candidate first."))?;
+    let (position_id, stored) = normalize_custom_role(input, position_hint)?;
+    let profile = candidate_profile(&stored, &candidate.reason);
+    let raw = serde_json::to_string(&stored).map_err(|e| format!("Could not save the role: {e}"))?;
+    conn.execute(
+        "UPDATE candidates SET position = ?1, role_json = ?2, profile = ?3 WHERE id = ?4",
+        params![position_id, raw, profile, candidate_id],
+    )
+    .map_err(|e| format!("Could not update the candidate role: {e}"))?;
+    get_candidate_conn(conn, candidate_id)?.ok_or_else(|| "The candidate could not be read back.".to_string())
 }
 
 pub fn position_ids() -> Vec<&'static str> {
@@ -127,18 +327,18 @@ pub async fn ask_candidate_flow(
         let state = crate::db::load_state_conn(&conn, folder)?;
         (candidate, state.company.name, state.company.does)
     };
-    let def = find_position(&candidate.position).ok_or_else(|| "That candidate has an unknown position.".to_string())?;
     if settings.api_key.trim().is_empty() && !crate::chat::is_local_endpoint(&settings.base_url) {
         return Err("No API key yet. The candidate cannot be interviewed without a model call.".to_string());
     }
     let model = if hand.model.trim().is_empty() { settings.model.clone() } else { hand.model.clone() };
     let system = format!(
-        "You are a candidate bot being interviewed inside the Roster desktop app for the {title} position at {company}. You are a bot, not a human, and you live in this app if hired. The company does: {does}.\nYour duties would be:\n{duties}\nYour sign-off rules would be:\n{signoff}\nAnswer the interviewer's question in character, in two to four sentences of plain text. No numbered lists, no markdown. Never invent services, salaries, websites or tools you would not have.",
-        title = def.title,
+        "You are a candidate bot being interviewed inside the Roster desktop app for the {title} role ({dept}) at {company}. You are a bot, not a human, and you live in this app if hired. The company does: {does}.\nYour duties would be:\n{duties}\nYour sign-off rules would be:\n{signoff}\nAnswer the interviewer's question in character, in two to four sentences of plain text. No numbered lists, no markdown. Never invent services, salaries, websites or tools you would not have.",
+        title = candidate.title,
+        dept = candidate.dept,
         company = company_name,
         does = company_does,
-        duties = def.duties.iter().map(|d| format!("- {d}")).collect::<Vec<_>>().join("\n"),
-        signoff = def.signoff.iter().map(|d| format!("- {d}")).collect::<Vec<_>>().join("\n"),
+        duties = candidate.duties.iter().map(|d| format!("- {d}")).collect::<Vec<_>>().join("\n"),
+        signoff = candidate.signoff.iter().map(|d| format!("- {d}")).collect::<Vec<_>>().join("\n"),
     );
     let request = ChatRequest {
         model,
@@ -180,23 +380,39 @@ pub async fn ask_candidate_flow(
 }
 
 fn hire_content(draft: &HireDraft) -> String {
+    let builtin = find_position(&draft.position);
+    let dept = if !draft.dept.trim().is_empty() {
+        draft.dept.trim()
+    } else {
+        builtin.map(|d| d.dept).unwrap_or(draft.position.as_str())
+    };
     let mut out = format!(
         "Hire: {}\nRole: {} ({})\nWhy: {}\n",
         draft.name,
         draft.title,
-        draft.position,
+        dept,
         if draft.why.trim().is_empty() { "(no reason given)" } else { draft.why.trim() }
     );
     if draft.chief_agreed {
         out.push_str("Chief of Staff agreed.\n");
     }
-    if let Some(def) = find_position(&draft.position) {
+    let duties: Vec<String> = if !draft.duties.is_empty() {
+        draft.duties.clone()
+    } else {
+        builtin.map(|d| d.duties.iter().map(|s| s.to_string()).collect()).unwrap_or_default()
+    };
+    let signoff: Vec<String> = if !draft.signoff.is_empty() {
+        draft.signoff.clone()
+    } else {
+        builtin.map(|d| d.signoff.iter().map(|s| s.to_string()).collect()).unwrap_or_default()
+    };
+    if !duties.is_empty() {
         out.push_str("\nDuties:\n");
-        for duty in def.duties {
+        for duty in &duties {
             out.push_str(&format!("- {duty}\n"));
         }
         out.push_str("Sign-off rules:\n");
-        for rule in def.signoff {
+        for rule in &signoff {
             out.push_str(&format!("- {rule}\n"));
         }
     }
@@ -221,7 +437,6 @@ pub fn propose_hire_conn(conn: &Connection, hand: &Hand, candidate_id: i64, name
     if name.chars().count() > 32 {
         return Err("Keep the bot's name to 32 characters or fewer.".to_string());
     }
-    let def = find_position(&candidate.position).ok_or_else(|| "That candidate has an unknown position.".to_string())?;
     let why = why.trim();
     if why.is_empty() {
         return Err("Say in one line why this candidate fits.".to_string());
@@ -253,11 +468,17 @@ pub fn propose_hire_conn(conn: &Connection, hand: &Hand, candidate_id: i64, name
         candidate_id,
         name: name.to_string(),
         position: candidate.position.clone(),
-        title: def.title.to_string(),
+        title: candidate.title.clone(),
         why: why.to_string(),
         profile: candidate.profile.clone(),
         interview: candidate.interview.clone(),
         chief_agreed,
+        dept: candidate.dept.clone(),
+        tone: candidate.tone.clone(),
+        variant: candidate.variant,
+        duties: candidate.duties.clone(),
+        tools: candidate.tools.clone(),
+        signoff: candidate.signoff.clone(),
     };
     let title = format!("Hire {} as {}", draft.name, draft.title);
     let content = hire_content(&draft);
@@ -412,9 +633,17 @@ pub fn edit_hire_conn(conn: &Connection, id: i64, name: Option<&str>, position: 
         draft.name = clean.to_string();
     }
     if let Some(raw) = position {
-        let def = find_position(raw.trim()).ok_or_else(|| format!("Unknown position: {raw}"))?;
-        draft.position = def.id.to_string();
-        draft.title = def.title.to_string();
+        let raw = raw.trim();
+        if raw != draft.position {
+            let def = find_position(raw).ok_or_else(|| format!("Unknown position: {raw}"))?;
+            draft.position = def.id.to_string();
+            draft.title = def.title.to_string();
+            draft.dept = def.dept.to_string();
+            draft.tone = def.tone.to_string();
+            draft.duties = def.duties.iter().map(|s| s.to_string()).collect();
+            draft.tools = def.tools.iter().map(|s| s.to_string()).collect();
+            draft.signoff = def.signoff.iter().map(|s| s.to_string()).collect();
+        }
     }
     let title = format!("Hire {} as {}", draft.name, draft.title);
     let content = hire_content(&draft);
@@ -435,7 +664,18 @@ pub fn on_hire_approved(conn: &Connection, approval: &Approval, actor: &str) -> 
         .hire
         .clone()
         .ok_or_else(|| "This hire card has no candidate details. Discard it and ask the hand to propose the hire again.".to_string())?;
-    let hand = hire_hand_conn(conn, &draft.name, &draft.position, "")?;
+    let role_input = if draft.duties.is_empty() && draft.tone.is_empty() && draft.dept.is_empty() {
+        None
+    } else {
+        Some(CustomRoleInput {
+            title: draft.title.clone(),
+            dept: draft.dept.clone(),
+            duties: draft.duties.clone(),
+            tone: draft.tone.clone(),
+            tools: draft.tools.clone(),
+        })
+    };
+    let hand = hire_hand_with_role_conn(conn, &draft.name, &draft.position, "", role_input.as_ref())?;
     conn.execute("UPDATE candidates SET hired = 1, stage = 'hired' WHERE id = ?1", params![draft.candidate_id])
         .map_err(|e| format!("Could not update the candidate: {e}"))?;
     let first_duty = hand.duties.first().cloned().unwrap_or_else(|| "I am ready for work.".to_string());

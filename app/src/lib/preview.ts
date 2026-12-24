@@ -12,6 +12,7 @@ import type {
   Bootstrap,
   ChatEvent,
   CompanyState,
+  CustomRoleInput,
   Hand,
   Job,
   JobStatus,
@@ -28,7 +29,9 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 
-const ALL_TOOLS = ['add_job', 'move_job', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire'];
+const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire'];
+const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
+const RELEASES_PAGE = 'https://github.com/Nom-nom-hub/roster/releases';
 
 const POSITIONS: PositionView[] = [
   {
@@ -127,6 +130,30 @@ function slugify(name: string): string {
   return slug || 'my-company';
 }
 
+function customPositionId(title: string): string {
+  const slug = slugify(title);
+  return slug === 'my-company' ? 'custom-role' : `custom-${slug}`;
+}
+
+function isNewer(candidate: string, current: string): boolean {
+  const parts = (v: string) =>
+    v
+      .trim()
+      .replace(/^[vV]/, '')
+      .split(/[^0-9]+/)
+      .filter(Boolean)
+      .map((n) => Number(n) || 0);
+  const a = parts(candidate);
+  const b = parts(current);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
 export function createPreviewApi(): RosterApi {
   const handlers = new Set<(event: ChatEvent) => void>();
   const tokens = new Map<string, boolean>();
@@ -146,7 +173,7 @@ export function createPreviewApi(): RosterApi {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.3',
+        version: '0.0.4',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -180,25 +207,49 @@ export function createPreviewApi(): RosterApi {
     async loadState() {
       return require();
     },
-    async hireHand(name: string, position: string, model: string) {
+    async hireHand(name: string, position: string, model: string, custom?: CustomRoleInput | null) {
       const state = require();
       const trimmed = name.trim();
       if (!trimmed) throw new Error('Give the hand a name.');
-      const def = POSITIONS.find((p) => p.id === position);
-      if (!def) throw new Error(`Unknown position: ${position}`);
-      const hand: Hand = {
-        id: nextId(state.hands),
-        name: trimmed,
-        position: def.id,
-        title: def.title,
-        tone: def.tone as Tone,
-        variant: (def.variant + (nameHash(trimmed) % 2)) % 4,
-        duties: def.duties,
-        tools: def.tools,
-        signoff: def.signoff,
-        model: model.trim(),
-        hiredAt: Date.now(),
-      };
+      let hand: Hand;
+      if (custom) {
+        const title = custom.title.trim();
+        if (!title) throw new Error('Give the custom role a title.');
+        const duties = custom.duties.map((d) => d.trim()).filter(Boolean);
+        if (duties.length === 0) duties.push(`Own ${title} work on the board and report clearly.`);
+        const tools = custom.tools.length > 0 ? custom.tools : ALL_TOOLS;
+        hand = {
+          id: nextId(state.hands),
+          name: trimmed,
+          position: customPositionId(title),
+          title,
+          dept: custom.dept.trim() || 'Team',
+          tone: (custom.tone || 'blue') as Tone,
+          variant: nameHash(trimmed) % 4,
+          duties,
+          tools,
+          signoff: ["Anything that leaves the company needs Teck's approval."],
+          model: model.trim(),
+          hiredAt: Date.now(),
+        };
+      } else {
+        const def = POSITIONS.find((p) => p.id === position);
+        if (!def) throw new Error(`Unknown position: ${position}`);
+        hand = {
+          id: nextId(state.hands),
+          name: trimmed,
+          position: def.id,
+          title: def.title,
+          dept: def.dept,
+          tone: def.tone as Tone,
+          variant: (def.variant + (nameHash(trimmed) % 2)) % 4,
+          duties: def.duties,
+          tools: def.tools,
+          signoff: def.signoff,
+          model: model.trim(),
+          hiredAt: Date.now(),
+        };
+      }
       return commit({ ...state, hands: [...state.hands, hand] });
     },
     async addJob(title: string, detail: string, ownerId: number) {
@@ -214,6 +265,7 @@ export function createPreviewApi(): RosterApi {
         status: 'open',
         ownerId: owner.id,
         ownerName: owner.name,
+        ownerTitle: owner.title,
         ownerTone: owner.tone,
         ownerVariant: owner.variant,
         createdAt: now,
@@ -247,17 +299,19 @@ export function createPreviewApi(): RosterApi {
       if (approval.kind === 'hire' && approval.hire) {
         const draft = approval.hire;
         const def = POSITIONS.find((p) => p.id === draft.position);
-        if (def) {
+        const isCustom = Boolean(draft.tone || draft.duties?.length || draft.dept);
+        if (def || isCustom) {
           const hand: Hand = {
             id: nextId(state.hands),
             name: draft.name,
-            position: def.id,
-            title: def.title,
-            tone: def.tone as Tone,
-            variant: (def.variant + (nameHash(draft.name) % 2)) % 4,
-            duties: def.duties,
-            tools: def.tools,
-            signoff: def.signoff,
+            position: def && !isCustom ? def.id : draft.position || customPositionId(draft.title),
+            title: draft.title || def?.title || 'Hand',
+            dept: draft.dept || def?.dept || 'Team',
+            tone: (draft.tone || def?.tone || 'blue') as Tone,
+            variant: (draft.variant ?? def?.variant ?? 0) + (nameHash(draft.name) % 2),
+            duties: draft.duties?.length ? draft.duties : def?.duties ?? [],
+            tools: draft.tools?.length ? draft.tools : def?.tools ?? ALL_TOOLS,
+            signoff: draft.signoff?.length ? draft.signoff : def?.signoff ?? ["Anything that leaves the company needs Teck's approval."],
             model: '',
             hiredAt: now,
           };
@@ -374,13 +428,67 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      return {
-        status: 'error',
-        currentVersion: '0.0.3',
-        latestVersion: null,
-        url: null,
-        message: 'Update check runs in the desktop app.',
-      };
+      const current = '0.0.4';
+      try {
+        const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
+        if (res.status === 404) {
+          return { status: 'none', currentVersion: current, latestVersion: null, url: RELEASES_PAGE, message: `Update check: no release published yet. You are on v${current}.` };
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = (await res.json()) as {
+          tag_name?: string;
+          html_url?: string;
+          body?: string;
+          assets?: Array<{ name?: string; browser_download_url?: string }>;
+        };
+        const tag = (body.tag_name ?? '').trim();
+        const latest = tag.replace(/^[vV]/, '');
+        let setupUrl: string | null = null;
+        let setupName: string | null = null;
+        let portableUrl: string | null = null;
+        for (const asset of body.assets ?? []) {
+          const name = (asset.name ?? '').toLowerCase();
+          const url = asset.browser_download_url ?? '';
+          if (!url) continue;
+          if (name.includes('portable') && name.endsWith('.exe')) portableUrl = portableUrl ?? url;
+          else if (name.endsWith('.exe') && (name.includes('setup') || name.includes('installer'))) {
+            if (!setupUrl || name.includes('x64')) {
+              setupUrl = url;
+              setupName = asset.name ?? null;
+            }
+          }
+        }
+        const notes = (body.body ?? '').trim() || null;
+        if (!tag) {
+          return { status: 'none', currentVersion: current, latestVersion: null, url: body.html_url ?? RELEASES_PAGE, notes, portable: false, message: `Update check: no version tag found. You are on v${current}.` };
+        }
+        if (isNewer(latest, current)) {
+          return {
+            status: 'available',
+            currentVersion: current,
+            latestVersion: latest,
+            url: body.html_url ?? RELEASES_PAGE,
+            notes,
+            setupUrl,
+            setupName,
+            portableUrl,
+            portable: false,
+            message: `Update available: v${latest} (you are on v${current}).`,
+          };
+        }
+        return { status: 'current', currentVersion: current, latestVersion: latest, url: body.html_url ?? RELEASES_PAGE, notes, portable: false, message: `Update check: v${current} is the latest version.` };
+      } catch {
+        return { status: 'error', currentVersion: current, latestVersion: null, url: RELEASES_PAGE, message: `Update check: offline. You are on v${current}.` };
+      }
+    },
+    async downloadUpdate() {
+      throw new Error('Update install needs the desktop app on Windows.');
+    },
+    async installUpdate() {
+      throw new Error('Update install needs the desktop app on Windows.');
+    },
+    async openExternal(url: string) {
+      window.open(url, '_blank', 'noopener,noreferrer');
     },
     async sendMessage(requestId: string, channel: string, text: string) {
       const state = require();

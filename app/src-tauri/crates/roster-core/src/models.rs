@@ -10,6 +10,24 @@ pub struct Company {
     pub created_at: i64,
 }
 
+pub const TONES: [&str; 7] = ["brown", "orange", "red", "green", "blue", "purple", "pink"];
+
+/// A role made by Teck or a hand: title, department, short duty list, palette
+/// colour and the tool set on the hand's record.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomRoleInput {
+    pub title: String,
+    #[serde(default)]
+    pub dept: String,
+    #[serde(default)]
+    pub duties: Vec<String>,
+    #[serde(default)]
+    pub tone: String,
+    #[serde(default)]
+    pub tools: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hand {
@@ -17,6 +35,8 @@ pub struct Hand {
     pub name: String,
     pub position: String,
     pub title: String,
+    #[serde(default)]
+    pub dept: String,
     pub tone: String,
     pub variant: i64,
     pub duties: Vec<String>,
@@ -80,6 +100,8 @@ pub struct Job {
     pub status: String,
     pub owner_id: i64,
     pub owner_name: String,
+    #[serde(default)]
+    pub owner_title: String,
     pub owner_tone: String,
     pub owner_variant: i64,
     pub created_at: i64,
@@ -132,6 +154,18 @@ pub struct HireDraft {
     /// True when the Chief of Staff endorsed this hire before the card went to Teck.
     #[serde(default)]
     pub chief_agreed: bool,
+    #[serde(default)]
+    pub dept: String,
+    #[serde(default)]
+    pub tone: String,
+    #[serde(default)]
+    pub variant: i64,
+    #[serde(default)]
+    pub duties: Vec<String>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub signoff: Vec<String>,
 }
 
 /// A candidate bot opened by a hand. It is not on the roster until a hire
@@ -155,6 +189,18 @@ pub struct Candidate {
     pub proposed_name: String,
     #[serde(default)]
     pub proposed_why: String,
+    #[serde(default)]
+    pub dept: String,
+    #[serde(default)]
+    pub tone: String,
+    #[serde(default)]
+    pub variant: i64,
+    #[serde(default)]
+    pub duties: Vec<String>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub signoff: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -268,6 +314,20 @@ pub struct UpdateInfo {
     pub current_version: String,
     pub latest_version: Option<String>,
     pub url: Option<String>,
+    /// Release notes from the GitHub release body.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Download URL for the Windows setup exe in the release assets.
+    #[serde(default)]
+    pub setup_url: Option<String>,
+    #[serde(default)]
+    pub setup_name: Option<String>,
+    /// Download URL for the portable exe in the release assets, when present.
+    #[serde(default)]
+    pub portable_url: Option<String>,
+    /// True when Roster is running from the portable exe, not an installed build.
+    #[serde(default)]
+    pub portable: bool,
     pub message: String,
 }
 

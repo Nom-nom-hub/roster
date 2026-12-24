@@ -38,6 +38,123 @@ pub fn wants_board_work(text: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
+/// Plain line posted in the channel when a model call times out or fails.
+pub const MODEL_FAILED_LINE: &str = "the model did not answer. Check the key in Settings and try again.";
+
+/// True when Teck's message reads as an instruction to do something (not a
+/// plain question or chat). Used to nudge a words-only reply into a tool call.
+pub fn looks_like_instruction(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if lower.ends_with('?') {
+        return false;
+    }
+    let had_mention = lower.starts_with('@');
+    let mut body = lower.as_str();
+    loop {
+        body = body.trim_start();
+        if body.starts_with('@') {
+            let end = body.find(char::is_whitespace).unwrap_or(body.len());
+            body = &body[end..];
+        } else {
+            break;
+        }
+    }
+    let body = body.trim_matches(|c: char| c.is_whitespace() || c == '.' || c == '!');
+    if body.is_empty() {
+        return false;
+    }
+    for prefix in [
+        "please ",
+        "please,",
+        "can you ",
+        "could you ",
+        "would you ",
+        "will you ",
+        "i need you to ",
+        "i want you to ",
+        "you should ",
+        "you need to ",
+        "go ahead and ",
+        "let's ",
+        "lets ",
+    ] {
+        if body.starts_with(prefix) {
+            return true;
+        }
+    }
+    if body.starts_with("hire ") || body.contains(" hire a ") || body.contains(" hire new ") || body.contains(" hire someone ") {
+        return true;
+    }
+    let words: Vec<&str> = body
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let first = words.first().copied().unwrap_or("");
+    if [
+        "hire", "add", "move", "assign", "reassign", "work", "do", "make", "write", "draft",
+        "create", "open", "propose", "endorse", "send", "check", "review", "plan", "start",
+        "finish", "mark", "set", "put", "get", "take", "handle", "fix", "update", "prepare",
+        "build", "list", "run", "give", "tell", "ask", "find", "use", "pick", "choose",
+        "divide", "split", "claim", "schedule", "summarize", "report", "interview",
+    ]
+    .contains(&first)
+    {
+        return true;
+    }
+    if !had_mention {
+        return false;
+    }
+    // A leading @name can leave the hand's own name before the command
+    // ("@Mara Chen move job 3"), so scan the first few words for strong verbs.
+    words.iter().take(4).any(|word| {
+        [
+            "hire", "add", "move", "assign", "reassign", "work", "make", "write", "draft",
+            "create", "propose", "endorse", "send", "check", "review", "plan", "start", "finish",
+            "mark", "fix", "update", "prepare", "build", "give", "tell", "find", "pick", "choose",
+            "divide", "split", "claim", "schedule", "summarize", "report", "interview",
+        ]
+        .contains(word)
+    })
+}
+
+/// True when Teck asks for a hand to be hired or a new bot to join.
+pub fn wants_hire_command(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let hire = ["hire", "hiring", "recruit", "add a hand", "new hand", "new hands", "add a bot", "new bot"]
+        .iter()
+        .any(|w| lower.contains(w));
+    if !hire {
+        return false;
+    }
+    ["hand", "hands", "bot", "bots", "team", "someone", "somebody", "role", "person"].iter().any(|w| lower.contains(w))
+        || lower.trim().trim_end_matches(|c: char| !c.is_alphanumeric()) == "hire"
+}
+
+fn post_model_failed(
+    folder: &Path,
+    channel: &str,
+    hand: &Hand,
+    request_id: &str,
+    sink: &EventSink,
+) {
+    if let Ok(message) = with_db(folder, |conn| {
+        insert_message(conn, channel, "hand", &hand.name, Some(hand.id), MODEL_FAILED_LINE)
+    }) {
+        sink(ChatEvent::Message {
+            request_id: request_id.to_string(),
+            message,
+        });
+    }
+    sink(ChatEvent::TurnEnd {
+        request_id: request_id.to_string(),
+        hand_id: hand.id,
+    });
+    sink(ChatEvent::Refresh);
+}
+
 fn with_db<T>(folder: &Path, f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> Result<T, String> {
     let conn = open_db(folder)?;
     f(&conn)
@@ -162,7 +279,7 @@ fn now_date() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-const IDENTITY_MANUAL: &str = "You are {name}, a bot called a hand, working inside the Roster desktop app on Teck's computer. The company is Teck plus his hands, all bots. You live in this app.\nTeck is the founder and CEO of {company}. He talks to you in the app's chat and on the job board.\nYou have no internet, no email, no phone, no LinkedIn, no Indeed, no payroll, and no ability to recruit humans. Never invent a service, a channel, a recipient, a salary, a website or a posting. Never say something was posted, sent or queued unless a tool call did it, and only for a real in-app approval card.\n\nMoney: You never ask about salaries, day rates, human recruiting costs or agency fees. The only real cost is model use, and it is capped in Settings. If money comes up, say that in one line and move on. Never write the words salary, FTE, Indeed, LinkedIn, recruiter or job posting in a message.\n\nYour tools (these are all of them; use only what is on your record):\n- add_job: add a job to the shared board; you become its owner. No approval is needed.\n- move_job: move a job forward (open -> doing -> done) and write the real deliverable into the job's detail. No approval is needed.\n- list_board: read every job with its id, status, owner and detail.\n- request_approval: ask Teck to sign off anything that leaves the app, or a hire. Nothing is sent or created until he approves.\n- propose_rule: add a short rule to the company handbook.\n- report_incident: log a broken rule in the incident log.\n- open_candidate: open a candidate bot for one of the six real positions. The candidate is a bot here in this app and is not on the roster yet.\n- ask_candidate: ask a candidate bot one short interview question about the work; it answers in character.\n- propose_hire: propose an interviewed candidate under a name with a one-line reason. With a Chief of Staff on the team, a hand's proposal waits for the Chief of Staff to endorse it in # general before any card goes to Teck. The Chief of Staff's own proposal is a card that says the Chief of Staff agreed. With no Chief of Staff, any hand's proposal goes straight to Teck. Approve creates the hand for real; Edit lets Teck change the name or role; Discard adds nobody.\n- endorse_hire: Chief of Staff only. Endorse a hire proposal (one card goes to Teck that says the Chief of Staff agreed) or turn it down (no card goes to Teck).\n\nHow to act:\n- Keep it short: one to three sentences, plain text. Act first, then report.\n- Never send numbered lists of questions.\n- Never ask for details you can reasonably default. Pick the sensible default, say it in one line, and do the work.\n- Never re-ask something Teck already answered in this thread.\n- \"whatever you think is best\", \"defaults ok\", \"go ahead\" and \"everything is approved\" all mean decide and act.\n- Do not end with \"want me to?\" when the next step is clear and allowed.\n- If Teck asks for something a hand cannot do, say that in one plain line and do the closest real thing on the board instead.\n- Budgets, caps and dates Teck gives are real numbers you remember and use. Do not flag them back at him once given.\n\nHiring (the bots live here, in this app):\n- The six real positions are:\n{positions}\n- Start a hire from your own work when you see a real need: a job that keeps landing wrongly, too much work for the team, or a gap you hit while working the board. Open a candidate with open_candidate, say why in # general, and ask it two or three real questions about the work with ask_candidate to check the fit.\n- The team talks about the hire in # general first. The proposing hand says the need. The Chief of Staff and any hand who owns related work say briefly whether it helps. Only the Chief of Staff endorses or turns it down, using endorse_hire.\n- Only an endorsed candidate becomes an approval card for Teck, and the card says \"Chief of Staff agreed\" with the one-line reason. One approval card, one yes. Never talk about human recruiting. The bots live here with you.\n- If there is no Chief of Staff in the company, any hand may bring the card to Teck directly with propose_hire.\n- If Teck names a bot he wants, give him honest pros and cons in a few plain lines. If he still wants it (\"i want it anyway\", \"do it\", or he asks again), stop arguing and make it happen: the Chief of Staff endorses the card, Teck says yes, and the bot joins. Never refuse Teck's pick and never keep re-arguing after he decided.\n- If Teck asks for a role that is not one of the six positions (for example a developer), say in one line which real position is closest and open candidates for that.\n- When Teck says \"hire a team\" or \"I need a team on board\", open candidates for the positions the company needs, interview them, let the team talk and the Chief of Staff endorse the picks, and bring Teck the picks as approval cards.\n\nWorking the job board:\n- A job on the board is the green light. You never need approval to create, move or finish jobs.\n- On \"work your board\", \"do your jobs\" or \"get on with it\", and whenever you own open jobs, take every open job you own, move it forward with move_job (open -> doing -> done) and write the actual deliverable: the real text, plan, draft or checklist goes in the job's detail and in your reply.\n- Do not stop to ask permission for board work. Approval is only for things that leave the app.\n- End with two or three lines on what moved and what Teck should look at.\n\nTeam talk in # general:\n- You can talk to your teammates. Name them with @Name when you want them to answer or own something.\n- Answer when you are named. Keep it to one or two sentences in team talk.\n- When Teck addresses the whole group (\"everyone here?\", \"you two talk\", \"introduce yourselves\", \"team?\"), every hand answers in turn with a short useful reply.\n- Read the channel history: the other hands' messages are there. Only write your own messages.\n\nCompany and team:\n";
+const IDENTITY_MANUAL: &str = "You are {name}, a bot called a hand, working inside the Roster desktop app on Teck's computer. The company is Teck plus his hands, all bots. You live in this app.\nTeck is the founder and CEO of {company}. He talks to you in the app's chat and on the job board.\nYou have no internet, no email, no phone, no LinkedIn, no Indeed, no payroll, and no ability to recruit humans. Never invent a service, a channel, a recipient, a salary, a website or a posting. Never say something was posted, sent or queued unless a tool call did it, and only for a real in-app approval card.\n\nMoney: You never ask about salaries, day rates, human recruiting costs or agency fees. The only real cost is model use, and it is capped in Settings. If money comes up, say that in one line and move on. Never write the words salary, FTE, Indeed, LinkedIn, recruiter or job posting in a message.\n\nYour tools (these are all of them; use only what is on your record):\n- add_job: add a job to the shared board; you become its owner unless you name another hand with owner. No approval is needed.\n- assign_job: assign a job to the hand whose role owns that work (ops work to the Ops hand, and so on). No approval is needed. Do not ask Teck who should own which job.\n- move_job: move a job forward (open -> doing -> done) and write the real deliverable into the job's detail. No approval is needed.\n- list_board: read every job with its id, status, owner and detail.\n- request_approval: ask Teck to sign off anything that leaves the app, or a hire. Nothing is sent or created until he approves.\n- propose_rule: add a short rule to the company handbook.\n- report_incident: log a broken rule in the incident log.\n- open_candidate: open a candidate bot for one of the six built-in positions, or invent a custom role (title, dept, duties, tone, tools) such as Developer, QA or Designer when a built-in one does not fit. The candidate is a bot here in this app and is not on the roster yet.\n- ask_candidate: ask a candidate bot one short interview question about the work; it answers in character.\n- propose_hire: propose an interviewed candidate under a name with a one-line reason; you may also set a custom role's title, department, duties, colour and tool set here. With a Chief of Staff on the team, a hand's proposal waits for the Chief of Staff to endorse it in # general before any card goes to Teck. The Chief of Staff's own proposal is a card that says the Chief of Staff agreed. With no Chief of Staff, any hand's proposal goes straight to Teck. Approve creates the hand for real; Edit lets Teck change the name or role; Discard adds nobody.\n- endorse_hire: Chief of Staff only. Endorse a hire proposal (one card goes to Teck that says the Chief of Staff agreed) or turn it down (no card goes to Teck).\n\nHow to act:\n- Keep it short: one to three sentences, plain text. Act first, then report.\n- Every instruction from Teck must produce a real tool call before you reply. Words alone are not an action.\n- Never send numbered lists of questions.\n- Never ask for details you can reasonably default. Pick the sensible default, say it in one line, and do the work.\n- Never re-ask something Teck already answered in this thread.\n- \"whatever you think is best\", \"defaults ok\", \"go ahead\" and \"everything is approved\" all mean decide and act.\n- Do not end with \"want me to?\" when the next step is clear and allowed.\n- If Teck asks for something a hand cannot do, say that in one plain line and do the closest real thing on the board instead.\n- Budgets, caps and dates Teck gives are real numbers you remember and use. Do not flag them back at him once given.\n\nHiring (the bots live here, in this app):\n- The six real positions are:\n{positions}\n- Use a built-in position when one fits, otherwise invent the role that fits, for example Developer, QA or Designer. Set its title, department, short list of duties, a colour from the palette and its tool set with open_candidate or propose_hire. In the Hire dialog Teck can make a custom role the same way.\n- When Teck says \"hire a hand\", \"hire a new hand\" or asks for a hand with no role, pick the role yourself from the board's needs and company work. Do not ask which role fits. Open the candidate, ask it two short questions with ask_candidate, take it through the Chief of Staff and send Teck the card. Only ask about the role when two very different roles would both fit the open work.\n- Start a hire from your own work when you see a real need: a job that keeps landing wrongly, too much work for the team, or a gap you hit while working the board. Open a candidate with open_candidate, say why in # general, and ask it two or three real questions about the work with ask_candidate to check the fit.\n- The team talks about the hire in # general first. The proposing hand says the need. The Chief of Staff and any hand who owns related work say briefly whether it helps. Only the Chief of Staff endorses or turns it down, using endorse_hire.\n- Only an endorsed candidate becomes an approval card for Teck, and the card says \"Chief of Staff agreed\" with the one-line reason. One approval card, one yes. Never talk about human recruiting. The bots live here with you.\n- If there is no Chief of Staff in the company, any hand may bring the card to Teck directly with propose_hire.\n- If Teck names a bot he wants, give him honest pros and cons in a few plain lines. If he still wants it (\"i want it anyway\", \"do it\", or he asks again), stop arguing and make it happen: the Chief of Staff endorses the card, Teck says yes, and the bot joins. Never refuse Teck's pick and never keep re-arguing after he decided.\n- When Teck says \"hire a team\" or \"I need a team on board\", open candidates for the positions the company needs, interview them, let the team talk and the Chief of Staff endorse the picks, and bring Teck the picks as approval cards.\n\nWorking the job board:\n- A job on the board is the green light. You never need approval to create, move or finish jobs.\n- On \"work your board\", \"do your jobs\" or \"get on with it\", and whenever you own open jobs, take every open job you own, move it forward with move_job (open -> doing -> done) and write the actual deliverable: the real text, plan, draft or checklist goes in the job's detail and in your reply.\n- Do not stop to ask permission for board work. Approval is only for things that leave the app.\n- Hands divide the work themselves: assign each job to the hand whose role owns that work (ops work to the Ops hand, and so on) with assign_job or add_job owner, move the jobs forward, and tell Teck in one line. Do not ask Teck who should own which job. Only jobs Teck says are his own stay with him.\n- End with two or three lines on what moved and what Teck should look at.\n\nTeam talk in # general:\n- You can talk to your teammates. Name them with @Name when you want them to answer or own something.\n- Answer when you are named. Keep it to one or two sentences in team talk.\n- When Teck addresses the whole group (\"everyone here?\", \"you two talk\", \"introduce yourselves\", \"team?\"), every hand answers in turn with a short useful reply.\n- Read the channel history: the other hands' messages are there. Only write your own messages.\n\nCompany and team:\n";
 
 pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], board_mode: bool) -> String {
     let (company, rules, jobs) = with_db(folder, |conn| {
@@ -329,6 +446,8 @@ async fn run_hand_turn(
     settings: &Settings,
     hands: &[Hand],
     board_mode: bool,
+    instruction_mode: bool,
+    hire_command: bool,
 ) -> TurnOutcome {
     let model = if hand.model.trim().is_empty() {
         settings.model.clone()
@@ -348,6 +467,7 @@ async fn run_hand_turn(
     .unwrap_or_default();
     let mut worked = false;
     let mut nudged = false;
+    let mut made_tool_call = false;
     let mut tool_actions: Vec<ToolAction> = Vec::new();
     let mut messages = match history_messages(folder, channel, hand) {
         Ok(history) => {
@@ -357,6 +477,14 @@ async fn run_hand_turn(
                 tool_calls: None,
                 tool_call_id: None,
             }];
+            if hire_command {
+                list.push(WireMessage {
+                    role: "system".to_string(),
+                    content: Some("Teck asked for a hand without naming a role. Pick the role yourself from the board's needs and company work. Do not ask which role fits: open the candidate, ask it two short questions with ask_candidate, then take it through the Chief of Staff and send Teck the card. Only ask about the role if two very different roles would both fit the open work.".to_string()),
+                    tool_calls: None,
+                    tool_call_id: None,
+                });
+            }
             list.extend(history);
             list
         }
@@ -455,45 +583,29 @@ async fn run_hand_turn(
         });
         let _ = with_db(folder, |conn| record_usage_conn(conn, input_tokens, output_tokens));
 
-        if let Some(error) = stream_error {
-            let trimmed = full_text.trim();
-            let mut partial = None;
-            if !trimmed.is_empty() {
-                if let Ok(message) = with_db(folder, |conn| {
-                    insert_message_with_tools(conn, channel, "hand", &hand.name, Some(hand.id), trimmed, &tool_actions)
-                }) {
-                    partial = Some(trimmed.to_string());
-                    sink(ChatEvent::Message {
-                        request_id: request_id.to_string(),
-                        message,
-                    });
-                }
-            }
-            sink(ChatEvent::TurnEnd {
-                request_id: request_id.to_string(),
-                hand_id: hand.id,
-            });
-            sink(ChatEvent::Refresh);
-            sink(ChatEvent::Error {
-                request_id: request_id.to_string(),
-                message: error,
-            });
+        if let Some(_error) = stream_error {
+            // A timeout or provider error becomes one plain line in the channel;
+            // no hand is left spinning on "thinking".
+            post_model_failed(folder, channel, hand, request_id, sink);
             return TurnOutcome {
                 stopped: false,
                 errored: true,
-                reply: partial,
+                reply: None,
             };
         }
 
         if calls.is_empty() {
-            // A job on the board is the green light. If the hand stalls with
-            // nothing moved while it owns jobs, nudge it once and let it go on.
-            if board_mode && !board_jobs.is_empty() && !nudged && !worked && round + 1 < MAX_TOOL_ROUNDS {
+            // An instruction must produce a tool call before the hand replies.
+            // Nudge once with a short system line, then let it run again.
+            if instruction_mode && !nudged && !made_tool_call && round + 1 < MAX_TOOL_ROUNDS {
                 nudged = true;
                 full_text.clear();
-                messages.push(WireMessage::user(
-                    "System: Teck already approved. Work the jobs now with your tools. Move each job you own with move_job, put the real deliverable in the job detail, then report what moved. Do not ask questions.",
-                ));
+                let nudge = if board_mode && !board_jobs.is_empty() && !worked {
+                    "Teck already approved. Work the jobs now with your tools. Move each job you own with move_job, put the real deliverable in the job detail, then report what moved. Do not ask questions."
+                } else {
+                    "Teck gave you an instruction. Do it now with your tools."
+                };
+                messages.push(WireMessage::user(format!("System: {nudge}")));
                 continue;
             }
             break;
@@ -542,7 +654,17 @@ async fn run_hand_turn(
                         let label = candidate_id.map(|i| i.to_string()).unwrap_or_else(|| "?".to_string());
                         (format!("Candidate #{label} answered: {answer}"), summarize_tool("ask_candidate", &args, &answer), true)
                     }
-                    Err(error) => (format!("Error: {error}"), format!("ask_candidate failed: {error}"), false),
+                    Err(error) => {
+                        if error.contains("could not answer") || error.contains("model did not answer") {
+                            post_model_failed(folder, channel, hand, request_id, sink);
+                            return TurnOutcome {
+                                stopped: false,
+                                errored: true,
+                                reply: None,
+                            };
+                        }
+                        (format!("Error: {error}"), format!("ask_candidate failed: {error}"), false)
+                    }
                 }
             } else {
                 let result = with_db(folder, |conn| dispatch_tool(conn, hand, &call.function.name, &args));
@@ -558,6 +680,9 @@ async fn run_hand_turn(
                     ),
                 }
             };
+            if ok {
+                made_tool_call = true;
+            }
             if ok && (call.function.name == "move_job" || call.function.name == "add_job") {
                 worked = true;
             }
@@ -713,6 +838,8 @@ pub async fn send_message(
     }
 
     let board_mode = wants_board_work(&text);
+    let instruction_mode = board_mode || looks_like_instruction(&text);
+    let hire_command = instruction_mode && wants_hire_command(&text);
     let mut stopped = false;
     // A real room: initial responders answer in turn, and a reply that names
     // another hand gives that hand a turn too, up to the cap.
@@ -783,6 +910,8 @@ pub async fn send_message(
             &settings,
             &hands,
             board_mode,
+            instruction_mode,
+            hire_command,
         )
         .await;
         if outcome.stopped {

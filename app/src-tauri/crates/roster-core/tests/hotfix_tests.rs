@@ -203,8 +203,8 @@ async fn hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit() {
     assert!(!candidates[0].profile.is_empty());
     assert!(load_state(&dir).unwrap().hands.len() == 1, "a candidate is not a hand");
 
-    // A role outside the six real positions is refused.
-    let bad = {
+    // A role outside the six real positions becomes a custom role.
+    let opened_custom = {
         let conn = open_db(&dir).unwrap();
         tools::dispatch_tool(
             &conn,
@@ -212,9 +212,10 @@ async fn hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit() {
             "open_candidate",
             &serde_json::json!({"position": "developer", "reason": "Build a product"}),
         )
-        .unwrap_err()
+        .unwrap()
     };
-    assert!(bad.contains("Unknown position"), "unexpected: {bad}");
+    assert!(opened_custom.contains("Candidate #2"), "unexpected: {opened_custom}");
+    assert!(opened_custom.contains("Developer"), "custom role title is set: {opened_custom}");
 
     // 2. ask_candidate: the candidate answers through the model, exchange stored.
     let answer = hire::ask_candidate_flow(&dir, &mara, 1, "How do you handle a quiet deal?", &settings, CancellationToken::new())
@@ -284,7 +285,7 @@ async fn hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit() {
             &conn,
             &mara,
             "propose_hire",
-            &serde_json::json!({"candidate": 2, "name": "Theo Park", "why": "Careful with numbers."}),
+            &serde_json::json!({"candidate": 3, "name": "Theo Park", "why": "Careful with numbers."}),
         )
         .unwrap();
     }
