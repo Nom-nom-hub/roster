@@ -1,0 +1,74 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type {
+  Bootstrap,
+  ChatEvent,
+  CompanyState,
+  JobStatus,
+  NewCompany,
+  SettingsInput,
+  TestResult,
+  UpdateInfo,
+} from '../types';
+import { createPreviewApi } from './preview';
+
+export interface RosterApi {
+  inTauri: boolean;
+  bootstrap(): Promise<Bootstrap>;
+  defaultCompanyDir(name: string): Promise<string>;
+  createCompany(input: NewCompany): Promise<CompanyState>;
+  loadState(): Promise<CompanyState>;
+  hireHand(name: string, position: string, model: string): Promise<CompanyState>;
+  addJob(title: string, detail: string, ownerId: number): Promise<CompanyState>;
+  moveJob(jobId: number, status: JobStatus): Promise<CompanyState>;
+  approveApproval(id: number): Promise<CompanyState>;
+  editApproval(id: number, content: string): Promise<CompanyState>;
+  discardApproval(id: number): Promise<CompanyState>;
+  addRule(text: string): Promise<CompanyState>;
+  editRule(id: number, text: string): Promise<CompanyState>;
+  deleteRule(id: number): Promise<CompanyState>;
+  saveSettings(input: SettingsInput): Promise<CompanyState>;
+  testProvider(input: SettingsInput): Promise<TestResult>;
+  checkUpdate(): Promise<UpdateInfo>;
+  sendMessage(requestId: string, channel: string, text: string): Promise<void>;
+  stopChat(requestId: string): Promise<void>;
+  onChatEvent(handler: (event: ChatEvent) => void): () => void;
+}
+
+export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+const tauriApi: RosterApi = {
+  inTauri: true,
+  bootstrap: () => invoke<Bootstrap>('bootstrap'),
+  defaultCompanyDir: (name) => invoke<string>('default_company_dir_for', { name }),
+  createCompany: (input) => invoke<CompanyState>('create_company', { input }),
+  loadState: () => invoke<CompanyState>('load_state'),
+  hireHand: (name, position, model) => invoke<CompanyState>('hire_hand', { name, position, model }),
+  addJob: (title, detail, ownerId) => invoke<CompanyState>('add_job', { title, detail, ownerId }),
+  moveJob: (jobId, status) => invoke<CompanyState>('move_job', { jobId, status }),
+  approveApproval: (id) => invoke<CompanyState>('approve_approval', { id }),
+  editApproval: (id, content) => invoke<CompanyState>('edit_approval', { id, content }),
+  discardApproval: (id) => invoke<CompanyState>('discard_approval', { id }),
+  addRule: (text) => invoke<CompanyState>('add_rule', { text }),
+  editRule: (id, text) => invoke<CompanyState>('edit_rule', { id, text }),
+  deleteRule: (id) => invoke<CompanyState>('delete_rule', { id }),
+  saveSettings: (input) => invoke<CompanyState>('save_settings', { input }),
+  testProvider: (input) => invoke<TestResult>('test_provider', { input }),
+  checkUpdate: () => invoke<UpdateInfo>('check_update'),
+  sendMessage: (requestId, channel, text) => invoke<void>('send_message', { requestId, channel, text }),
+  stopChat: (requestId) => invoke<void>('stop_chat', { requestId }),
+  onChatEvent: (handler) => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    listen<ChatEvent>('chat:event', (event) => handler(event.payload)).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  },
+};
+
+export const api: RosterApi = inTauri ? tauriApi : createPreviewApi();
