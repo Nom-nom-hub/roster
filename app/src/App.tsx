@@ -1,0 +1,353 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Bootstrap, ChatError, ChatEvent, CompanyState, Draft, FaceState, UpdateInfo } from './types';
+import { api, inTauri } from './lib/api';
+import { makeId } from './lib/format';
+import { Setup } from './components/Setup';
+import { Sidebar } from './components/Sidebar';
+import { Chat, type ActiveRequest } from './components/Chat';
+import { Board } from './components/Board';
+import { SidePanel } from './components/SidePanel';
+import { HireModal } from './components/HireModal';
+import { SettingsModal } from './components/SettingsModal';
+import { Icon, RosterMark } from './components/BotFace';
+
+interface Toast {
+  id: string;
+  kind: 'ok' | 'info' | 'error';
+  text: string;
+}
+
+export default function App() {
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [state, setState] = useState<CompanyState | null>(null);
+  const [view, setView] = useState<'chat' | 'board'>('chat');
+  const [channel, setChannel] = useState('general');
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [errors, setErrors] = useState<ChatError[]>([]);
+  const [activeRequest, setActiveRequest] = useState<ActiveRequest | null>(null);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [modal, setModal] = useState<null | 'hire' | 'settings'>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [newHandId, setNewHandId] = useState<number | null>(null);
+
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
+  const requestChannel = useRef(new Map<string, string>());
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  const notify = useCallback((kind: Toast['kind'], text: string) => {
+    const id = makeId();
+    setToasts((list) => [...list.slice(-2), { id, kind, text }]);
+    window.setTimeout(() => {
+      setToasts((list) => list.filter((t) => t.id !== id));
+    }, kind === 'error' ? 7000 : 4200);
+  }, []);
+
+  const load = useCallback(async () => {
+    setBootError(null);
+    try {
+      const data = await api.bootstrap();
+      setBoot(data);
+      setState(data.state);
+    } catch (err) {
+      setBootError(String(err));
+    }
+  }, []);
+
+  // Startup: open the company and run a visible update check.
+  useEffect(() => {
+    void load();
+    let alive = true;
+    api
+      .checkUpdate()
+      .then((info) => {
+        if (alive) setUpdate(info);
+      })
+      .catch((err) => {
+        if (alive) {
+          setUpdate({
+            status: 'error',
+            currentVersion: '',
+            latestVersion: null,
+            url: null,
+            message: `Update check failed: ${String(err)}`,
+          });
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [load]);
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await api.loadState();
+      setState(next);
+    } catch {
+      /* a refresh after a failed action is not worth an error bubble */
+    }
+  }, []);
+
+  // One event stream from the Rust engine for every channel and hand.
+  useEffect(() => {
+    const onEvent = (event: ChatEvent) => {
+      switch (event.type) {
+        case 'message':
+          setState((prev) => {
+            if (!prev || prev.messages.some((m) => m.id === event.message.id)) return prev;
+            return { ...prev, messages: [...prev.messages, event.message] };
+          });
+          break;
+        case 'turnStart': {
+          const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
+          setDrafts((list) => [
+            ...list.filter((d) => !(d.requestId === event.requestId && d.handId === event.handId)),
+            { requestId: event.requestId, handId: event.handId, handName: event.handName, channel: ch, text: '', tools: [] },
+          ]);
+          break;
+        }
+        case 'delta':
+          setDrafts((list) =>
+            list.map((d) =>
+              d.requestId === event.requestId && d.handId === event.handId ? { ...d, text: d.text + event.text } : d,
+            ),
+          );
+          break;
+        case 'tool':
+          setDrafts((list) =>
+            list.map((d) =>
+              d.requestId === event.requestId && d.handName === event.handName ? { ...d, tools: [...d.tools, event.summary] } : d,
+            ),
+          );
+          break;
+        case 'turnEnd':
+          setDrafts((list) => list.filter((d) => !(d.requestId === event.requestId && d.handId === event.handId)));
+          break;
+        case 'refresh':
+          void refresh();
+          break;
+        case 'stopped': {
+          const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
+          setDrafts((list) => list.filter((d) => d.requestId !== event.requestId));
+          setActiveRequest((prev) => (prev?.id === event.requestId ? null : prev));
+          requestChannel.current.delete(event.requestId);
+          notify('info', 'Stopped. What the hand wrote so far is kept.');
+          void refresh();
+          void ch;
+          break;
+        }
+        case 'error': {
+          const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
+          const entry: ChatError = { id: makeId(), channel: ch, message: event.message, at: Date.now() };
+          setErrors((list) => [...list.slice(-5), entry]);
+          notify('error', event.message);
+          if (viewRef.current !== 'chat' || channelRef.current !== ch) {
+            // The message stays in the channel feed even when Teck is elsewhere.
+          }
+          break;
+        }
+        case 'done':
+          setDrafts((list) => list.filter((d) => d.requestId !== event.requestId));
+          setActiveRequest((prev) => (prev?.id === event.requestId ? null : prev));
+          requestChannel.current.delete(event.requestId);
+          void refresh();
+          break;
+      }
+    };
+    return api.onChatEvent(onEvent);
+  }, [notify, refresh]);
+
+  // Glow a fresh hire in the rail for a moment.
+  useEffect(() => {
+    if (newHandId === null) return;
+    const timer = window.setTimeout(() => setNewHandId(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [newHandId]);
+
+  const handStates = useMemo(() => {
+    const map: Record<number, FaceState> = {};
+    for (const draft of drafts) {
+      map[draft.handId] = draft.text ? 'working' : 'thinking';
+    }
+    return map;
+  }, [drafts]);
+  void handStates;
+
+  const sendMessage = (text: string) => {
+    if (!state || activeRequest || !text.trim()) return;
+    const requestId = makeId();
+    const ch = channel;
+    requestChannel.current.set(requestId, ch);
+    setActiveRequest({ id: requestId, channel: ch });
+    api.sendMessage(requestId, ch, text).catch((err) => {
+      const message = String(err);
+      setErrors((list) => [...list, { id: makeId(), channel: ch, message, at: Date.now() }]);
+      notify('error', message);
+      setActiveRequest((prev) => (prev?.id === requestId ? null : prev));
+      requestChannel.current.delete(requestId);
+    });
+  };
+
+  const stop = () => {
+    if (!activeRequest) return;
+    api.stopChat(activeRequest.id).catch((err) => notify('error', String(err)));
+  };
+
+  const openHand = (handId: number) => {
+    setNewHandId(handId);
+    setView('chat');
+    setChannel(`hand-${handId}`);
+  };
+
+  const updateLabel = (() => {
+    if (!update) return 'Checking for updates…';
+    switch (update.status) {
+      case 'current':
+        return `Up to date · v${update.currentVersion}`;
+      case 'available':
+        return `Update v${update.latestVersion} available`;
+      case 'none':
+        return `No release published yet · v${update.currentVersion}`;
+      default:
+        return `Update check: offline · v${update.currentVersion || '0.1.0'}`;
+    }
+  })();
+
+  if (bootError) {
+    return (
+      <div className="boot">
+        <div className="boot__card">
+          <RosterMark size={44} />
+          <h1>Roster could not open</h1>
+          <p role="alert">{bootError}</p>
+          <button type="button" className="btn btn--dark" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!boot) {
+    return (
+      <div className="boot" role="status" aria-live="polite">
+        <div className="boot__card boot__card--quiet">
+          <RosterMark size={44} />
+          <p>Opening your company…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!state) {
+    return (
+      <Setup
+        positions={boot.positions}
+        defaultDir={boot.defaultDir}
+        pointerError={boot.pointerError}
+        onCreated={(next) => {
+          setState(next);
+          setView('chat');
+          setChannel('general');
+          notify('ok', `${next.company.name} is ready. Hire your first hand.`);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="topbar__left">
+          <RosterMark size={22} />
+          <span className="brand__word">Roster</span>
+          <span className="topbar__divider" aria-hidden="true" />
+          <strong className="topbar__company" title={state.company.folder}>
+            {state.company.name}
+          </strong>
+          {!inTauri ? <span className="mini-pill mini-pill--purple">Browser preview</span> : null}
+        </div>
+        <div className="topbar__right">
+          <span
+            className={`update-chip update-chip--${update?.status ?? 'checking'}`}
+            title={update?.message ?? 'Checking GitHub Releases for a newer version.'}
+            role="status"
+          >
+            <i className="update-chip__dot" />
+            <span>{updateLabel}</span>
+          </span>
+          <button type="button" className="btn btn--light btn--small" onClick={() => setModal('settings')}>
+            <Icon name="sliders" size={14} /> Settings
+          </button>
+        </div>
+      </header>
+
+      <div className="shell">
+        <Sidebar
+          state={state}
+          view={view}
+          channel={channel}
+          drafts={drafts}
+          newHandId={newHandId}
+          onChat={() => setView('chat')}
+          onBoard={() => setView('board')}
+          onSelectChannel={(next) => {
+            setView('chat');
+            setChannel(next);
+          }}
+          onHire={() => setModal('hire')}
+        />
+
+        {view === 'chat' ? (
+          <Chat
+            state={state}
+            channel={channel}
+            drafts={drafts}
+            errors={errors}
+            activeRequest={activeRequest}
+            onSend={sendMessage}
+            onStop={stop}
+            onOpenBoard={() => setView('board')}
+            onOpenHire={() => setModal('hire')}
+            onOpenSettings={() => setModal('settings')}
+            onDismissError={(id) => setErrors((list) => list.filter((e) => e.id !== id))}
+          />
+        ) : (
+          <Board state={state} onState={setState} onOpenHire={() => setModal('hire')} notify={notify} />
+        )}
+
+        <SidePanel state={state} onState={setState} onOpenBoard={() => setView('board')} notify={notify} />
+      </div>
+
+      {modal === 'hire' ? (
+        <HireModal
+          positions={boot.positions}
+          state={state}
+          onClose={() => setModal(null)}
+          onState={setState}
+          onHired={(handId, handName, title) => {
+            openHand(handId);
+            notify('ok', `${handName} joined the team · ${title}`);
+          }}
+        />
+      ) : null}
+
+      {modal === 'settings' ? (
+        <SettingsModal state={state} onState={setState} onClose={() => setModal(null)} notify={notify} />
+      ) : null}
+
+      <div className="toasts" aria-live="polite" aria-atomic="false">
+        {toasts.map((toast) => (
+          <div className={`toast toast--${toast.kind}`} key={toast.id} role={toast.kind === 'error' ? 'alert' : 'status'}>
+            <span className="toast__icon">
+              <Icon name={toast.kind === 'error' ? 'alert' : toast.kind === 'ok' ? 'check' : 'spark'} size={13} strokeWidth={2.2} />
+            </span>
+            <span>{toast.text}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
