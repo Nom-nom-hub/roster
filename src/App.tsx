@@ -10,6 +10,9 @@ export default function App() {
   useEffect(() => {
     const elements = Array.from(document.querySelectorAll<HTMLElement>('.reveal'));
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Arms the CSS motion timelines. Under reduced motion this class is never
+    // added, so every element stays in its plain, readable end state.
+    document.documentElement.classList.toggle('m-on', !reduced);
 
     if (reduced || !('IntersectionObserver' in window)) {
       elements.forEach((element) => element.classList.add('is-visible'));
@@ -29,7 +32,10 @@ export default function App() {
     );
 
     elements.forEach((element) => observer.observe(element));
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      document.documentElement.classList.remove('m-on');
+    };
   }, []);
 
   return (

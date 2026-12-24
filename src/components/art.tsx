@@ -23,25 +23,57 @@ export const BOTS = {
 
 export type BotId = keyof typeof BOTS;
 
+export type FaceState = 'idle' | 'working' | 'thinking' | 'happy' | 'tired';
+
+function seedHash(input: string): number {
+  let hash = 0;
+  for (let i = 0; i < input.length; i += 1) hash = (hash * 31 + input.charCodeAt(i)) | 0;
+  return Math.abs(hash);
+}
+
 export function BotFace({
   bot,
   size = 36,
   className = '',
   style,
+  live = false,
+  state = 'idle',
+  seed,
 }: {
   bot: Bot;
   size?: number;
   className?: string;
   style?: CSSProperties;
+  /** Adds idle life: varied blink, slight bob and glancing eyes. */
+  live?: boolean;
+  /** Expression: idle, working, thinking, happy or tired. */
+  state?: FaceState;
+  /** Seed for varied idle timers. Defaults to the bot name. */
+  seed?: string;
 }) {
+  const h = seedHash(seed ?? bot.name);
+  const life = live
+    ? ({
+        '--blink-dur': `${(4.6 + (h % 23) / 10).toFixed(1)}s`,
+        '--blink-delay': `-${((h >> 3) % 60) / 10}s`,
+        '--bob-dur': `${(4.2 + ((h >> 5) % 19) / 10).toFixed(1)}s`,
+        '--bob-delay': `-${((h >> 7) % 45) / 10}s`,
+        '--glance-dur': `${(7 + ((h >> 9) % 33) / 10).toFixed(1)}s`,
+        '--glance-delay': `-${((h >> 11) % 70) / 10}s`,
+      } as CSSProperties)
+    : undefined;
+  const stateClass = state === 'idle' ? '' : `bot-face--${state}`;
+
   return (
     <span
-      className={`bot-face tone-${bot.tone} variant-${bot.variant} ${className}`}
-      style={{ ...style, fontSize: `${size}px` }}
+      className={`bot-face tone-${bot.tone} variant-${bot.variant} ${live ? 'is-live' : ''} ${stateClass} ${className}`}
+      style={{ ...life, ...style, fontSize: `${size}px` }}
       aria-hidden="true"
     >
-      <span className="bot-face__eye bot-face__eye--left" />
-      <span className="bot-face__eye bot-face__eye--right" />
+      <span className="bot-face__eyes">
+        <span className="bot-face__eye bot-face__eye--left" />
+        <span className="bot-face__eye bot-face__eye--right" />
+      </span>
       <span className="bot-face__mouth" />
     </span>
   );

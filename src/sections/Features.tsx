@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { BOTS, BotFace, Icon, Toggle } from '../components/art';
+import { useInView, useReducedMotion } from '../motion';
 
 function FeatureCard({
   index,
@@ -36,8 +37,9 @@ function FeatureCard({
 }
 
 function ComputerArt() {
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.3 });
   return (
-    <div className="mock mock--computer">
+    <div ref={ref} className={`mock mock--computer ${inView ? 'in-view' : ''}`}>
       <div className="mock-top">
         <span className="mock-path">
           <Icon name="folder" size={14} /> acme / theo / sandbox
@@ -110,8 +112,9 @@ function ComputerArt() {
 }
 
 function TeachArt() {
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.3 });
   return (
-    <div className="teach-stage">
+    <div ref={ref} className={`teach-stage ${inView ? 'in-view' : ''}`}>
       <div className="teach-browser">
         <div className="mini-browser__bar">
           <span className="mini-dots">
@@ -155,19 +158,19 @@ function TeachArt() {
           <span className="mini-pill">4 steps · 38s</span>
         </div>
         <ol className="rec-steps">
-          <li>
+          <li style={{ '--step': 0 } as CSSProperties}>
             <span>1</span> Open <b>Invoices</b>
             <Icon name="check" size={12} />
           </li>
-          <li>
+          <li style={{ '--step': 1 } as CSSProperties}>
             <span>2</span> Filter: <b>Overdue</b>
             <Icon name="check" size={12} />
           </li>
-          <li>
+          <li style={{ '--step': 2 } as CSSProperties}>
             <span>3</span> Export as <b>CSV</b>
             <Icon name="check" size={12} />
           </li>
-          <li>
+          <li style={{ '--step': 3 } as CSSProperties}>
             <span>4</span> Email the summary
             <Icon name="check" size={12} />
           </li>
@@ -194,8 +197,9 @@ function TeachArt() {
 }
 
 function MemoryArt() {
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.3 });
   return (
-    <div className="mock mock--memory">
+    <div ref={ref} className={`mock mock--memory ${inView ? 'in-view' : ''}`}>
       <div className="mem-head">
         <span className="mem-title">
           <span className="mem-icon">
@@ -216,7 +220,7 @@ function MemoryArt() {
       <div className="mem-scroll">
         <div className="mem-group">
           <small>House rules</small>
-          <div className="mem-item">
+          <div className="mem-item" style={{ '--d': '60ms' } as CSSProperties}>
             <span className="mem-pin">
               <Icon name="check" size={10} />
             </span>
@@ -224,7 +228,7 @@ function MemoryArt() {
               Invoices go out on the <mark>1st</mark> of the month.
             </p>
           </div>
-          <div className="mem-item">
+          <div className="mem-item" style={{ '--d': '220ms' } as CSSProperties}>
             <span className="mem-pin">
               <Icon name="check" size={10} />
             </span>
@@ -235,13 +239,13 @@ function MemoryArt() {
         </div>
         <div className="mem-group">
           <small>Client notes</small>
-          <div className="mem-client">
+          <div className="mem-client" style={{ '--d': '440ms' } as CSSProperties}>
             <span className="mem-client__face tone-orange">A</span>
             <p>
               <strong>Acme</strong> always pays <mark>9 days late</mark>. Send a reminder on day 3.
             </p>
           </div>
-          <div className="mem-client">
+          <div className="mem-client" style={{ '--d': '600ms' } as CSSProperties}>
             <span className="mem-client__face tone-blue">N</span>
             <p>
               <strong>Northwind</strong> needs a PO number on every invoice.
@@ -260,25 +264,74 @@ function MemoryArt() {
 }
 
 function ApprovalArt() {
+  const reduced = useReducedMotion();
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.35 });
+  // 0 = waiting, 1 = Approve pressed, 2 = flipped to Sent
+  const [phase, setPhase] = useState(reduced ? 2 : 0);
+
+  useEffect(() => {
+    if (reduced) {
+      setPhase(2);
+      return;
+    }
+    if (!inView) {
+      setPhase(0);
+      return;
+    }
+    const press = window.setTimeout(() => setPhase(1), 650);
+    const flip = window.setTimeout(() => setPhase(2), 880);
+    return () => {
+      window.clearTimeout(press);
+      window.clearTimeout(flip);
+    };
+  }, [inView, reduced]);
+
+  const sent = phase >= 2;
+
   return (
-    <div className="mock mock--approval">
+    <div
+      ref={ref}
+      className={`mock mock--approval ${inView ? 'in-view' : ''} ${phase === 1 ? 'is-pressed' : ''} ${sent ? 'is-sent' : ''}`}
+    >
       <div className="approval-demo__top">
         <span className="approval-demo__who">
-          <BotFace bot={BOTS.theo} size={26} />
+          <BotFace bot={BOTS.theo} size={26} state={sent ? 'happy' : 'idle'} live />
           <span>
             <strong>Theo Park</strong>
             <small>Finance · just now</small>
           </span>
         </span>
-        <span className="mini-pill mini-pill--orange">Waiting on you</span>
+        <span className={`mini-pill ${sent ? 'mini-pill--green' : 'mini-pill--orange'}`}>
+          {sent ? (
+            <>
+              <Icon name="check" size={10} /> Sent
+            </>
+          ) : (
+            'Waiting on you'
+          )}
+        </span>
       </div>
       <div className="approval-demo__bubble">Can I send the March invoices?</div>
-      <div className="approval-demo__card">
-        <span>
-          <small>Ready to send</small>
-          <strong>14 invoices · 9 clients</strong>
-        </span>
-        <b>$18,240.00</b>
+      <div className="approval-demo__flipper">
+        <div className="approval-demo__card">
+          <div className="approval-demo__face approval-demo__face--front">
+            <span>
+              <small>Ready to send</small>
+              <strong>14 invoices · 9 clients</strong>
+            </span>
+            <b>$18,240.00</b>
+          </div>
+          <div className="approval-demo__face approval-demo__face--back">
+            <span className="approval-demo__sent-icon">
+              <Icon name="check" size={13} strokeWidth={2.2} />
+            </span>
+            <span>
+              <small>Sent just now</small>
+              <strong>14 invoices · 9 clients</strong>
+            </span>
+            <b>Sent</b>
+          </div>
+        </div>
       </div>
       <div className="approval-demo__file">
         <Icon name="folder" size={13} /> March statements.pdf
@@ -288,7 +341,7 @@ function ApprovalArt() {
         <Icon name="shield" size={13} /> Sends only after you approve.
       </div>
       <div className="approval-demo__actions">
-        <span className="mock-btn mock-btn--dark">
+        <span className={`mock-btn mock-btn--dark ${phase === 1 ? 'is-pressed' : ''}`}>
           <Icon name="check" size={12} /> Approve
         </span>
         <span className="mock-btn">Edit</span>
@@ -299,13 +352,35 @@ function ApprovalArt() {
 }
 
 function ScheduleArt() {
+  const reduced = useReducedMotion();
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.35 });
+  // The overdue chase switch flips on when the card is in view.
+  const [step, setStep] = useState(reduced ? 2 : 0);
+
+  useEffect(() => {
+    if (reduced) {
+      setStep(2);
+      return;
+    }
+    if (!inView) {
+      setStep(0);
+      return;
+    }
+    const press = window.setTimeout(() => setStep(1), 700);
+    const on = window.setTimeout(() => setStep(2), 950);
+    return () => {
+      window.clearTimeout(press);
+      window.clearTimeout(on);
+    };
+  }, [inView, reduced]);
+
   const rows = [
     { icon: 'moon', name: 'Nightly close', meta: 'Every day · 02:00', tag: 'Next in 6h', on: true },
-    { icon: 'chase', name: 'Overdue chase', meta: 'Mondays · 08:00', tag: 'Last ran Mon', on: true },
+    { icon: 'chase', name: 'Overdue chase', meta: 'Mondays · 08:00', tag: 'Last ran Mon', on: step === 2 },
     { icon: 'digest', name: 'Friday digest', meta: 'Fridays · 16:30', tag: 'Draft only', on: true },
   ];
   return (
-    <div className="mock mock--schedule">
+    <div ref={ref} className={`mock mock--schedule ${inView ? 'in-view' : ''}`}>
       <div className="sch-head">
         <span>
           <strong>Schedules</strong>
@@ -317,7 +392,10 @@ function ScheduleArt() {
       </div>
       <div className="sch-list">
         {rows.map((row) => (
-          <div className="sch-row" key={row.name}>
+          <div
+            className={`sch-row ${row.icon === 'chase' ? (step === 2 ? 'is-switched' : step === 1 ? 'is-arming' : '') : ''}`}
+            key={row.name}
+          >
             <span className={`sch-icon sch-icon--${row.icon}`}>
               {row.icon === 'moon' ? (
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -351,8 +429,9 @@ function ScheduleArt() {
 }
 
 function BrainArt() {
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.3 });
   return (
-    <div className="mock mock--brain">
+    <div ref={ref} className={`mock mock--brain ${inView ? 'in-view' : ''}`}>
       <div className="brain-head">
         <span>
           <strong>Model</strong>
@@ -377,7 +456,7 @@ function BrainArt() {
           <small>Runs offline. Nothing leaves your machine.</small>
           <span className="brain-meter">
             <i>
-              <b style={{ width: '78%' }} />
+              <b />
             </i>
             <small>6.2 / 8 GB memory</small>
           </span>
@@ -395,8 +474,9 @@ function BrainArt() {
 }
 
 function ShadowArt() {
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.3 });
   return (
-    <div className="mock mock--shadow">
+    <div ref={ref} className={`mock mock--shadow ${inView ? 'in-view' : ''}`}>
       <div className="shadow-head">
         <span>
           <strong>Shadow training</strong>
@@ -431,7 +511,7 @@ function ShadowArt() {
         </div>
         <div className="shadow-people">
           <div className="shadow-person">
-            <BotFace bot={BOTS.sana} size={28} />
+            <BotFace bot={BOTS.sana} size={28} state="working" live />
             <span>
               <strong>Sana</strong>
               <small>Senior · Ops</small>
@@ -444,7 +524,7 @@ function ShadowArt() {
             <span />
           </div>
           <div className="shadow-person">
-            <BotFace bot={BOTS.nova} size={28} />
+            <BotFace bot={BOTS.nova} size={28} state="thinking" live />
             <span>
               <strong>Nova</strong>
               <small>Trainee</small>
@@ -476,8 +556,9 @@ function ShadowArt() {
 }
 
 function ReviewArt() {
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.3 });
   return (
-    <div className="mock mock--review">
+    <div ref={ref} className={`mock mock--review ${inView ? 'in-view' : ''}`}>
       <div className="review-head">
         <span className="review-who">
           <BotFace bot={BOTS.theo} size={26} />
@@ -539,8 +620,9 @@ function ReviewArt() {
 }
 
 function FiringArt() {
+  const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.3 });
   return (
-    <div className="mock mock--firing">
+    <div ref={ref} className={`mock mock--firing ${inView ? 'in-view' : ''}`}>
       <div className="firing-head">
         <span className="firing-who">
           <BotFace bot={BOTS.milo} size={28} />
@@ -668,7 +750,7 @@ export function Features() {
             kicker="Approval gate"
             title="Nothing ships without your yes."
             body="If a job sends, spends, deletes or publishes, the hand asks in chat first. Approve, edit or discard in one click."
-            artLabel="An approval request from Theo at Finance to send 14 invoices worth $18,240, with Approve, Edit and Discard choices."
+            artLabel="An approval request from Theo at Finance to send 14 invoices worth $18,240, with Approve, Edit and Discard choices. When it is in view, Approve presses and the card flips to Sent."
           >
             <ApprovalArt />
           </FeatureCard>

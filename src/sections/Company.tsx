@@ -1,4 +1,6 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { BOTS, BotFace, HumanFace, Icon, Toggle, WindowDots, type Bot } from '../components/art';
+import { subscribeTicker, useCountUp, useInView, useReducedMotion } from '../motion';
 
 const DESKS: Array<{ dept: string; bot: Bot; position: string }> = [
   { dept: 'Sales', bot: BOTS.june, position: 'Account Executive' },
@@ -7,9 +9,17 @@ const DESKS: Array<{ dept: string; bot: Bot; position: string }> = [
   { dept: 'Ops', bot: BOTS.sana, position: 'Ops Coordinator' },
   { dept: 'Marketing', bot: BOTS.rae, position: 'Growth Marketer' },
   { dept: 'Hiring', bot: BOTS.ada, position: 'Recruiter' },
+  { dept: 'Design', bot: BOTS.nova, position: 'Product Designer' },
 ];
 
+const BASE_POSITIONS = 8;
+
 export function OrgSection() {
+  const { ref: orgRef, inView } = useInView<HTMLDivElement>({ once: true, threshold: 0.2 });
+  const { ref: posRef, inView: posInView } = useInView<HTMLElement>({ once: true, threshold: 0.25 });
+  const desks = Math.round(useCountUp(DESKS.length, { run: inView, from: DESKS.length - 1, delay: 1750, duration: 450 }));
+  const positions = Math.round(useCountUp(BASE_POSITIONS + 1, { run: inView, from: BASE_POSITIONS, delay: 1750, duration: 450 }));
+
   return (
     <section className="section org-section" id="company">
       <div className="container">
@@ -43,13 +53,16 @@ export function OrgSection() {
 
         <div className="org-layout">
           <div
-            className="org-card reveal"
+            ref={orgRef}
+            className={`org-card reveal ${inView ? 'in-view' : ''}`}
             role="img"
-            aria-label="Org chart for Acme Studio. Teck is the owner and sets the rules. Mara Chen is Chief of Staff and routes work to every desk. Six desks report to Mara: Sales with June Alvarez as Account Executive, Finance with Theo Park as Bookkeeper, Support with Milo Grant as Support Lead, Ops with Sana Iqbal as Ops Coordinator, Marketing with Rae Kim as Growth Marketer, and Hiring with Ada Okafor as Recruiter."
+            aria-label="Animated org chart for Acme Studio. Teck is the owner and sets the rules. Mara Chen is Chief of Staff and routes work to every desk. Seven desks report to Mara: Sales with June Alvarez as Account Executive, Finance with Theo Park as Bookkeeper, Support with Milo Grant as Support Lead, Ops with Sana Iqbal as Ops Coordinator, Marketing with Rae Kim as Growth Marketer, Hiring with Ada Okafor as Recruiter, and Design with Nova Reyes as Product Designer. Nova joins the chart last, her desk glows as it slots in, and the desk and position counts rise to seven desks and nine positions."
           >
             <div className="org-card__head" aria-hidden="true">
               <span className="eyebrow">Org chart · Acme Studio</span>
-              <span className="mini-pill">6 desks · 8 positions</span>
+              <span className="mini-pill">
+                {Math.max(0, desks)} desks · {Math.max(0, positions)} positions
+              </span>
             </div>
             <div className="org-tree" aria-hidden="true">
               <div className="org-root">
@@ -72,8 +85,12 @@ export function OrgSection() {
               </div>
               <i className="org-line" />
               <div className="org-desks">
-                {DESKS.map(({ dept, bot, position }) => (
-                  <div className="org-desk" key={dept}>
+                {DESKS.map(({ dept, bot, position }, index) => (
+                  <div
+                    className={`org-desk ${dept === 'Design' ? 'org-desk--new' : ''}`}
+                    key={dept}
+                    style={{ '--i': index } as CSSProperties}
+                  >
                     <BotFace bot={bot} size={30} />
                     <span>
                       <small>{dept}</small>
@@ -92,7 +109,11 @@ export function OrgSection() {
             </div>
           </div>
 
-          <aside className="position-card reveal reveal--delay-1" aria-label="Example position card for Account Executive">
+          <aside
+            ref={posRef}
+            className={`position-card reveal reveal--delay-1 ${posInView ? 'in-view' : ''}`}
+            aria-label="Example position card for Account Executive"
+          >
             <div className="position-card__top">
               <span className="eyebrow">Position card</span>
               <span className="mini-pill mini-pill--green">Filled</span>
@@ -108,9 +129,9 @@ export function OrgSection() {
             <div className="position-block">
               <span className="position-label">What this position owns</span>
               <ul className="position-duties">
-                <li>Qualify new leads and keep the pipeline honest</li>
-                <li>Draft quotes from the price book</li>
-                <li>Follow up on renewals before they go quiet</li>
+                <li style={{ '--i': 0 } as CSSProperties}>Qualify new leads and keep the pipeline honest</li>
+                <li style={{ '--i': 1 } as CSSProperties}>Draft quotes from the price book</li>
+                <li style={{ '--i': 2 } as CSSProperties}>Follow up on renewals before they go quiet</li>
               </ul>
             </div>
             <div className="position-block">
@@ -142,11 +163,73 @@ export function OrgSection() {
 }
 
 function BoardMockup() {
+  const reduced = useReducedMotion();
+  const { ref, inView } = useInView<HTMLDivElement>({ once: true, threshold: 0.2 });
+  const [done, setDone] = useState(reduced);
+  const colsRef = useRef<HTMLDivElement | null>(null);
+  const beforeRects = useRef<Map<string, DOMRect>>(new Map());
+
+  // Capture card positions right before the move, so the FLIP slide from
+  // Claimed to Done stays exact at any scroll position.
+  const captureRects = () => {
+    const root = colsRef.current;
+    if (!root) return;
+    const map = new Map<string, DOMRect>();
+    root.querySelectorAll<HTMLElement>('[data-flip]').forEach((el) => {
+      if (el.dataset.flip) map.set(el.dataset.flip, el.getBoundingClientRect());
+    });
+    beforeRects.current = map;
+  };
+
+  useEffect(() => {
+    if (reduced) {
+      setDone(true);
+      return;
+    }
+    if (!inView) return;
+    const id = window.setTimeout(() => {
+      captureRects();
+      setDone(true);
+    }, 1800);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inView, reduced]);
+
+  useLayoutEffect(() => {
+    if (!done || reduced) return;
+    const root = colsRef.current;
+    if (!root) return;
+    const before = beforeRects.current;
+    root.querySelectorAll<HTMLElement>('[data-flip]').forEach((el) => {
+      const id = el.dataset.flip;
+      if (!id || typeof el.animate !== 'function') return;
+      const old = before.get(id);
+      if (!old) return;
+      const rect = el.getBoundingClientRect();
+      const dx = old.left - rect.left;
+      const dy = old.top - rect.top;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        el.animate(
+          [
+            { transform: `translate(${dx}px, ${dy}px)`, offset: 0 },
+            { transform: 'translate(0, 0) scale(1.02)', offset: 0.72 },
+            { transform: 'none', offset: 1 },
+          ],
+          { duration: 620, easing: 'cubic-bezier(0.2, 0.8, 0.25, 1.12)' },
+        );
+      }
+    });
+  }, [done, reduced]);
+
+  const doneCount = Math.round(useCountUp(4, { run: done, from: 3, duration: 550, delay: 120 }));
+  const claimedCount = Math.round(useCountUp(2, { run: done, from: 3, duration: 550, delay: 120 }));
+
   return (
     <div
-      className="board-shell window-frame reveal"
+      ref={ref}
+      className={`board-shell window-frame reveal ${inView ? 'in-view' : ''} ${done ? 'is-done' : ''}`}
       role="img"
-      aria-label="Shared work board with Open, Claimed and Done columns. When a hand claims a job, the card is marked with that hand's name and the other hands see it is taken. A handoff thread on the right shows Theo passing the Northwind renewal to June with a note and two files. Five of five hands have seen the handoff. An activity log along the bottom records who claimed, updated and finished each job."
+      aria-label="Animated shared work board with Open, Claimed and Done columns. When a hand claims a job, the card is marked with that hand's name and the other hands see it is taken. A handoff thread on the right shows Theo passing the Northwind renewal to June with a note and two files. Five of five hands have seen the handoff. June finishes the Northwind renewal quote: the card lifts out of Claimed, lands at the top of Done, the Done count rises to 4 and the Claimed count falls to 2, while an activity log along the bottom records who claimed, updated and finished each job."
     >
       <div className="app-window" aria-hidden="true">
         <div className="win-chrome">
@@ -171,7 +254,7 @@ function BoardMockup() {
                 </i>
               </span>
             </div>
-            <div className="board-cols">
+            <div className="board-cols" ref={colsRef}>
               <div className="board-col">
                 <div className="board-col__head">
                   <span>
@@ -179,7 +262,7 @@ function BoardMockup() {
                   </span>
                   <small>2</small>
                 </div>
-                <div className="task-card">
+                <div className="task-card task-card--open" data-flip="open-newsletter">
                   <span className="task-tag task-tag--pink">Marketing</span>
                   <strong>Draft the April newsletter</strong>
                   <div className="task-card__foot">
@@ -187,7 +270,7 @@ function BoardMockup() {
                     <span className="task-open">Any desk can take it</span>
                   </div>
                 </div>
-                <div className="task-card">
+                <div className="task-card task-card--open" data-flip="open-supplier">
                   <span className="task-tag task-tag--green">Finance</span>
                   <strong>Check supplier invoices</strong>
                   <div className="task-card__foot">
@@ -202,9 +285,9 @@ function BoardMockup() {
                   <span>
                     <i className="dot dot--orange" /> Claimed
                   </span>
-                  <small>3</small>
+                  <small>{Math.max(0, claimedCount)}</small>
                 </div>
-                <div className="task-card task-card--claimed">
+                <div className="task-card task-card--claimed" data-flip="claimed-march">
                   <span className="task-claim">
                     <BotFace bot={BOTS.theo} size={16} /> <b>Theo</b> claimed this
                     <Icon name="lock" size={11} />
@@ -220,18 +303,20 @@ function BoardMockup() {
                     <Icon name="eye" size={11} /> Seen by 5 hands
                   </div>
                 </div>
-                <div className="task-card task-card--claimed task-card--focus">
-                  <span className="task-claim">
-                    <BotFace bot={BOTS.june} size={16} /> <b>June</b> claimed this
-                    <Icon name="lock" size={11} />
-                  </span>
-                  <strong>Renewal quote — Northwind</strong>
-                  <div className="task-card__foot">
-                    <span className="task-tag task-tag--orange">Drafting</span>
-                    <span>Due 10:00</span>
+                {!done && (
+                  <div className="task-card task-card--claimed task-card--focus" data-flip="renewal-northwind">
+                    <span className="task-claim">
+                      <BotFace bot={BOTS.june} size={16} /> <b>June</b> claimed this
+                      <Icon name="lock" size={11} />
+                    </span>
+                    <strong>Renewal quote — Northwind</strong>
+                    <div className="task-card__foot">
+                      <span className="task-tag task-tag--orange">Drafting</span>
+                      <span>Due 10:00</span>
+                    </div>
                   </div>
-                </div>
-                <div className="task-card task-card--taken">
+                )}
+                <div className="task-card task-card--taken" data-flip="claimed-returns">
                   <span className="task-claim">
                     <BotFace bot={BOTS.sana} size={16} /> <b>Sana</b> claimed this
                   </span>
@@ -245,9 +330,24 @@ function BoardMockup() {
                   <span>
                     <i className="dot dot--green" /> Done
                   </span>
-                  <small>3</small>
+                  <small>{Math.max(0, doneCount)}</small>
                 </div>
-                <div className="task-card task-card--done">
+                {done && (
+                  <div className="task-card task-card--done task-card--landed" data-flip="renewal-northwind">
+                    <span className="task-claim">
+                      <BotFace bot={BOTS.june} size={16} /> June
+                      <i className="check-dot">
+                        <Icon name="check" size={9} />
+                      </i>
+                    </span>
+                    <strong>Renewal quote — Northwind</strong>
+                    <div className="task-card__foot">
+                      <span>Quote sent · $4,800</span>
+                      <span>9:16 AM</span>
+                    </div>
+                  </div>
+                )}
+                <div className="task-card task-card--done" data-flip="done-inbox">
                   <span className="task-claim">
                     <BotFace bot={BOTS.milo} size={16} /> Milo
                     <i className="check-dot">
@@ -260,7 +360,7 @@ function BoardMockup() {
                     <span>8:12 AM</span>
                   </div>
                 </div>
-                <div className="task-card task-card--done">
+                <div className="task-card task-card--done" data-flip="done-supplier">
                   <span className="task-claim">
                     <BotFace bot={BOTS.theo} size={16} /> Theo
                     <i className="check-dot">
@@ -273,7 +373,7 @@ function BoardMockup() {
                     <span>8:40 AM</span>
                   </div>
                 </div>
-                <div className="task-card task-card--done">
+                <div className="task-card task-card--done" data-flip="done-brief">
                   <span className="task-claim">
                     <BotFace bot={BOTS.mara} size={16} /> Mara
                     <i className="check-dot">
@@ -292,15 +392,31 @@ function BoardMockup() {
               <span className="activity-bar__label">
                 <Icon name="clock" size={12} /> Activity log
               </span>
-              <span>
-                <b>9:12</b> Theo claimed <i>Reconcile March invoices</i>
-              </span>
-              <span>
-                <b>9:13</b> Sana claimed <i>Update the returns page</i>
-              </span>
-              <span>
-                <b>9:14</b> June accepted a handoff from Theo
-              </span>
+              {done ? (
+                <>
+                  <span className="activity-entry activity-entry--new">
+                    <b>9:16</b> June finished <i>Renewal quote — Northwind</i>
+                  </span>
+                  <span className="activity-entry">
+                    <b>9:14</b> June accepted a handoff from Theo
+                  </span>
+                  <span className="activity-entry">
+                    <b>9:13</b> Sana claimed <i>Update the returns page</i>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="activity-entry">
+                    <b>9:14</b> June accepted a handoff from Theo
+                  </span>
+                  <span className="activity-entry">
+                    <b>9:13</b> Sana claimed <i>Update the returns page</i>
+                  </span>
+                  <span className="activity-entry">
+                    <b>9:12</b> Theo claimed <i>Reconcile March invoices</i>
+                  </span>
+                </>
+              )}
               <span className="activity-bar__all">Full log</span>
             </div>
           </div>
@@ -450,11 +566,35 @@ function HireMockup() {
     { bot: BOTS.rae, meta: 'Growth Marketer' },
     { bot: BOTS.ada, meta: 'Recruiter' },
   ];
+  const reduced = useReducedMotion();
+  const { ref, inView } = useInView<HTMLDivElement>({ once: true, threshold: 0.25 });
+  const [pressing, setPressing] = useState(false);
+  const [hired, setHired] = useState(reduced);
+
+  useEffect(() => {
+    if (reduced) {
+      setHired(true);
+      return;
+    }
+    if (!inView) return;
+    const pressOn = window.setTimeout(() => setPressing(true), 1050);
+    const pressOff = window.setTimeout(() => setPressing(false), 1290);
+    const hire = window.setTimeout(() => setHired(true), 1270);
+    return () => {
+      window.clearTimeout(pressOn);
+      window.clearTimeout(pressOff);
+      window.clearTimeout(hire);
+    };
+  }, [inView, reduced]);
+
+  const hands = useCountUp(sideBots.length + 1, { run: hired, from: sideBots.length, duration: 650, delay: 160 });
+
   return (
     <div
-      className="hire-stage reveal"
+      ref={ref}
+      className={`hire-stage reveal ${inView ? 'in-view' : ''} ${hired ? 'is-hired' : ''}`}
       role="img"
-      aria-label="A company chat where Sana says the team keeps turning down design requests. She posts a job opening for a Product Designer with duties, tools, a reason, and an estimated cost of $1.40 a day. The card has a Hire Nova button. Beside it, the team sidebar shows Nova newly hired as Product Designer at the bottom of the roster."
+      aria-label="Animated company chat where Sana says the team keeps turning down design requests. She posts a job opening for a Product Designer with duties, tools, a reason, and an estimated cost of $1.40 a day. The Hire Nova button is pressed and turns green with Hired. Beside it, Nova slides into the team sidebar as Product Designer at the bottom of the roster with a New badge, glowing and then settling, and the team count rises from 6 to 7 hands."
     >
       <div className="hire-chat app-window" aria-hidden="true">
         <div className="win-chrome">
@@ -492,7 +632,11 @@ function HireMockup() {
                   <span className="job-opening__label">
                     <i /> Job opening · draft
                   </span>
-                  <span className="mini-pill mini-pill--orange">Needs your yes</span>
+                  {hired ? (
+                    <span className="mini-pill mini-pill--green hire-pill">Hired</span>
+                  ) : (
+                    <span className="mini-pill mini-pill--orange hire-pill">Needs your yes</span>
+                  )}
                 </div>
                 <h4>Product Designer</h4>
                 <p className="job-opening__sub">Marketing · reports to Rae · works with June</p>
@@ -524,8 +668,16 @@ function HireMockup() {
                 </div>
                 <div className="job-opening__actions">
                   <span className="mock-btn mock-btn--ghost">Not now</span>
-                  <span className="mock-btn mock-btn--dark">
-                    <Icon name="plus" size={12} /> Hire Nova
+                  <span className={`mock-btn mock-btn--dark hire-btn ${hired ? 'is-ok' : ''} ${pressing ? 'is-pressed' : ''}`}>
+                    {hired ? (
+                      <>
+                        <Icon name="check" size={12} /> Hired
+                      </>
+                    ) : (
+                      <>
+                        <Icon name="plus" size={12} /> Hire Nova
+                      </>
+                    )}
                   </span>
                 </div>
               </div>
@@ -541,11 +693,11 @@ function HireMockup() {
       <div className="hire-side app-window" aria-hidden="true">
         <div className="hire-side__head">
           <span>Team</span>
-          <span className="mini-pill">7 hands</span>
+          <span className="mini-pill">{Math.max(0, Math.round(hands))} hands</span>
         </div>
         <ul className="hire-side__list">
-          {sideBots.map(({ bot, meta }) => (
-            <li key={bot.name}>
+          {sideBots.map(({ bot, meta }, index) => (
+            <li key={bot.name} style={{ '--i': index } as CSSProperties}>
               <BotFace bot={bot} size={24} />
               <span>
                 <strong>{bot.name}</strong>
@@ -646,12 +798,46 @@ export function HireSection() {
   );
 }
 
+const RULE14_TITLE = 'Refunds over $250 need a second look.';
+const RULE14_BODY =
+  'Check the original order and add a note before any refund. If the order is older than 60 days, ask Teck first.';
+const RULE14_TOTAL = RULE14_TITLE.length + RULE14_BODY.length;
+
 function HandbookMockup() {
+  const reduced = useReducedMotion();
+  const { ref, inView } = useInView<HTMLDivElement>({ once: true, threshold: 0.2 });
+  const [typed, setTyped] = useState(reduced ? RULE14_TOTAL : 0);
+
+  useEffect(() => {
+    if (reduced) {
+      setTyped(RULE14_TOTAL);
+      return;
+    }
+    setTyped(0);
+    if (!inView) return;
+    let elapsed = -500;
+    let unsub: () => void = () => {};
+    unsub = subscribeTicker((dt) => {
+      elapsed += dt;
+      if (elapsed < 0) return;
+      const n = Math.min(RULE14_TOTAL, Math.floor(elapsed / 19));
+      setTyped(n);
+      if (n >= RULE14_TOTAL) unsub();
+    });
+    return () => unsub();
+  }, [inView, reduced]);
+
+  const titleChars = Math.min(typed, RULE14_TITLE.length);
+  const bodyChars = Math.max(0, typed - RULE14_TITLE.length);
+  const typingTitle = typed > 0 && typed < RULE14_TITLE.length;
+  const typingBody = typed > RULE14_TITLE.length && typed < RULE14_TOTAL;
+
   return (
     <div
-      className="handbook-shell window-frame reveal"
+      ref={ref}
+      className={`handbook-shell window-frame reveal ${inView ? 'in-view' : ''} ${typed >= RULE14_TOTAL ? 'is-typed' : ''}`}
       role="img"
-      aria-label="Company handbook for Acme Studio, version 14. Rule 14 is new this week and came from incident 9: refunds over $250 need a second look. The incident log says Theo refunded $320 to Acme without checking that the order was 74 days old. The rule went into the handbook and Theo has two shadow jobs. A side panel lists patterns the team noticed, such as Acme always pays late and Fridays are quiet."
+      aria-label="Animated company handbook for Acme Studio, version 14. Rule 14 is new this week and came from incident 9: refunds over $250 need a second look. The rule card pops in, its title and text type in line by line, then the incident log lights up. The incident log says Theo refunded $320 to Acme without checking that the order was 74 days old. The rule went into the handbook and Theo has two shadow jobs. A side panel lists patterns the team noticed, such as Acme always pays late and Fridays are quiet, with small charts that grow."
     >
       <div className="app-window" aria-hidden="true">
         <div className="win-chrome">
@@ -719,10 +905,19 @@ function HandbookMockup() {
                 <span className="hb-new-tag">
                   <Icon name="spark" size={11} /> New this week · from INC-009
                 </span>
-                <h4>Refunds over $250 need a second look.</h4>
-                <p>
-                  Check the original order and add a note before any refund. If the order is older than 60
-                  days, ask Teck first.
+                <h4 className="hb-type hb-type--title">
+                  <span className="hb-type__ghost">{RULE14_TITLE}</span>
+                  <span className="hb-type__live">
+                    {RULE14_TITLE.slice(0, titleChars)}
+                    {typingTitle ? <i className="hb-caret" /> : null}
+                  </span>
+                </h4>
+                <p className="hb-type hb-type--body">
+                  <span className="hb-type__ghost">{RULE14_BODY}</span>
+                  <span className="hb-type__live">
+                    {RULE14_BODY.slice(0, bodyChars)}
+                    {typingBody ? <i className="hb-caret" /> : null}
+                  </span>
                 </p>
                 <div className="hb-rule__meta">
                   <span>
@@ -778,7 +973,7 @@ function HandbookMockup() {
               </div>
               <div className="pattern__bars">
                 {[62, 70, 56, 78, 66, 84, 58, 74].map((h, i) => (
-                  <i key={i} style={{ height: `${h}%` }} />
+                  <i key={i} style={{ height: `${h}%`, '--i': i } as CSSProperties} />
                 ))}
               </div>
             </div>
@@ -792,7 +987,7 @@ function HandbookMockup() {
               </div>
               <div className="pattern__bars pattern__bars--blue">
                 {[78, 82, 70, 74, 32, 26, 24].map((h, i) => (
-                  <i key={i} style={{ height: `${h}%` }} />
+                  <i key={i} style={{ height: `${h}%`, '--i': i } as CSSProperties} />
                 ))}
               </div>
             </div>

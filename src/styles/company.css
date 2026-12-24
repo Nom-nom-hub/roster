@@ -2005,3 +2005,529 @@
     flex: 1;
   }
 }
+
+/* ==========================================================================
+   Mockup motion — org chart, work board, hiring, handbook
+   Base state is the readable end state. <html class="m-on"> arms the
+   timelines; they run when the mockup gets .in-view and pause when it leaves.
+   ========================================================================== */
+
+/* ---------- Org chart: desks tick in, Nova slots in glowing ---------- */
+
+.m-on .org-card .org-desk {
+  animation: orgDeskIn 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.25) both;
+  animation-delay: calc(220ms + var(--i, 0) * 85ms);
+  animation-play-state: paused;
+}
+.m-on .org-card.in-view .org-desk {
+  animation-play-state: running;
+}
+@keyframes orgDeskIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.m-on .org-card .org-desk--new {
+  animation:
+    orgDeskIn 0.6s cubic-bezier(0.2, 0.9, 0.25, 1.3) 1.7s both,
+    orgSlotGlow 2s ease-out 1.72s both;
+  animation-play-state: paused, paused;
+}
+.m-on .org-card.in-view .org-desk--new {
+  animation-play-state: running, running;
+}
+@keyframes orgSlotGlow {
+  0% {
+    box-shadow: 0 0 0 2px rgba(255, 122, 82, 0.95), 0 0 30px rgba(255, 122, 82, 0.6);
+    border-color: #ff7a52;
+    background: #241812;
+  }
+  55% {
+    box-shadow: 0 0 0 2px rgba(255, 122, 82, 0.6), 0 0 22px rgba(255, 122, 82, 0.35);
+    border-color: #ff7a52;
+    background: #1f1914;
+  }
+  100% {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 3px 10px rgba(0, 0, 0, 0.3);
+    border-color: var(--line);
+    background: #1a1a1f;
+  }
+}
+
+.m-on .org-card .org-desk--new::before {
+  transform-origin: top;
+  animation:
+    lineGrow 0.5s ease-out 1.45s both,
+    linePulse 2s ease-out 1.45s both;
+  animation-play-state: paused, paused;
+}
+.m-on .org-card.in-view .org-desk--new::before {
+  animation-play-state: running, running;
+}
+@keyframes lineGrow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes linePulse {
+  0% {
+    background: #ff7a52;
+  }
+  60% {
+    background: #b8694d;
+  }
+  100% {
+    background: #34343e;
+  }
+}
+
+/* ---------- Position card: duties and tools tick in, sign-off glows ---------- */
+
+.m-on .position-card .position-duties li {
+  animation: dutyIn 0.5s var(--ease) both;
+  animation-delay: calc(260ms + var(--i, 0) * 120ms);
+  animation-play-state: paused;
+}
+.m-on .position-card.in-view .position-duties li {
+  animation-play-state: running;
+}
+@keyframes dutyIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.m-on .position-card .position-tools span {
+  animation: popIn 0.45s cubic-bezier(0.2, 0.9, 0.25, 1.4) both;
+  animation-delay: 0.66s;
+  animation-play-state: paused;
+}
+.m-on .position-card .position-tools span:nth-child(2) {
+  animation-delay: 0.72s;
+}
+.m-on .position-card .position-tools span:nth-child(3) {
+  animation-delay: 0.78s;
+}
+.m-on .position-card .position-tools span:nth-child(4) {
+  animation-delay: 0.84s;
+}
+.m-on .position-card.in-view .position-tools span {
+  animation-play-state: running;
+}
+.m-on .position-card .position-signoff {
+  animation: signGlow 1.5s ease-out 0.9s both;
+  animation-play-state: paused;
+}
+.m-on .position-card.in-view .position-signoff {
+  animation-play-state: running;
+}
+@keyframes signGlow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 122, 82, 0.55);
+  }
+  40% {
+    box-shadow: 0 0 0 4px rgba(255, 122, 82, 0.18);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 122, 82, 0);
+  }
+}
+
+/* ---------- Work board: cards rise in, handoff plays, a card moves to Done ---------- */
+
+.m-on .board-shell .task-card:not(.task-card--landed) {
+  animation: cardIn 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.2) both;
+  animation-play-state: paused;
+}
+.m-on .board-shell.in-view .task-card:not(.task-card--landed) {
+  animation-play-state: running;
+}
+.m-on .board-shell [data-flip='open-newsletter'] {
+  animation-delay: 0.15s;
+}
+.m-on .board-shell [data-flip='open-supplier'] {
+  animation-delay: 0.22s;
+}
+.m-on .board-shell [data-flip='claimed-march'] {
+  animation-delay: 0.32s;
+}
+.m-on .board-shell [data-flip='renewal-northwind']:not(.task-card--landed) {
+  animation-delay: 0.4s;
+}
+.m-on .board-shell [data-flip='claimed-returns'] {
+  animation-delay: 0.48s;
+}
+.m-on .board-shell [data-flip='done-inbox'] {
+  animation-delay: 0.56s;
+}
+.m-on .board-shell [data-flip='done-supplier'] {
+  animation-delay: 0.64s;
+}
+.m-on .board-shell [data-flip='done-brief'] {
+  animation-delay: 0.72s;
+}
+@keyframes cardIn {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.94);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.m-on .board-shell .task-card--landed {
+  position: relative;
+  z-index: 4;
+  animation: landedGlow 1.2s ease-out 0.5s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell.in-view .task-card--landed {
+  animation-play-state: running;
+}
+@keyframes landedGlow {
+  0% {
+    box-shadow: 0 0 0 2px rgba(95, 211, 154, 0), 0 0 0 rgba(95, 211, 154, 0);
+  }
+  35% {
+    box-shadow: 0 0 0 2px rgba(95, 211, 154, 0.75), 0 0 26px rgba(95, 211, 154, 0.35);
+  }
+  100% {
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3), 0 0 0 0 rgba(95, 211, 154, 0);
+  }
+}
+
+/* Handoff thread: job, messages, note, approval and memory chip arrive in order */
+.m-on .board-shell .handoff-job {
+  animation: softSlideDown 0.55s var(--ease) 0.3s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell .handoff-job + .handoff-msg {
+  animation: softRise 0.55s var(--ease) 0.45s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell .handoff-note {
+  animation: softRise 0.55s var(--ease) 0.58s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell .handoff-note + .handoff-msg {
+  animation: softRise 0.55s var(--ease) 0.72s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell .handoff-approve {
+  animation: springRight 0.6s cubic-bezier(0.2, 0.8, 0.25, 1.2) 0.9s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell .handoff-memory {
+  animation: chipPop 0.6s cubic-bezier(0.2, 0.9, 0.25, 1.45) 1.15s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell .handoff-foot {
+  animation: softRise 0.55s var(--ease) 1.3s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell.in-view .handoff-job,
+.m-on .board-shell.in-view .handoff-job + .handoff-msg,
+.m-on .board-shell.in-view .handoff-note,
+.m-on .board-shell.in-view .handoff-note + .handoff-msg,
+.m-on .board-shell.in-view .handoff-approve,
+.m-on .board-shell.in-view .handoff-foot {
+  animation-play-state: running;
+}
+.m-on .board-shell.in-view .handoff-memory {
+  animation-play-state: running;
+}
+@keyframes chipPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(8px);
+    box-shadow: 0 0 0 0 rgba(192, 174, 255, 0);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.06) translateY(-2px);
+    box-shadow: 0 0 0 2px rgba(192, 174, 255, 0.55), 0 0 22px rgba(167, 140, 242, 0.35);
+  }
+  80% {
+    transform: scale(0.985) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    box-shadow: 0 0 0 0 rgba(192, 174, 255, 0);
+  }
+}
+
+.m-on .board-shell .activity-entry--new {
+  animation: activityIn 0.7s cubic-bezier(0.2, 0.8, 0.25, 1.2) 0.55s both;
+  animation-play-state: paused;
+}
+.m-on .board-shell.in-view .activity-entry--new {
+  animation-play-state: running;
+}
+@keyframes activityIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-10px);
+    color: #8fe0b2;
+  }
+  45% {
+    opacity: 1;
+    transform: translateX(0);
+    color: #8fe0b2;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    color: #928e86;
+  }
+}
+
+/* ---------- Hiring: card and rows arrive, Hire Nova presses, Nova joins glowing ---------- */
+
+.m-on .hire-stage .job-opening {
+  animation: springIn 0.6s var(--ease) 0.3s both;
+  animation-play-state: paused;
+}
+.m-on .hire-stage.in-view .job-opening {
+  animation-play-state: running;
+}
+.m-on .hire-stage .hire-side__list li:not(.is-new) {
+  animation: handRowIn 0.5s var(--ease) both;
+  animation-delay: calc(180ms + var(--i, 0) * 55ms);
+  animation-play-state: paused;
+}
+.m-on .hire-stage.in-view .hire-side__list li:not(.is-new) {
+  animation-play-state: running;
+}
+@keyframes handRowIn {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.m-on .hire-stage .hire-side__list li.is-new {
+  opacity: 0;
+  transform: translateX(18px);
+  animation: none;
+}
+.m-on .hire-stage.in-view.is-hired .hire-side__list li.is-new {
+  opacity: 1;
+  transform: none;
+  animation:
+    hireGlow 1s cubic-bezier(0.2, 0.8, 0.25, 1.2) both,
+    newHirePulse 1.8s ease-in-out 1.05s 3;
+}
+@keyframes hireGlow {
+  0% {
+    opacity: 0;
+    transform: translateX(18px);
+    background-color: #2a1a12;
+    box-shadow: 0 0 0 2px rgba(255, 122, 82, 0.95), 0 0 30px rgba(255, 122, 82, 0.65);
+  }
+  35% {
+    opacity: 1;
+    transform: translateX(-3px);
+    background-color: #2a1a12;
+    box-shadow: 0 0 0 2px rgba(255, 122, 82, 0.9), 0 0 32px rgba(255, 122, 82, 0.6);
+  }
+  65% {
+    transform: translateX(1px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    background-color: #231812;
+    box-shadow: 0 0 0 1.5px #ff7a52;
+  }
+}
+.hire-btn {
+  min-width: 88px;
+  justify-content: center;
+}
+.hire-pill {
+  flex: none;
+}
+
+/* ---------- Handbook: rule types in, incident lights up, patterns tick in ---------- */
+
+.hb-type {
+  display: grid;
+}
+.hb-type > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.hb-type--body {
+  width: 100%;
+}
+.hb-type__ghost {
+  visibility: hidden;
+}
+.hb-type__live {
+  white-space: pre-wrap;
+}
+.hb-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1em;
+  margin-left: 1px;
+  background: var(--accent);
+  vertical-align: -0.12em;
+  animation: hbCaret 0.9s steps(1) infinite;
+}
+@keyframes hbCaret {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.m-on .handbook-shell .hb-rule--new {
+  animation: springIn 0.6s var(--ease) 0.15s both;
+  animation-play-state: paused;
+}
+.m-on .handbook-shell.in-view .hb-rule--new {
+  animation-play-state: running;
+}
+.m-on .handbook-shell .hb-new-tag {
+  animation: tagFlash 1s ease-in-out 3.15s 2 both;
+  animation-play-state: paused;
+}
+.m-on .handbook-shell.in-view .hb-new-tag {
+  animation-play-state: running;
+}
+@keyframes tagFlash {
+  0%,
+  100% {
+    color: #ffa486;
+  }
+  50% {
+    color: #ffd9c8;
+    text-shadow: 0 0 12px rgba(255, 122, 82, 0.55);
+  }
+}
+
+.m-on .handbook-shell .incident {
+  animation:
+    softRise 0.6s var(--ease) 2.95s both,
+    incidentFlash 1.6s ease-out 3.15s both;
+  animation-play-state: paused, paused;
+}
+.m-on .handbook-shell.in-view .incident {
+  animation-play-state: running, running;
+}
+@keyframes incidentFlash {
+  0% {
+    border-color: var(--line);
+    box-shadow: 0 0 0 0 rgba(255, 122, 82, 0);
+  }
+  25% {
+    border-color: #ff7a52;
+    box-shadow: 0 0 0 2px rgba(255, 122, 82, 0.3), 0 0 24px rgba(255, 122, 82, 0.18);
+  }
+  100% {
+    border-color: var(--line);
+    box-shadow: 0 0 0 0 rgba(255, 122, 82, 0);
+  }
+}
+
+.m-on .handbook-shell .pattern {
+  animation: softRise 0.55s var(--ease) both;
+  animation-play-state: paused;
+}
+.m-on .handbook-shell .pattern:nth-child(2) {
+  animation-delay: 3.1s;
+}
+.m-on .handbook-shell .pattern:nth-child(3) {
+  animation-delay: 3.22s;
+}
+.m-on .handbook-shell .pattern:nth-child(4) {
+  animation-delay: 3.34s;
+}
+.m-on .handbook-shell.in-view .pattern {
+  animation-play-state: running;
+}
+.m-on .handbook-shell .pattern__bars i {
+  transform-origin: bottom;
+  animation: barGrow 0.7s cubic-bezier(0.2, 0.8, 0.25, 1.2) both;
+  animation-delay: calc(3.3s + var(--i, 0) * 45ms);
+  animation-play-state: paused;
+}
+.m-on .handbook-shell.in-view .pattern__bars i {
+  animation-play-state: running;
+}
+@keyframes barGrow {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0.35;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.m-on .handbook-shell .pattern__rule {
+  animation: popIn 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.4) 3.6s both;
+  animation-play-state: paused;
+}
+.m-on .handbook-shell.in-view .pattern__rule {
+  animation-play-state: running;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-on .org-card .org-desk,
+  .m-on .org-card .org-desk--new,
+  .m-on .org-card .org-desk--new::before,
+  .m-on .position-card .position-duties li,
+  .m-on .position-card .position-tools span,
+  .m-on .position-card .position-signoff,
+  .m-on .board-shell .task-card,
+  .m-on .board-shell .handoff-job,
+  .m-on .board-shell .handoff-msg,
+  .m-on .board-shell .handoff-note,
+  .m-on .board-shell .handoff-approve,
+  .m-on .board-shell .handoff-memory,
+  .m-on .board-shell .handoff-foot,
+  .m-on .board-shell .activity-entry--new,
+  .m-on .hire-stage .job-opening,
+  .m-on .hire-stage .hire-side__list li,
+  .m-on .hire-stage .hire-side__list li.is-new,
+  .m-on .handbook-shell .hb-rule--new,
+  .m-on .handbook-shell .hb-new-tag,
+  .m-on .handbook-shell .incident,
+  .m-on .handbook-shell .pattern,
+  .m-on .handbook-shell .pattern__bars i,
+  .m-on .handbook-shell .pattern__rule,
+  .hb-caret {
+    animation: none !important;
+  }
+}

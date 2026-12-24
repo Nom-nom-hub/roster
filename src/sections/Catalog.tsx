@@ -1,8 +1,11 @@
+import { useState, type CSSProperties } from 'react';
 import { Icon, PackIcon, WindowDots, type Tone } from '../components/art';
+import { useInView, useReducedMotion, useScript } from '../motion';
 
 function ShopPreview() {
+  const { ref, inView } = useInView<HTMLDivElement>({ once: false, threshold: 0.3 });
   return (
-    <div className="preview-win preview-win--shop">
+    <div ref={ref} className={`preview-win preview-win--shop ${inView ? 'in-view' : ''}`}>
       <div className="preview-top">
         <WindowDots />
         <span>Today&rsquo;s orders</span>
@@ -13,8 +16,8 @@ function ShopPreview() {
           ['#4820', 'Walnut shelf', 'Priya S.', 'Paid', '#b9794f'],
           ['#4821', 'Oak bookend', 'Marco D.', 'Packing', '#d7a36c'],
           ['#4822', 'Linen cushion', 'Ben L.', 'Paid', '#9ca8a1'],
-        ].map(([num, name, who, status, color]) => (
-          <div className="shop-row" key={num}>
+        ].map(([num, name, who, status, color], index) => (
+          <div className="shop-row" key={num} style={{ '--i': index } as CSSProperties}>
             <span className="shop-thumb" style={{ background: color }} />
             <span>
               <b>
@@ -37,8 +40,9 @@ function ShopPreview() {
 }
 
 function AgencyPreview() {
+  const { ref, inView } = useInView<HTMLDivElement>({ once: false, threshold: 0.3 });
   return (
-    <div className="preview-win preview-win--agency">
+    <div ref={ref} className={`preview-win preview-win--agency ${inView ? 'in-view' : ''}`}>
       <div className="preview-top">
         <WindowDots />
         <span>Client board</span>
@@ -54,12 +58,12 @@ function AgencyPreview() {
           </div>
         </div>
         <div className="agency-side">
-          <div className="agency-mini">
+          <div className="agency-mini" style={{ '--i': 0 } as CSSProperties}>
             <span className="task-tag task-tag--orange">Acme</span>
             <b>Brand refresh</b>
             <small>Quote sent</small>
           </div>
-          <div className="agency-mini">
+          <div className="agency-mini" style={{ '--i': 1 } as CSSProperties}>
             <span className="task-tag task-tag--green">Hartley</span>
             <b>Launch page</b>
             <small>In review</small>
@@ -77,19 +81,20 @@ function AgencyPreview() {
 }
 
 function LawPreview() {
+  const { ref, inView } = useInView<HTMLDivElement>({ once: false, threshold: 0.3 });
   return (
-    <div className="preview-win preview-win--law">
+    <div ref={ref} className={`preview-win preview-win--law ${inView ? 'in-view' : ''}`}>
       <div className="preview-top">
         <WindowDots />
         <span>Matters</span>
         <i className="mini-pill">6 open</i>
       </div>
       <div className="law-rows">
-        <div className="law-row">
+        <div className="law-row" style={{ '--i': 0 } as CSSProperties}>
           <span className="law-doc">
-            <i />
-            <i />
-            <i />
+            <i style={{ '--j': 0 } as CSSProperties} />
+            <i style={{ '--j': 1 } as CSSProperties} />
+            <i style={{ '--j': 2 } as CSSProperties} />
           </span>
           <span>
             <b>Hartley v. Cole</b>
@@ -97,11 +102,11 @@ function LawPreview() {
           </span>
           <i className="status-pill is-green">On track</i>
         </div>
-        <div className="law-row">
+        <div className="law-row" style={{ '--i': 1 } as CSSProperties}>
           <span className="law-doc law-doc--blue">
-            <i />
-            <i />
-            <i />
+            <i style={{ '--j': 0 } as CSSProperties} />
+            <i style={{ '--j': 1 } as CSSProperties} />
+            <i style={{ '--j': 2 } as CSSProperties} />
           </span>
           <span>
             <b>Northwind lease review</b>
@@ -162,9 +167,12 @@ const PACKS: Array<{
 ];
 
 function PackPreview({ kind }: { kind: string }) {
+  const { ref, inView } = useInView<HTMLDivElement>({ once: false, threshold: 0.35 });
+  const cls = inView ? 'in-view' : '';
+
   if (kind === 'sales') {
     return (
-      <div className="pack-preview pack-preview--sales">
+      <div ref={ref} className={`pack-preview pack-preview--sales ${cls}`}>
         <div className="pack-preview__head">
           <b>Pipeline</b>
           <small>$9,240</small>
@@ -173,8 +181,8 @@ function PackPreview({ kind }: { kind: string }) {
           ['Northwind', 'Quote sent', '80%'],
           ['Acme', 'Follow up', '55%'],
           ['Hartley', 'New lead', '30%'],
-        ].map(([name, stage, width]) => (
-          <div className="pack-pipeline" key={name}>
+        ].map(([name, stage, width], index) => (
+          <div className="pack-pipeline" key={name} style={{ '--i': index } as CSSProperties}>
             <span>
               <b>{name}</b>
               <small>{stage}</small>
@@ -189,7 +197,7 @@ function PackPreview({ kind }: { kind: string }) {
   }
   if (kind === 'books') {
     return (
-      <div className="pack-preview pack-preview--books">
+      <div ref={ref} className={`pack-preview pack-preview--books ${cls}`}>
         <div className="pack-preview__head">
           <b>March books</b>
           <i className="status-pill is-green">14 ready</i>
@@ -198,8 +206,8 @@ function PackPreview({ kind }: { kind: string }) {
           ['Northwind', '$4,800', 'ok'],
           ['Acme Supplies', '$2,140', 'ok'],
           ['Hartley & Co.', '$1,960', 'flag'],
-        ].map(([name, amount, state]) => (
-          <div className="pack-line" key={name}>
+        ].map(([name, amount, state], index) => (
+          <div className="pack-line" key={name} style={{ '--i': index } as CSSProperties}>
             <i className={state === 'flag' ? 'is-flag' : ''}>{state === 'flag' ? '!' : <Icon name="check" size={9} />}</i>
             <span>{name}</span>
             <b>{amount}</b>
@@ -210,7 +218,7 @@ function PackPreview({ kind }: { kind: string }) {
   }
   if (kind === 'support') {
     return (
-      <div className="pack-preview pack-preview--support">
+      <div ref={ref} className={`pack-preview pack-preview--support ${cls}`}>
         <div className="pack-preview__head">
           <b>Inbox</b>
           <i className="status-pill is-orange">3 new</i>
@@ -219,8 +227,8 @@ function PackPreview({ kind }: { kind: string }) {
           ['Priya · Where is my order?', 'Draft ready'],
           ['Marco · Invoice question', 'Checking'],
           ['Ben · Returns label', 'Draft ready'],
-        ].map(([name, status]) => (
-          <div className="pack-support" key={name}>
+        ].map(([name, status], index) => (
+          <div className="pack-support" key={name} style={{ '--i': index } as CSSProperties}>
             <i />
             <span>
               <b>{name}</b>
@@ -233,7 +241,7 @@ function PackPreview({ kind }: { kind: string }) {
   }
   if (kind === 'ops') {
     return (
-      <div className="pack-preview pack-preview--ops">
+      <div ref={ref} className={`pack-preview pack-preview--ops ${cls}`}>
         <div className="pack-preview__head">
           <b>Today</b>
           <i className="status-pill is-orange">5 jobs</i>
@@ -242,23 +250,25 @@ function PackPreview({ kind }: { kind: string }) {
           ['08:00', 'Stock check', true],
           ['11:30', 'Returns page', false],
           ['16:00', 'Supplier follow-up', false],
-        ].map(([time, name, done]) => (
-          <div className="pack-ops" key={time as string}>
+        ].map(([time, name, done], index) => (
+          <div className="pack-ops" key={time as string} style={{ '--i': index } as CSSProperties}>
             <small>{time}</small>
             <span>{name}</span>
-            <i className={done ? 'is-done' : ''}>{done ? <Icon name="check" size={9} /> : ''}</i>
+            <i className={done ? 'is-done' : ''}>
+              <Icon name="check" size={9} />
+            </i>
           </div>
         ))}
       </div>
     );
   }
   return (
-    <div className="pack-preview pack-preview--hiring">
+    <div ref={ref} className={`pack-preview pack-preview--hiring ${cls}`}>
       <div className="pack-preview__head">
         <b>Product Designer</b>
         <i className="status-pill is-orange">Opening</i>
       </div>
-      <div className="pack-hiring">
+      <div className="pack-hiring" style={{ '--i': 0 } as CSSProperties}>
         <span className="pack-hiring__face tone-red">N</span>
         <span>
           <b>Nova Reyes</b>
@@ -266,7 +276,7 @@ function PackPreview({ kind }: { kind: string }) {
         </span>
         <i className="status-pill is-green">Shortlist</i>
       </div>
-      <div className="pack-hiring pack-hiring--next">
+      <div className="pack-hiring pack-hiring--next" style={{ '--i': 1 } as CSSProperties}>
         <span className="pack-hiring__face tone-purple">J</span>
         <span>
           <b>Jon Bell</b>
@@ -278,6 +288,23 @@ function PackPreview({ kind }: { kind: string }) {
 }
 
 export function CatalogSection() {
+  const reduced = useReducedMotion();
+  const { ref: starterRef, inView: startersInView } = useInView<HTMLDivElement>({ once: false, threshold: 0.15 });
+  const { ref: noteRef, inView: noteInView } = useInView<HTMLDivElement>({ once: false, threshold: 0.4 });
+  const [active, setActive] = useState(0);
+
+  // Softly cycle which starter template is featured: Shop → Agency → Law.
+  useScript(
+    [
+      { at: 0, run: () => setActive(0) },
+      { at: 3400, run: () => setActive(1) },
+      { at: 6800, run: () => setActive(2) },
+    ],
+    { duration: 10200, playing: startersInView && !reduced },
+  );
+
+  const featured = (index: number) => (!reduced && active === index ? 'is-featured' : '');
+
   return (
     <section className="section catalog-section" id="templates">
       <div className="container">
@@ -304,8 +331,8 @@ export function CatalogSection() {
           <span>Starter companies</span>
           <small>3 templates · a full team in one install</small>
         </div>
-        <div className="starter-grid">
-          <article className="catalog-card catalog-card--starter tone-orange reveal">
+        <div className="starter-grid" ref={starterRef}>
+          <article className={`catalog-card catalog-card--starter tone-orange reveal ${featured(0)}`}>
             <div className="catalog-art">
               <ShopPreview />
             </div>
@@ -326,7 +353,7 @@ export function CatalogSection() {
             </div>
           </article>
 
-          <article className="catalog-card catalog-card--starter tone-purple reveal reveal--delay-1">
+          <article className={`catalog-card catalog-card--starter tone-purple reveal reveal--delay-1 ${featured(1)}`}>
             <div className="catalog-art">
               <AgencyPreview />
             </div>
@@ -347,7 +374,7 @@ export function CatalogSection() {
             </div>
           </article>
 
-          <article className="catalog-card catalog-card--starter tone-blue reveal reveal--delay-2">
+          <article className={`catalog-card catalog-card--starter tone-blue reveal reveal--delay-2 ${featured(2)}`}>
             <div className="catalog-art">
               <LawPreview />
             </div>
@@ -394,7 +421,7 @@ export function CatalogSection() {
           ))}
         </div>
 
-        <div className="catalog-note reveal">
+        <div ref={noteRef} className={`catalog-note reveal ${noteInView ? 'in-view' : ''}`}>
           <span className="catalog-note__icon">
             <Icon name="folder" size={18} />
           </span>

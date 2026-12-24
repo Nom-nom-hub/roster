@@ -873,3 +873,438 @@
     gap: 2px 10px;
   }
 }
+
+/* ==========================================================================
+   Catalog motion — previews act out the real app, armed under html.m-on.
+   Base state (no .m-on / reduced motion) is the final, readable mockup.
+   ========================================================================== */
+
+.catalog-card,
+.catalog-art,
+.pack-icon {
+  transition:
+    transform 0.38s var(--ease),
+    background 0.38s,
+    border-color 0.38s,
+    box-shadow 0.38s;
+}
+
+/* Featured starter template: a soft coral ring cycles Shop → Agency → Law. */
+.catalog-card.is-featured {
+  border-color: rgba(255, 122, 82, 0.5);
+  transform: translateY(-3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 1px rgba(255, 122, 82, 0.22),
+    0 20px 46px rgba(0, 0, 0, 0.45),
+    0 0 34px rgba(255, 122, 82, 0.14);
+}
+.catalog-card.is-featured:hover {
+  transform: translateY(-5px);
+}
+.catalog-card.is-featured .catalog-art {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 122, 82, 0.32),
+    inset 0 0 30px rgba(255, 122, 82, 0.08);
+}
+.catalog-card.is-featured .catalog-title .pack-icon {
+  transform: scale(1.06);
+  box-shadow:
+    0 0 0 1px rgba(255, 122, 82, 0.45),
+    0 0 16px rgba(255, 122, 82, 0.32);
+}
+
+/* Shared pieces */
+@keyframes catRow {
+  0%,
+  100% {
+    background-color: rgba(255, 122, 82, 0);
+    box-shadow: inset 0 0 0 1px rgba(255, 122, 82, 0);
+  }
+  6% {
+    background-color: rgba(255, 122, 82, 0.14);
+    box-shadow: inset 0 0 0 1px rgba(255, 122, 82, 0.42);
+  }
+  22% {
+    background-color: rgba(255, 122, 82, 0);
+    box-shadow: inset 0 0 0 1px rgba(255, 122, 82, 0);
+  }
+}
+@keyframes catPop {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  5% {
+    transform: scale(1.22);
+  }
+  11% {
+    transform: scale(0.96);
+  }
+  16% {
+    transform: scale(1);
+  }
+}
+@keyframes catBar {
+  0% {
+    transform: scaleX(0.06);
+  }
+  40% {
+    transform: scaleX(1);
+  }
+  82% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0.06);
+  }
+}
+@keyframes catNudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  8% {
+    transform: translateX(2px);
+  }
+  20% {
+    transform: translateX(0);
+  }
+}
+@keyframes catBlink {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.82);
+  }
+}
+
+/* Starter Shop: rows get packed one by one; second row is packing. */
+.m-on .in-view .shop-row {
+  border-radius: 6px;
+  animation: catRow 5.2s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.42s);
+}
+.m-on .in-view .shop-row .shop-thumb {
+  animation: catPop 5.2s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.42s);
+}
+.m-on .in-view .shop-row:nth-child(2) .status-pill {
+  animation: catBlink 5.2s ease-in-out infinite;
+  animation-delay: 0.42s;
+}
+.m-on .in-view .preview-foot .dot--green {
+  animation: catBlink 1.8s ease-in-out infinite;
+}
+
+/* Starter Agency: progress bar fills, side cards light in turn, lead card lifts. */
+.m-on .in-view .agency-card__bar i {
+  transform-origin: left center;
+  animation: catBar 5.6s var(--ease) infinite;
+}
+.m-on .in-view .agency-card--main {
+  animation: agencyLift 5.6s var(--ease) infinite;
+}
+@keyframes agencyLift {
+  0%,
+  100% {
+    transform: translateY(0);
+    border-color: var(--mock-line);
+  }
+  30%,
+  78% {
+    transform: translateY(-1.5px);
+    border-color: rgba(167, 140, 242, 0.45);
+  }
+}
+.m-on .in-view .agency-mini {
+  animation: agencyMini 5.6s var(--ease) infinite;
+  animation-delay: calc(0.5s + var(--i, 0) * 0.55s);
+}
+@keyframes agencyMini {
+  0%,
+  100% {
+    border-color: var(--mock-line);
+    box-shadow: none;
+    transform: translateY(0);
+  }
+  7% {
+    border-color: rgba(255, 122, 82, 0.5);
+    box-shadow: 0 0 0 1px rgba(255, 122, 82, 0.18);
+    transform: translateY(-1px);
+  }
+  20% {
+    border-color: var(--mock-line);
+    box-shadow: none;
+    transform: translateY(0);
+  }
+}
+.m-on .in-view .preview-win--agency .preview-foot .dot--green {
+  animation: catBlink 1.8s ease-in-out infinite;
+}
+
+/* Starter Law: rows highlighted, doc lines draft in, lock clicks shut, pills pop. */
+.m-on .in-view .law-row {
+  border-radius: 6px;
+  animation: catRow 5.8s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.55s);
+}
+.m-on .in-view .law-doc i {
+  transform-origin: left center;
+  animation: catDocLine 5.8s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.55s + var(--j, 0) * 0.13s);
+}
+@keyframes catDocLine {
+  0% {
+    transform: scaleX(0.2);
+  }
+  12%,
+  86% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0.2);
+  }
+}
+.m-on .in-view .law-row .status-pill {
+  animation: catPop 5.8s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.55s + 0.22s);
+}
+.m-on .in-view .law-note .icon {
+  animation: catLock 5.8s var(--ease) infinite;
+}
+@keyframes catLock {
+  0%,
+  52%,
+  100% {
+    transform: none;
+    color: var(--mock-muted);
+  }
+  57% {
+    transform: rotate(-16deg) translateY(-1px);
+    color: var(--green);
+  }
+  64% {
+    transform: rotate(0deg) translateY(1px);
+    color: var(--green);
+  }
+  72% {
+    transform: none;
+    color: var(--green);
+  }
+  86% {
+    color: var(--mock-muted);
+  }
+}
+
+/* Sales pack: pipeline bars fill in turn. */
+.m-on .in-view .pack-pipeline em {
+  transform-origin: left center;
+  animation: catBar 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.28s);
+}
+.m-on .in-view .pack-pipeline {
+  animation: catNudge 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.28s);
+}
+.m-on .in-view .pack-preview--sales .pack-preview__head small {
+  animation: salesNum 5.4s var(--ease) infinite;
+}
+@keyframes salesNum {
+  0% {
+    opacity: 0.35;
+    transform: translateY(2px);
+  }
+  14%,
+  86% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0.35;
+    transform: translateY(2px);
+  }
+}
+
+/* Books pack: each line ticks, the odd one is flagged. */
+.m-on .in-view .pack-line {
+  border-radius: 4px;
+  animation: catRow 5.2s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.36s);
+}
+.m-on .in-view .pack-line > i {
+  animation: catPop 5.2s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.36s);
+}
+.m-on .in-view .pack-line > i.is-flag {
+  animation: bookFlag 5.2s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.36s);
+}
+@keyframes bookFlag {
+  0%,
+  100% {
+    transform: rotate(0) scale(1);
+    box-shadow: none;
+  }
+  5% {
+    transform: rotate(-16deg) scale(1.28);
+    box-shadow: 0 0 0 0.2em rgba(247, 154, 91, 0.2);
+  }
+  9% {
+    transform: rotate(13deg) scale(1.2);
+  }
+  13% {
+    transform: rotate(-7deg) scale(1.08);
+  }
+  18% {
+    transform: rotate(0) scale(1);
+  }
+  70% {
+    box-shadow: 0 0 0 0.2em rgba(247, 154, 91, 0.2);
+  }
+  85% {
+    box-shadow: none;
+  }
+}
+
+/* Support pack: inbox dots blink and each row gets attention in turn. */
+.m-on .in-view .pack-support {
+  border-radius: 4px;
+  animation: catRow 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.46s);
+}
+.m-on .in-view .pack-support > i {
+  animation: catBlink 5.4s ease-in-out infinite;
+  animation-delay: calc(var(--i, 0) * 0.46s + 0.2s);
+}
+
+/* Ops pack: the checklist ticks one by one, then clears for the next run. */
+.pack-ops > i .icon {
+  opacity: 0;
+}
+.pack-ops > i.is-done .icon {
+  opacity: 1;
+}
+.m-on .in-view .pack-ops {
+  border-radius: 4px;
+  animation: catRow 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.62s);
+}
+.m-on .in-view .pack-ops > i {
+  animation: opsTick 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.62s);
+}
+.m-on .in-view .pack-ops > i .icon {
+  animation: opsTickIcon 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.62s);
+}
+@keyframes opsTick {
+  0%,
+  14% {
+    background-color: transparent;
+    border-color: #4a4a55;
+    box-shadow: none;
+  }
+  19%,
+  72% {
+    background-color: var(--green);
+    border-color: var(--green);
+    box-shadow: 0 0 0 0.2em rgba(95, 211, 154, 0.16);
+  }
+  86%,
+  100% {
+    background-color: transparent;
+    border-color: #4a4a55;
+    box-shadow: none;
+  }
+}
+@keyframes opsTickIcon {
+  0%,
+  14% {
+    opacity: 0;
+  }
+  19%,
+  72% {
+    opacity: 1;
+  }
+  86%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Hiring pack: shortlist pop, faces bounce, next candidate nudges in. */
+.m-on .in-view .pack-hiring {
+  border-radius: 4px;
+  animation: catRow 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.5s);
+}
+.m-on .in-view .pack-hiring__face {
+  animation: catPop 5.4s var(--ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.5s + 0.1s);
+}
+.m-on .in-view .pack-hiring .status-pill {
+  animation: catPop 5.4s var(--ease) infinite;
+  animation-delay: 0.32s;
+}
+.m-on .in-view .pack-hiring--next {
+  animation: hireNext 5.4s var(--ease) infinite;
+}
+@keyframes hireNext {
+  0%,
+  100% {
+    transform: translateX(0);
+    opacity: 0.72;
+  }
+  12%,
+  36% {
+    transform: translateX(2px);
+    opacity: 1;
+  }
+  50% {
+    transform: translateX(0);
+    opacity: 0.72;
+  }
+}
+
+/* Folder note: the folder wiggles once per loop. */
+.m-on .in-view .catalog-note__icon {
+  animation: noteFolder 5s var(--ease) infinite;
+}
+@keyframes noteFolder {
+  0%,
+  100% {
+    transform: none;
+  }
+  8% {
+    transform: translateY(-2px) rotate(-6deg);
+  }
+  16% {
+    transform: rotate(4deg);
+  }
+  24% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catalog-card.is-featured {
+    border-color: var(--line);
+    transform: none;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 14px 34px rgba(0, 0, 0, 0.35);
+  }
+  .catalog-card.is-featured .catalog-art {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+  .catalog-section .preview-win *,
+  .catalog-section .pack-art *,
+  .catalog-section .catalog-note__icon {
+    animation: none !important;
+  }
+}

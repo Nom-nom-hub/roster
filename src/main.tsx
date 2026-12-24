@@ -10,6 +10,9 @@ import './styles/company.css';
 import './styles/operations.css';
 import './styles/catalog.css';
 import './styles/close.css';
+import './styles/operations-motion.css';
+import './styles/hero.css';
+import './styles/motion.css';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(
