@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AuditEntry, Bootstrap, ChatError, ChatEvent, CompanyState, Draft, FaceState, SiteRequest, UpdateInfo } from './types';
 import { api, inTauri } from './lib/api';
+import { liveDeskItems } from './lib/liveDesks';
 import { makeId } from './lib/format';
 import { Setup } from './components/Setup';
 import { Sidebar } from './components/Sidebar';
@@ -43,6 +44,13 @@ export default function App() {
   const [newHandId, setNewHandId] = useState<number | null>(null);
   const [focusJobId, setFocusJobId] = useState<number | null>(null);
   const [focusApprovalId, setFocusApprovalId] = useState<number | null>(null);
+  const [machineFocusId, setMachineFocusId] = useState<number | null>(null);
+  // The live desks panel is open on wide windows, hidden below 1100px until
+  // the toggle is pressed.
+  const [narrowWindow, setNarrowWindow] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 1099px)').matches,
+  );
+  const [liveChoice, setLiveChoice] = useState<boolean | null>(null);
 
   const channelRef = useRef(channel);
   channelRef.current = channel;
@@ -68,6 +76,18 @@ export default function App() {
     } catch (err) {
       setBootError(String(err));
     }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const media = window.matchMedia('(max-width: 1099px)');
+    const onChange = () => {
+      setNarrowWindow(media.matches);
+      setLiveChoice(null);
+    };
+    onChange();
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
   }, []);
 
   // Startup and every six hours: open the company and run a visible update check.
@@ -248,6 +268,9 @@ export default function App() {
   }, [drafts]);
   void handStates;
 
+  const liveDesks = useMemo(() => (state ? liveDeskItems(state, drafts) : []), [state, drafts]);
+  const liveDesksOpen = liveChoice ?? !narrowWindow;
+
   const sendMessage = (text: string, recipients?: number[]) => {
     if (!state || !text.trim()) return;
     const requestId = makeId();
@@ -287,6 +310,17 @@ export default function App() {
     if (handId != null) setWorkspaceHandId(handId);
     else if (workspaceHandId == null && state?.hands[0]) setWorkspaceHandId(state.hands[0].id);
     setView('workspace');
+  };
+
+  const openMachine = (handId: number) => {
+    setMachineFocusId(null);
+    setView('machines');
+    window.setTimeout(() => setMachineFocusId(handId), 0);
+  };
+
+  const showApproval = (approvalId: number) => {
+    setFocusApprovalId(null);
+    window.setTimeout(() => setFocusApprovalId(approvalId), 0);
   };
 
   // Open the card, job, chat, rule or channel a row on the Audit page points at.
@@ -348,7 +382,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.14'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.15'}`;
     }
   })();
 
@@ -463,6 +497,16 @@ export default function App() {
               <span>{updateLabel}</span>
             </span>
           )}
+          <button
+            type="button"
+            className={`btn btn--small live-toggle ${liveDesksOpen ? 'btn--dark' : 'btn--light'}`}
+            aria-pressed={liveDesksOpen}
+            onClick={() => setLiveChoice(!liveDesksOpen)}
+            title="Show or hide the live desks panel"
+          >
+            <Icon name="server" size={13} /> Live desks
+            {liveDesks.length > 0 ? <span className="live-toggle__count">{liveDesks.length}</span> : null}
+          </button>
           <button type="button" className="btn btn--light btn--small" onClick={() => setModal('settings')}>
             <Icon name="sliders" size={14} /> Settings
           </button>
@@ -508,7 +552,7 @@ export default function App() {
               setFocusJobId(jobId ?? null);
               setView('board');
             }}
-            onOpenApproval={(approvalId) => setFocusApprovalId(approvalId)}
+            onOpenApproval={showApproval}
             onOpenWorkspace={(handId) => openWorkspace(handId)}
             onOpenHire={() => setModal('hire')}
             onOpenSettings={() => setModal('settings')}
@@ -530,7 +574,7 @@ export default function App() {
           <OrgChart
             state={state}
             onHire={() => setModal('hire')}
-            onOpenMachine={(handId) => { setWorkspaceHandId(handId); setView('machines'); }}
+            onOpenMachine={openMachine}
             onOpenChat={(handId) => openHand(handId)}
           />
         ) : view === 'machines' ? (
@@ -539,6 +583,7 @@ export default function App() {
             onState={setState}
             notify={notify}
             onOpenWorkspace={(handId) => { setWorkspaceHandId(handId); setView('workspace'); }}
+            focusHandId={machineFocusId}
           />
         ) : view === 'workspace' ? (
           <Workspace
@@ -571,6 +616,11 @@ export default function App() {
           <SidePanel
             state={state}
             positions={boot.positions}
+            liveDesks={liveDesks}
+            liveDesksOpen={liveDesksOpen}
+            onOpenMachine={openMachine}
+            onReviewApproval={showApproval}
+            onRefresh={() => void refresh()}
             onState={setState}
             onOpenBoard={() => setView('board')}
             onOpenChat={openChat}

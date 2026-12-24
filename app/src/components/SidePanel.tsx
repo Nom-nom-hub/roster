@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Approval, CompanyState, PositionView, Rule } from '../types';
+import type { LiveDeskItem } from '../lib/liveDesks';
 import { api } from '../lib/api';
 import { KIND_LABEL, formatTime, formatWhen } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
+import { LiveDesks } from './LiveDesks';
 
 function factMissing(value: string): boolean {
   const clean = value.trim();
@@ -72,6 +74,11 @@ function ApprovalText({ approval }: { approval: Approval }) {
 export function SidePanel({
   state,
   positions,
+  liveDesks,
+  liveDesksOpen,
+  onOpenMachine,
+  onReviewApproval,
+  onRefresh,
   onState,
   onOpenBoard,
   onOpenChat,
@@ -80,6 +87,11 @@ export function SidePanel({
 }: {
   state: CompanyState;
   positions: PositionView[];
+  liveDesks: LiveDeskItem[];
+  liveDesksOpen: boolean;
+  onOpenMachine: (handId: number) => void;
+  onReviewApproval: (approvalId: number) => void;
+  onRefresh: () => void;
   onState: (state: CompanyState) => void;
   onOpenBoard: () => void;
   onOpenChat?: () => void;
@@ -340,6 +352,15 @@ export function SidePanel({
         }
       }}
     >
+      {/* ------------------------------------------------------ live desks */}
+      <LiveDesks
+        items={liveDesks}
+        open={liveDesksOpen}
+        onOpenMachine={onOpenMachine}
+        onReviewApproval={onReviewApproval}
+        onRefresh={onRefresh}
+      />
+
       {/* ------------------------------------------------------------ jobs */}
       <section className="side-section">
         <div className="side-head">

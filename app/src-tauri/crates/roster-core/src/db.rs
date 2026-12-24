@@ -3179,12 +3179,22 @@ pub fn start_fresh(folder: &Path, confirm: &str) -> Result<crate::models::StartF
     }
     let conn = open_db(folder)?;
     init_schema(&conn)?;
-    let backup_name = format!("roster-backup-{}.db", now_ms());
+    let stamp = now_ms();
+    let backup_name = format!("roster-backup-{stamp}.db");
     let backup_path = folder.join(&backup_name);
+    let zip_name = format!("roster-backup-{stamp}.zip");
+    let zip_path = folder.join(&zip_name);
     conn.execute("VACUUM INTO ?1", params![backup_path.to_string_lossy().to_string()])
         .map_err(|e| format!("Could not write the backup file first; nothing was cleared: {e}"))?;
     if !backup_path.is_file() || fs::metadata(&backup_path).map(|m| m.len()).unwrap_or(0) == 0 {
         return Err("The backup file was not written, so nothing was cleared.".to_string());
+    }
+    let machines_dir = folder.join("machines");
+    if let Err(error) = crate::backup::create_backup_zip(&backup_path, &machines_dir, &zip_path) {
+        let _ = fs::remove_file(&zip_path);
+        return Err(format!(
+            "The backup zip with the database and hand folders could not be written and verified, so nothing was cleared: {error}"
+        ));
     }
     let actor = owner_display_name(folder);
     let clear = (|| -> Result<(), String> {
@@ -3213,24 +3223,23 @@ pub fn start_fresh(folder: &Path, confirm: &str) -> Result<crate::models::StartF
             None,
             "settings",
             "start_fresh",
-            &format!("Started fresh. Cleared hands, chats, jobs, records, machines and runs. Backup saved at {backup_name}."),
+            &format!("Started fresh. Cleared hands, chats, jobs, records, machines and runs. Backup saved at {zip_name}."),
             "settings",
-            backup_name.as_str(),
+            zip_name.as_str(),
         )?;
         Ok(())
     })();
     if let Err(error) = clear {
         return Err(format!("Start fresh stopped before finishing: {error}. Backup: {}", backup_path.display()));
     }
-    // Only after the backup file exists and the database is cleared, remove
+    // Only after the backup zip is verified and the database is cleared, remove
     // the old machine folders so new hands start with empty machines.
-    let machines_dir = folder.join("machines");
     if machines_dir.is_dir() {
         let _ = fs::remove_dir_all(&machines_dir);
     }
     let state = load_state_conn(&conn, folder)?;
     Ok(crate::models::StartFreshResult {
-        backup_path: backup_path.to_string_lossy().to_string(),
+        backup_path: zip_path.to_string_lossy().to_string(),
         state,
     })
 }

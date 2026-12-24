@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CompanyState, MachineInspect, MachineView } from '../types';
 import { api } from '../lib/api';
 import { formatBytes, formatWhen } from '../lib/format';
@@ -13,11 +13,13 @@ export function Machines({
   onState,
   notify,
   onOpenWorkspace,
+  focusHandId,
 }: {
   state: CompanyState;
   onState: (state: CompanyState) => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
   onOpenWorkspace: (handId: number) => void;
+  focusHandId?: number | null;
 }) {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [confirmId, setConfirmId] = useState<number | null>(null);
@@ -27,6 +29,16 @@ export function Machines({
 
   const machines = state.machines ?? [];
   const hands = state.hands ?? [];
+
+  useEffect(() => {
+    if (focusHandId == null) return;
+    const el = document.getElementById(`machine-card-${focusHandId}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('is-focused');
+    const timer = window.setTimeout(() => el.classList.remove('is-focused'), 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusHandId, hands.length, machines.length]);
 
   if (hands.length === 0) {
     return (
@@ -138,7 +150,7 @@ export function Machines({
           if (!m) return null;
           const busy = busyId === hand.id;
           return (
-            <section key={hand.id} className={`machine-card ${m.enabled ? '' : 'is-off'} ${!m.exists ? 'is-missing' : ''}`} aria-label={`${hand.name}'s machine`}>
+            <section key={hand.id} id={`machine-card-${hand.id}`} className={`machine-card ${m.enabled ? '' : 'is-off'} ${!m.exists ? 'is-missing' : ''}`} aria-label={`${hand.name}'s machine`}>
               <div className="machine-card__head">
                 <BotFace bot={{ name: hand.name, tone: hand.tone, variant: hand.variant }} size={32} live />
                 <div className="machine-card__title">

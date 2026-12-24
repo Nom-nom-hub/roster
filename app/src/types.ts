@@ -125,6 +125,7 @@ export interface MachineView {
   browserState: string;
   error?: string | null;
   fileList?: MachineFile[];
+  latestScreenshot?: string | null;
 }
 
 export interface MachineFile {

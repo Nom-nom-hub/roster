@@ -418,7 +418,6 @@ async fn chat_site_request_emits_allow_ui_and_does_not_open_until_allowed() {
     let dev = hire_dev(&dir, "Dev");
     let (url, _bodies) = spawn_mock(vec![
         tool_reply("open_page", &serde_json::json!({"url": "https://notallowed.example/start"})),
-        text_reply("I need your okay to open notallowed.example. Use the Allow button and I'll open it."),
     ])
     .await;
     point_at(&dir, url, "sk-test");
@@ -435,6 +434,15 @@ async fn chat_site_request_emits_allow_ui_and_does_not_open_until_allowed() {
     assert_eq!(host, "notallowed.example");
     assert_eq!(page_url, "https://notallowed.example/start");
     assert_eq!(channel, "general");
+    let ask = events
+        .iter()
+        .find_map(|e| match e {
+            ChatEvent::Message { message, .. } if message.role == "hand" => Some(message.clone()),
+            _ => None,
+        })
+        .expect("the app posts a short ask line in the hand's voice");
+    assert!(ask.content.to_lowercase().contains("notallowed.example"), "{}", ask.content);
+    assert!(ask.content.to_lowercase().contains("allow"), "{}", ask.content);
 
     // Nothing was allowed or opened yet.
     assert!(load_state(&dir).unwrap().allowed_sites.iter().all(|s| s.host != host));
@@ -478,17 +486,24 @@ async fn start_fresh_keeps_key_and_model_settings_and_makes_backup_first() {
 
     let result = start_fresh(&dir, "start fresh").unwrap();
     let backup = PathBuf::from(&result.backup_path);
-    assert!(backup.is_file(), "backup file exists on disk");
+    assert!(backup.is_file(), "backup zip exists on disk");
     assert!(backup.file_name().unwrap().to_string_lossy().starts_with("roster-backup-"));
-    assert!(backup.file_name().unwrap().to_string_lossy().ends_with(".db"));
+    assert!(backup.file_name().unwrap().to_string_lossy().ends_with(".zip"));
     assert_eq!(backup.parent().unwrap(), folder_before.as_path());
     assert!(backup.metadata().unwrap().len() > 0);
-    // The backup holds the old data that was cleared.
-    let backup_conn = rusqlite::Connection::open(&backup).unwrap();
+    let db_backup = backup.with_extension("db");
+    assert!(db_backup.is_file(), "the SQLite backup stays next to the zip");
+    assert!(roster_core::backup::zip_names(&backup).unwrap().iter().any(|n| n == "roster.db"));
+    // The database snapshot inside the zip holds the old data that was cleared.
+    let restore_db = dir.join("restored-for-test.db");
+    roster_core::backup::restore_zip_entry(&backup, "roster.db", &restore_db).unwrap();
+    let backup_conn = rusqlite::Connection::open(&restore_db).unwrap();
     let old_hands: i64 = backup_conn.query_row("SELECT COUNT(*) FROM hands", [], |r| r.get(0)).unwrap();
     let old_jobs: i64 = backup_conn.query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap();
     assert_eq!(old_hands, 1);
     assert_eq!(old_jobs, 2);
+    drop(backup_conn);
+    let _ = std::fs::remove_file(&restore_db);
 
     // Company name kept; model settings kept exactly.
     let after = load_state(&dir).unwrap();

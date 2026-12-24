@@ -1,4 +1,5 @@
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -14,6 +15,34 @@ use crate::models::TestResult;
 /// this cap only stops a single request that never closes.
 pub const MODEL_TIMEOUT_DEFAULT_SECS: u64 = 120;
 pub const MODEL_TIMEOUT_MESSAGE: &str = "The model did not answer in time.";
+
+/// Count of model calls attempted in this process. The real model smoke job
+/// sets ROSTER_MODEL_MAX_CALLS so the whole run can never spend more than its
+/// small budget, even if a check or retry goes wrong.
+static MODEL_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn reset_model_call_count() {
+    MODEL_CALLS.store(0, Ordering::SeqCst);
+}
+
+pub fn model_call_count() -> usize {
+    MODEL_CALLS.load(Ordering::SeqCst)
+}
+
+fn model_call_limit() -> Option<usize> {
+    std::env::var("ROSTER_MODEL_MAX_CALLS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<usize>().ok())
+        .filter(|limit| *limit > 0)
+}
+
+/// Optional cap on reply tokens per model call, set by the real model smoke job.
+fn model_max_tokens() -> Option<u64> {
+    std::env::var("ROSTER_MODEL_MAX_TOKENS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|limit| *limit > 0)
+}
 
 /// The timeout for one model call. Tests can lower it with ROSTER_MODEL_TIMEOUT_MS.
 pub fn model_timeout() -> Duration {
@@ -347,12 +376,27 @@ impl ChatProvider for OpenAiCompat {
         let client = self.client.clone();
         let api_key = self.api_key.clone();
         tokio::spawn(async move {
+            if let Some(limit) = model_call_limit() {
+                let call = MODEL_CALLS.fetch_add(1, Ordering::SeqCst) + 1;
+                if call > limit {
+                    MODEL_CALLS.fetch_sub(1, Ordering::SeqCst);
+                    let _ = tx
+                        .send(ProviderEvent::Error(format!(
+                            "Model call limit reached: this run allows at most {limit} model calls (another call was blocked)."
+                        )))
+                        .await;
+                    return;
+                }
+            }
             let deadline = tokio::time::Instant::now() + model_timeout();
             let mut body = json!({
                 "model": request.model,
                 "stream": true,
                 "messages": request.messages,
             });
+            if let Some(limit) = model_max_tokens() {
+                body["max_tokens"] = json!(limit);
+            }
             if !request.tools.is_empty() {
                 body["tools"] = Value::Array(request.tools.clone());
                 body["tool_choice"] = json!("auto");

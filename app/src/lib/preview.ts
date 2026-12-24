@@ -470,6 +470,10 @@ export function createPreviewApi(): RosterApi {
       }
       const files = vm.files ?? [];
       const bytes = files.reduce((sum, f) => sum + f.size, 0);
+      const shots = files
+        .filter((f) => f.name.startsWith('screenshots/'))
+        .sort((a, b) => b.modifiedAt - a.modifiedAt || b.name.localeCompare(a.name));
+      const latestScreenshot = vm.missing || shots.length === 0 ? null : shots[0].name;
       const active = (state.playbookRuns ?? [])
         .filter((r) => r.handId === hand.id && (r.status === 'running' || r.status === 'paused'))
         .sort((a, b) => b.id - a.id)[0];
@@ -488,6 +492,7 @@ export function createPreviewApi(): RosterApi {
         files: vm.missing ? 0 : files.length,
         bytes: vm.missing ? 0 : bytes,
         fileList: vm.missing ? [] : [...files].sort((a, b) => a.name.localeCompare(b.name)).map((f) => ({ name: f.name, size: f.size, modifiedAt: f.modifiedAt })),
+        latestScreenshot,
         browserState,
         error: vm.missing ? `The folder ${rel} was deleted outside Roster.` : null,
       };
@@ -496,7 +501,7 @@ export function createPreviewApi(): RosterApi {
     const hands: OrgHand[] = (state.hands ?? []).map((hand) => {
       const machine = machines.find((m) => m.handId === hand.id) ?? {
         handId: hand.id, handName: hand.name, folderName: '', path: '', hasMachine: false, exists: false,
-        enabled: false, files: 0, bytes: 0, browserState: 'No machine yet', error: null,
+        enabled: false, files: 0, bytes: 0, browserState: 'No machine yet', error: null, latestScreenshot: null,
       };
       const mine = (state.jobs ?? []).filter((j) => j.ownerId === hand.id && !j.archived);
       const active = (state.playbookRuns ?? [])
@@ -901,7 +906,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.0.14',
+        version: '0.0.15',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -1684,7 +1689,11 @@ export function createPreviewApi(): RosterApi {
       const map = loadMachines();
       const vm = map[String(handId)];
       if (vm && !vm.missing) {
-        vm.files = [...(vm.files ?? []), { name: `screenshots/page-${now}.jpg`, size: 2048, modifiedAt: now }];
+        const shotData = previewScreenshot('Allowed page', url);
+        vm.files = [
+          ...(vm.files ?? []),
+          { name: `screenshots/page-${now}.jpg`, size: shotData.length || 2048, modifiedAt: now, data: shotData },
+        ];
         storeMachines(map);
       }
       const rel = vm?.folder ?? virtualFolder(fresh.company.name, hand?.name ?? 'hand');
@@ -1709,7 +1718,7 @@ export function createPreviewApi(): RosterApi {
       if (confirm.trim().toLowerCase() !== 'start fresh') throw new Error('Start fresh needs the typed confirmation: type start fresh.');
       const state = require();
       const now = Date.now();
-      const backupName = `roster-backup-${now}.db`;
+      const backupName = `roster-backup-${now}.zip`;
       const backupPath = `${state.company.folder}/${backupName}`;
       try {
         const raw = localStorage.getItem('roster-browser-preview-backups-v1');
@@ -1970,7 +1979,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.14';
+      const current = '0.0.15';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -2186,7 +2195,7 @@ export function createPreviewApi(): RosterApi {
             ['index.html', '<!doctype html><html><head><link rel="stylesheet" href="styles.css"><title>Pine Cafe</title></head><body><h1>Pine Cafe</h1><p>Fresh coffee on Oak Street.</p><img src="picture.svg" alt="A cup of coffee"></body></html>'],
             ['styles.css', 'body { margin: 0; background: #12161c; color: #f4f1ea; font-family: sans-serif; }'],
             ['picture.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#c98b4a"/></svg>'],
-            [`screenshots/page-${now}.jpg`, 'screenshot-bytes'],
+            [`screenshots/page-${now}.jpg`, previewScreenshot('Pine Cafe', 'index.html')],
           ];
           const kept = (vm.files ?? []).filter((f) => !files.some(([name]) => name === f.name));
           vm.files = [...kept, ...files.map(([name, data]) => ({ name, size: data.length, modifiedAt: now, data }))];
@@ -2216,7 +2225,11 @@ export function createPreviewApi(): RosterApi {
             const map = loadMachines();
             const key = String(hand.id);
             if (map[key]) {
-              map[key].files = [...(map[key].files ?? []), { name: `screenshots/page-${now}.jpg`, size: 2048, modifiedAt: now }];
+              const shotData = previewScreenshot('Page opened', pageUrl);
+              map[key].files = [
+                ...(map[key].files ?? []),
+                { name: `screenshots/page-${now}.jpg`, size: shotData.length || 2048, modifiedAt: now, data: shotData },
+              ];
               storeMachines(map);
             }
             tools = [{ kind: 'page', id: null, label: `opened ${pageUrl}` }];

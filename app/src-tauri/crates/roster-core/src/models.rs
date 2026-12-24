@@ -601,6 +601,9 @@ pub struct MachineView {
     /// The real files on disk, so the machine page can list them.
     #[serde(default)]
     pub file_list: Vec<MachineFile>,
+    /// Path of the newest real screenshot in this hand's folder, when one exists.
+    #[serde(default)]
+    pub latest_screenshot: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

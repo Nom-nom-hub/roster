@@ -326,7 +326,7 @@ export function SettingsModal({
             <span className="mini-pill">Keeps your model settings</span>
           </div>
           <p className="field__help">
-            Clears hands, jobs, chats, messages, records, machines and runs, approvals, audit history and incidents. Keeps the company name and your base URL, model, key, spend cap and prices exactly as they are. A backup file is written in the company folder first, and nothing is cleared unless that backup exists.
+            Clears hands, jobs, chats, messages, records, machines and runs, approvals, audit history and incidents. Keeps the company name and your base URL, model, key, spend cap and prices exactly as they are. A backup zip with the database and every hand folder is written next to the database backup in the company folder, verified, and nothing is cleared unless that backup exists.
           </p>
           <div className="allow-add">
             <input
