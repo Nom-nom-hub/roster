@@ -1,0 +1,274 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use roster_core as core;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+struct Chats(Mutex<HashMap<String, CancellationToken>>);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Bootstrap {
+    version: String,
+    state: Option<core::CompanyState>,
+    positions: Vec<core::PositionView>,
+    default_dir: Option<String>,
+    pointer_error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Pointer {
+    folder: String,
+}
+
+fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("No app config folder: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the app config folder: {e}"))?;
+    Ok(dir)
+}
+
+fn pointer_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(config_dir(app)?.join("company.json"))
+}
+
+fn remember_company(app: &AppHandle, folder: &str) -> Result<(), String> {
+    let path = pointer_path(app)?;
+    let data = serde_json::to_string_pretty(&Pointer {
+        folder: folder.to_string(),
+    })
+    .map_err(|e| format!("Could not write the company pointer: {e}"))?;
+    std::fs::write(&path, data).map_err(|e| format!("Could not remember the company folder: {e}"))
+}
+
+fn company_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let path = pointer_path(app)?;
+    let raw = std::fs::read_to_string(&path).map_err(|_| "No company is open yet.".to_string())?;
+    let pointer: Pointer = serde_json::from_str(&raw).map_err(|_| "The company pointer is damaged.".to_string())?;
+    Ok(PathBuf::from(pointer.folder))
+}
+
+fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "my-company".to_string()
+    } else {
+        slug
+    }
+}
+
+fn default_company_dir(app: &AppHandle, name: &str) -> Result<String, String> {
+    let base = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| format!("Could not find your Documents folder: {e}"))?;
+    Ok(base.join("Roster").join(slugify(name)).to_string_lossy().to_string())
+}
+
+/* ----------------------------------------------------------------- commands */
+
+#[tauri::command]
+fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
+    let positions = core::position_views();
+    let default_dir = default_company_dir(&app, "").ok();
+    let mut state = None;
+    let mut pointer_error = None;
+    match company_dir(&app) {
+        Ok(folder) => {
+            if folder.join(core::db::DB_FILE).exists() {
+                match core::load_state(&folder) {
+                    Ok(loaded) => state = Some(loaded),
+                    Err(error) => pointer_error = Some(error),
+                }
+            } else {
+                pointer_error = Some(format!(
+                    "The company folder {} is no longer there. Create a company to start again.",
+                    folder.display()
+                ));
+            }
+        }
+        Err(_) => {}
+    }
+    Ok(Bootstrap {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        state,
+        positions,
+        default_dir,
+        pointer_error,
+    })
+}
+
+#[tauri::command]
+fn default_company_dir_for(app: AppHandle, name: String) -> Result<String, String> {
+    default_company_dir(&app, &name)
+}
+
+#[tauri::command]
+fn create_company(app: AppHandle, input: core::NewCompany) -> Result<core::CompanyState, String> {
+    let folder = PathBuf::from(input.folder.trim());
+    let state = core::create_company(&folder, &input.name, &input.does, &input.off_plate)?;
+    remember_company(&app, &state.company.folder)?;
+    Ok(state)
+}
+
+#[tauri::command]
+fn load_state(app: AppHandle) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::load_state(&folder)
+}
+
+#[tauri::command]
+fn hire_hand(app: AppHandle, name: String, position: String, model: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::hire_hand(&folder, &name, &position, &model)
+}
+
+#[tauri::command]
+fn add_job(app: AppHandle, title: String, detail: String, owner_id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::add_job(&folder, &title, &detail, owner_id)
+}
+
+#[tauri::command]
+fn move_job(app: AppHandle, job_id: i64, status: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::move_job(&folder, job_id, &status)
+}
+
+#[tauri::command]
+fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::decide_approval(&folder, id, core::Decision::Approve, None, "Teck")
+}
+
+#[tauri::command]
+fn edit_approval(app: AppHandle, id: i64, content: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::decide_approval(&folder, id, core::Decision::Edit, Some(&content), "Teck")
+}
+
+#[tauri::command]
+fn discard_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::decide_approval(&folder, id, core::Decision::Discard, None, "Teck")
+}
+
+#[tauri::command]
+fn add_rule(app: AppHandle, text: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::add_rule(&folder, &text, "Teck")
+}
+
+#[tauri::command]
+fn edit_rule(app: AppHandle, id: i64, text: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::edit_rule(&folder, id, &text)
+}
+
+#[tauri::command]
+fn delete_rule(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::delete_rule(&folder, id)
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, input: core::SettingsInput) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::save_settings(&folder, &input)
+}
+
+#[tauri::command]
+async fn test_provider(input: core::SettingsInput) -> Result<core::TestResult, String> {
+    Ok(core::test_provider(&input.base_url, &input.api_key, &input.model).await)
+}
+
+#[tauri::command]
+async fn check_update() -> Result<core::UpdateInfo, String> {
+    Ok(core::check_update(env!("CARGO_PKG_VERSION")).await)
+}
+
+#[tauri::command]
+fn send_message(
+    app: AppHandle,
+    chats: State<'_, Chats>,
+    request_id: String,
+    channel: String,
+    text: String,
+) -> Result<(), String> {
+    let folder = company_dir(&app)?;
+    let token = CancellationToken::new();
+    {
+        let mut map = chats.0.lock().map_err(|_| "The chat registry is busy.".to_string())?;
+        map.insert(request_id.clone(), token.clone());
+    }
+    let emitter = app.clone();
+    let sink: core::EventSink = Arc::new(move |event| {
+        let _ = emitter.emit("chat:event", event);
+    });
+    let cleanup = app.clone();
+    let cleanup_id = request_id.clone();
+    tauri::async_runtime::spawn(async move {
+        core::send_message(folder, channel, text, request_id, sink, token).await;
+        if let Ok(mut map) = cleanup.state::<Chats>().0.lock() {
+            map.remove(&cleanup_id);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_chat(chats: State<'_, Chats>, request_id: String) -> Result<(), String> {
+    let map = chats.0.lock().map_err(|_| "The chat registry is busy.".to_string())?;
+    if let Some(token) = map.get(&request_id) {
+        token.cancel();
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(Chats::default())
+        .invoke_handler(tauri::generate_handler![
+            bootstrap,
+            default_company_dir_for,
+            create_company,
+            load_state,
+            hire_hand,
+            add_job,
+            move_job,
+            approve_approval,
+            edit_approval,
+            discard_approval,
+            add_rule,
+            edit_rule,
+            delete_rule,
+            save_settings,
+            test_provider,
+            check_update,
+            send_message,
+            stop_chat
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Roster");
+}
