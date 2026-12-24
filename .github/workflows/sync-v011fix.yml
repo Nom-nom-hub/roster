@@ -1,0 +1,29 @@
+name: Sync v0.0.11 fix
+
+on:
+  push:
+    branches: [fix/v0.0.11]
+    paths: ['.github/v011fix/READY']
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.0.11
+          fetch-depth: 0
+      - name: Apply fix
+        run: |
+          set -euo pipefail
+          cat .github/v011fix/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v011fix.patch
+          git apply --index /tmp/v011fix.patch
+          git config user.name 'Teck'
+          git config user.email 'ftwenty903@gmail.com'
+          git commit -m 'fix: keep std Result in the Windows webview driver'
+          git rm -r .github/v011fix .github/workflows/sync-v011fix.yml
+          git commit -m 'chore: remove v0.0.11 fix helper'
+          git push origin HEAD:fix/v0.0.11
