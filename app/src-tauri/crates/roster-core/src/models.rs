@@ -73,7 +73,7 @@ pub struct Job {
     pub updated_at: i64,
 }
 
-pub const APPROVAL_KINDS: [&str; 5] = ["email", "message", "payment", "post", "other"];
+pub const APPROVAL_KINDS: [&str; 6] = ["email", "message", "payment", "post", "other", "hire"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +91,45 @@ pub struct Approval {
     pub created_at: i64,
     pub decided_at: Option<i64>,
     pub decided_by: Option<String>,
+    /// Extra details for a hire card: the bot, its role, why and the interview.
+    #[serde(default)]
+    pub hire: Option<HireDraft>,
+}
+
+/// One interview exchange with a candidate bot.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InterviewQa {
+    pub question: String,
+    pub answer: String,
+}
+
+/// The details of a hire approval card. The hand is created only when Teck
+/// approves the card. Edit can change the name or the position first.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HireDraft {
+    pub candidate_id: i64,
+    pub name: String,
+    pub position: String,
+    pub title: String,
+    pub why: String,
+    pub profile: String,
+    pub interview: Vec<InterviewQa>,
+}
+
+/// A candidate bot opened by a hand. It is not on the roster until a hire
+/// card for it is approved.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub id: i64,
+    pub position: String,
+    pub title: String,
+    pub reason: String,
+    pub profile: String,
+    pub interview: Vec<InterviewQa>,
+    pub created_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
