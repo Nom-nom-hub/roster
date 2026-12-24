@@ -4,20 +4,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    Approval, Company, CompanyState, CustomRoleInput, Hand, Incident, Job, LogEntry, Message, Rule,
-    Settings, SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES, TONES,
+    Approval, Company, CompanyState, CustomRoleInput, Hand, Incident, Job, JobComment, JobPatch,
+    LogEntry, Message, Rule, Settings, SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES, TONES,
 };
 use crate::positions::{find_position, ALL_TOOLS};
 
 pub const DB_FILE: &str = "roster.db";
 
 pub const STARTER_RULES: [&str; 5] = [
-    "Nothing leaves Roster without Teck's approval: no email, customer message, payment or post.",
+    "Nothing leaves Roster without the owner's approval: no email, customer message, payment or post.",
     "Every job on the board has exactly one owner.",
-    "Stay inside your tools. If a tool is not on your record, do not use it.",
-    "Say when you break a rule. Report it to the incident log.",
+    "Stay inside your tools.",
+    "Say when you break a rule. Report it in the incident log only when it has real consequences.",
     "Ask when you are unsure. Never guess a number, a price or a client detail.",
 ];
+
+/// Replace old hardcoded personal-name wording with neutral owner wording.
+pub fn neutralize_owner_text(text: &str) -> String {
+    text.replace("Teck's", "the owner's")
+        .replace("Teck’s", "the owner’s")
+        .replace("Teck", "the owner")
+}
+
+/// The live tool list for any hand. It comes from the build, never from a
+/// stored per-hand list, so new tools reach hands hired on older versions.
+pub fn effective_tools(_position: &str) -> Vec<String> {
+    ALL_TOOLS.iter().map(|t| t.to_string()).collect()
+}
 
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -104,6 +117,88 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         conn.execute("ALTER TABLE messages ADD COLUMN tools_json TEXT NOT NULL DEFAULT ''", [])
             .map_err(|e| format!("Could not add the message tools column: {e}"))?;
     }
+    let job_columns = table_columns(conn, "jobs")?;
+    for (name, ddl) in [
+        ("due_date", "ALTER TABLE jobs ADD COLUMN due_date TEXT NOT NULL DEFAULT ''"),
+        ("archived", "ALTER TABLE jobs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),
+        ("archive_reason", "ALTER TABLE jobs ADD COLUMN archive_reason TEXT NOT NULL DEFAULT ''"),
+    ] {
+        if !job_columns.iter().any(|c| c == name) {
+            conn.execute(ddl, [])
+                .map_err(|e| format!("Could not add the job column {name}: {e}"))?;
+        }
+    }
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS job_comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+            author TEXT NOT NULL,
+            hand_id INTEGER,
+            content TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_job_comments_job ON job_comments(job_id, id);
+        "#,
+    )
+    .map_err(|e| format!("Could not prepare the job comments table: {e}"))?;
+    let incident_columns = table_columns(conn, "incidents")?;
+    for (name, ddl) in [
+        ("amended", "ALTER TABLE incidents ADD COLUMN amended INTEGER NOT NULL DEFAULT 0"),
+        ("original_detail", "ALTER TABLE incidents ADD COLUMN original_detail TEXT NOT NULL DEFAULT ''"),
+    ] {
+        if !incident_columns.iter().any(|c| c == name) {
+            conn.execute(ddl, [])
+                .map_err(|e| format!("Could not add the incident column {name}: {e}"))?;
+        }
+    }
+    // Every existing hand gets the full current tool set from this build.
+    let tools_json = serde_json::to_string(&effective_tools("")).unwrap_or_else(|_| "[]".to_string());
+    conn.execute("UPDATE hands SET tools = ?1", params![tools_json])
+        .map_err(|e| format!("Could not refresh the hand tools: {e}"))?;
+    // Strip stray quote-bracket characters that old job details carry.
+    conn.execute("UPDATE jobs SET detail = replace(detail, '\">', '') WHERE detail LIKE '%\">%'", [])
+        .map_err(|e| format!("Could not clean the job details: {e}"))?;
+    // Neutral owner wording in old starter rules and hand text.
+    let mut stmt = conn
+        .prepare("SELECT id, text FROM rules")
+        .map_err(|e| format!("Could not read the handbook: {e}"))?;
+    let rules: Vec<(i64, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| format!("Could not read the handbook: {e}"))?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (id, text) in rules {
+        let mut clean = neutralize_owner_text(&text);
+        if clean.contains("on your record") {
+            clean = "Stay inside your tools.".to_string();
+        }
+        if clean != text {
+            conn.execute("UPDATE rules SET text = ?1 WHERE id = ?2", params![clean, id])
+                .map_err(|e| format!("Could not update the handbook: {e}"))?;
+        }
+    }
+    for table in ["hands"] {
+        let mut stmt = conn
+            .prepare(&format!("SELECT id, duties, signoff FROM {table}"))
+            .map_err(|e| format!("Could not read the hands: {e}"))?;
+        let rows: Vec<(i64, String, String)> = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| format!("Could not read the hands: {e}"))?
+            .filter_map(|r| r.ok())
+            .collect();
+        for (id, duties, signoff) in rows {
+            let new_duties = neutralize_owner_text(&duties);
+            let new_signoff = neutralize_owner_text(&signoff);
+            if new_duties != duties || new_signoff != signoff {
+                conn.execute(
+                    "UPDATE hands SET duties = ?1, signoff = ?2 WHERE id = ?3",
+                    params![new_duties, new_signoff, id],
+                )
+                .map_err(|e| format!("Could not update the hand: {e}"))?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -158,8 +253,20 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             status TEXT NOT NULL CHECK (status IN ('backlog', 'open', 'doing', 'done')),
             owner_id INTEGER NOT NULL REFERENCES hands(id),
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            due_date TEXT NOT NULL DEFAULT '',
+            archived INTEGER NOT NULL DEFAULT 0,
+            archive_reason TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS job_comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+            author TEXT NOT NULL,
+            hand_id INTEGER,
+            content TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_job_comments_job ON job_comments(job_id, id);
         CREATE TABLE IF NOT EXISTS approvals (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             hand_id INTEGER,
@@ -208,7 +315,9 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             rule_text TEXT NOT NULL,
             hand_name TEXT NOT NULL,
             detail TEXT NOT NULL,
-            at INTEGER NOT NULL
+            at INTEGER NOT NULL,
+            amended INTEGER NOT NULL DEFAULT 0,
+            original_detail TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS settings (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -243,6 +352,17 @@ fn get_meta(conn: &Connection, key: &str) -> Result<String, String> {
 
 /// Create a new company folder with a fresh database, starter rules and default settings.
 pub fn create_company(folder: &Path, name: &str, does: &str, off_plate: &str) -> Result<CompanyState, String> {
+    create_company_with_owner(folder, name, does, off_plate, "")
+}
+
+/// Create a company with the owner's name typed in first-run setup.
+pub fn create_company_with_owner(
+    folder: &Path,
+    name: &str,
+    does: &str,
+    off_plate: &str,
+    owner_name: &str,
+) -> Result<CompanyState, String> {
     let name = name.trim();
     let does = does.trim();
     let off_plate = off_plate.trim();
@@ -273,6 +393,7 @@ pub fn create_company(folder: &Path, name: &str, does: &str, off_plate: &str) ->
     set_meta(&conn, "does", does)?;
     set_meta(&conn, "off_plate", off_plate)?;
     set_meta(&conn, "created_at", &now.to_string())?;
+    set_meta(&conn, "owner_name", owner_name.trim())?;
     let d = Settings::default();
     conn.execute(
         "INSERT INTO settings(id, base_url, model, api_key, spend_cap_usd, spent_usd, price_in_per_mtok, price_out_per_mtok)
@@ -290,8 +411,8 @@ pub fn create_company(folder: &Path, name: &str, does: &str, off_plate: &str) ->
     load_state_conn(&conn, folder)
 }
 
-fn parse_list(raw: String) -> Vec<String> {
-    serde_json::from_str::<Vec<String>>(&raw).unwrap_or_default()
+fn parse_list<T: for<'de> serde::Deserialize<'de>>(raw: String) -> Vec<T> {
+    serde_json::from_str::<Vec<T>>(&raw).unwrap_or_default()
 }
 
 fn hand_from_row(row: &Row<'_>) -> rusqlite::Result<Hand> {
@@ -302,17 +423,19 @@ fn hand_from_row(row: &Row<'_>) -> rusqlite::Result<Hand> {
     } else {
         stored_dept
     };
+    let live_tools = effective_tools(&position);
+    let _stored_tools: String = row.get(8)?;
     Ok(Hand {
         id: row.get(0)?,
         name: row.get(1)?,
-        position,
+        position: position.clone(),
         title: row.get(3)?,
         dept,
         tone: row.get(5)?,
         variant: row.get(6)?,
-        duties: parse_list(row.get(7)?),
-        tools: parse_list(row.get(8)?),
-        signoff: parse_list(row.get(9)?),
+        duties: parse_list::<String>(row.get(7)?).into_iter().map(|d| neutralize_owner_text(&d)).collect(),
+        tools: live_tools,
+        signoff: parse_list::<String>(row.get(9)?).into_iter().map(|d| neutralize_owner_text(&d)).collect(),
         model: row.get(10)?,
         hired_at: row.get(11)?,
     })
@@ -419,8 +542,8 @@ pub fn insert_message_with_tools(
     Ok(message)
 }
 
-/// Largest id of a Teck message in a channel, used to stop auto replies
-/// when Teck sends something new.
+/// Largest id of an owner message in a channel, used to stop auto replies
+/// when the owner sends something new.
 pub fn latest_user_message_id(conn: &Connection, channel: &str) -> Result<i64, String> {
     conn.query_row(
         "SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel = ?1 AND role = 'user'",
@@ -431,10 +554,11 @@ pub fn latest_user_message_id(conn: &Connection, channel: &str) -> Result<i64, S
 }
 
 fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
+    let detail: String = row.get(2)?;
     Ok(Job {
         id: row.get(0)?,
         title: row.get(1)?,
-        detail: row.get(2)?,
+        detail: detail.replace("\">", ""),
         status: row.get(3)?,
         owner_id: row.get(4)?,
         owner_name: row.get(5)?,
@@ -443,27 +567,64 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         owner_variant: row.get(8)?,
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
+        due_date: row.get(11)?,
+        archived: row.get::<_, i64>(12)? != 0,
+        archive_reason: row.get(13)?,
+        comments: Vec::new(),
     })
 }
 
-const JOB_SELECT: &str = "SELECT j.id, j.title, j.detail, j.status, j.owner_id, h.name, h.title, h.tone, h.variant, j.created_at, j.updated_at
+const JOB_SELECT: &str = "SELECT j.id, j.title, j.detail, j.status, j.owner_id, h.name, h.title, h.tone, h.variant, j.created_at, j.updated_at, j.due_date, j.archived, j.archive_reason
      FROM jobs j JOIN hands h ON h.id = j.owner_id";
+
+fn comments_for_job(conn: &Connection, job_id: i64) -> Result<Vec<JobComment>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, job_id, author, hand_id, content, created_at FROM job_comments WHERE job_id = ?1 ORDER BY id")
+        .map_err(|e| format!("Could not read the job comments: {e}"))?;
+    let rows = stmt
+        .query_map(params![job_id], |row| {
+            Ok(JobComment {
+                id: row.get(0)?,
+                job_id: row.get(1)?,
+                author: row.get(2)?,
+                hand_id: row.get(3)?,
+                content: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })
+        .map_err(|e| format!("Could not read the job comments: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the job comments: {e}"))
+}
 
 pub fn list_jobs(conn: &Connection) -> Result<Vec<Job>, String> {
     let mut stmt = conn
-        .prepare(&format!("{JOB_SELECT} ORDER BY j.id"))
+        .prepare(&format!("{JOB_SELECT} WHERE j.archived = 0 ORDER BY j.id"))
         .map_err(|e| format!("Could not read the job board: {e}"))?;
     let rows = stmt
         .query_map([], job_from_row)
         .map_err(|e| format!("Could not read the job board: {e}"))?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| format!("Could not read the job board: {e}"))
+    let mut jobs = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the job board: {e}"))?;
+    for job in &mut jobs {
+        job.comments = comments_for_job(conn, job.id)?;
+    }
+    Ok(jobs)
 }
 
 pub fn get_job(conn: &Connection, id: i64) -> Result<Option<Job>, String> {
-    conn.query_row(&format!("{JOB_SELECT} WHERE j.id = ?1"), params![id], job_from_row)
+    let job = conn
+        .query_row(&format!("{JOB_SELECT} WHERE j.id = ?1"), params![id], job_from_row)
         .optional()
-        .map_err(|e| format!("Could not read the job: {e}"))
+        .map_err(|e| format!("Could not read the job: {e}"))?;
+    match job {
+        Some(mut job) => {
+            job.comments = comments_for_job(conn, id)?;
+            Ok(Some(job))
+        }
+        None => Ok(None),
+    }
 }
 
 fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
@@ -553,7 +714,7 @@ pub fn list_rules(conn: &Connection) -> Result<Vec<Rule>, String> {
 
 pub fn list_incidents(conn: &Connection) -> Result<Vec<Incident>, String> {
     let mut stmt = conn
-        .prepare("SELECT id, rule_id, rule_text, hand_name, detail, at FROM incidents ORDER BY id DESC")
+        .prepare("SELECT id, rule_id, rule_text, hand_name, detail, at, amended, original_detail FROM incidents ORDER BY id DESC")
         .map_err(|e| format!("Could not read the incident log: {e}"))?;
     let rows = stmt
         .query_map([], |row| {
@@ -564,6 +725,8 @@ pub fn list_incidents(conn: &Connection) -> Result<Vec<Incident>, String> {
                 hand_name: row.get(3)?,
                 detail: row.get(4)?,
                 at: row.get(5)?,
+                amended: row.get::<_, i64>(6)? != 0,
+                original_detail: row.get(7)?,
             })
         })
         .map_err(|e| format!("Could not read the incident log: {e}"))?;
@@ -598,9 +761,10 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
         company: Company {
             name: get_meta(conn, "name")?,
             does: get_meta(conn, "does")?,
-            off_plate: get_meta(conn, "off_plate")?,
+            off_plate: neutralize_owner_text(&get_meta(conn, "off_plate")?),
             folder: folder.to_string_lossy().to_string(),
             created_at,
+            owner_name: get_meta(conn, "owner_name")?,
         },
         hands: list_hands(conn)?,
         messages: list_messages(conn)?,
@@ -728,10 +892,10 @@ pub fn hire_hand_with_role_conn(
                     tools.push(clean.to_string());
                 }
             }
-            if tools.is_empty() {
-                tools = ALL_TOOLS.iter().map(|t| t.to_string()).collect();
-            }
-            let signoff = vec!["Anything that leaves the company needs Teck's approval.".to_string()];
+            // A custom role gets the full current tool set from the build.
+            let _ = &mut tools;
+            tools = ALL_TOOLS.iter().map(|t| t.to_string()).collect();
+            let signoff = vec!["Anything that leaves the company needs the owner's approval.".to_string()];
             let position_id = if find_position(position).is_some() && position.trim().is_empty() == false {
                 position.to_string()
             } else if position.trim().starts_with("custom-") {
@@ -783,6 +947,13 @@ pub fn add_job_conn(conn: &Connection, title: &str, detail: &str, owner_id: i64)
     }
     if get_hand(conn, owner_id)?.is_none() {
         return Err("A job needs one owner. Pick a hand first.".to_string());
+    }
+    let duplicate = list_jobs(conn)?.into_iter().find(|j| j.title.trim().to_lowercase() == title.to_lowercase());
+    if let Some(existing) = duplicate {
+        return Err(format!(
+            "A job with this title already exists: #{} \"{}\" ({}). Update the existing job instead of adding a duplicate.",
+            existing.id, existing.title, existing.status
+        ));
     }
     let now = now_ms();
     conn.execute(
@@ -840,6 +1011,196 @@ pub fn move_job_with_detail_conn(conn: &Connection, job_id: i64, status: &str, d
     }
     .map_err(|e| format!("Could not move the job: {e}"))?;
     get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
+}
+
+fn validate_due_date(raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    let ok = value.len() == 10
+        && value.as_bytes()[4] == b'-'
+        && value.as_bytes()[7] == b'-'
+        && value[..4].chars().all(|c| c.is_ascii_digit())
+        && value[5..7].chars().all(|c| c.is_ascii_digit())
+        && value[8..].chars().all(|c| c.is_ascii_digit());
+    if !ok {
+        return Err(format!("Unknown due date \"{value}\". Use YYYY-MM-DD, for example 2026-01-31."));
+    }
+    Ok(value.to_string())
+}
+
+/// Change any of a job's fields in one call. Missing fields stay as they are.
+pub fn update_job_conn(conn: &Connection, job_id: i64, patch: &JobPatch) -> Result<Job, String> {
+    let current = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
+    let title = match &patch.title {
+        Some(raw) => {
+            let clean = raw.trim();
+            if clean.is_empty() {
+                return Err("A job needs a title.".to_string());
+            }
+            if clean.chars().count() > 140 {
+                return Err("Keep the job title to 140 characters or fewer.".to_string());
+            }
+            let duplicate = list_jobs(conn)?.into_iter().find(|j| {
+                j.id != job_id && j.title.trim().to_lowercase() == clean.to_lowercase()
+            });
+            if let Some(existing) = duplicate {
+                return Err(format!(
+                    "A job with this title already exists: #{} \"{}\". Use that job instead.",
+                    existing.id, existing.title
+                ));
+            }
+            clean.to_string()
+        }
+        None => current.title.clone(),
+    };
+    let detail = match &patch.detail {
+        Some(raw) => {
+            let clean = raw.trim();
+            if clean.chars().count() > 4000 {
+                return Err("Keep the job detail under 4000 characters.".to_string());
+            }
+            clean.to_string()
+        }
+        None => current.detail.clone(),
+    };
+    let status = match &patch.status {
+        Some(raw) => {
+            let clean = raw.trim().to_lowercase();
+            if !JOB_STATUSES.contains(&clean.as_str()) {
+                return Err(format!("Unknown job status \"{clean}\". Use one of: {}.", JOB_STATUSES.join(", ")));
+            }
+            clean
+        }
+        None => current.status.clone(),
+    };
+    let owner_id = match patch.owner_id {
+        Some(id) => {
+            if get_hand(conn, id)?.is_none() {
+                return Err(format!("Hand {id} is not on the team. Pick a real hand as owner."));
+            }
+            id
+        }
+        None => current.owner_id,
+    };
+    let due_date = match &patch.due_date {
+        Some(raw) => validate_due_date(raw)?,
+        None => current.due_date.clone(),
+    };
+    conn.execute(
+        "UPDATE jobs SET title = ?1, detail = ?2, status = ?3, owner_id = ?4, due_date = ?5, updated_at = ?6 WHERE id = ?7",
+        params![title, detail, status, owner_id, due_date, now_ms(), job_id],
+    )
+    .map_err(|e| format!("Could not update the job: {e}"))?;
+    get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
+}
+
+/// Archive a job out of the way, with a reason kept on the record.
+pub fn archive_job_conn(conn: &Connection, job_id: i64, reason: &str) -> Result<Job, String> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err("Give a short reason before archiving a job.".to_string());
+    }
+    if reason.chars().count() > 280 {
+        return Err("Keep the archive reason to 280 characters or fewer.".to_string());
+    }
+    if get_job(conn, job_id)?.is_none() {
+        return Err(format!("Job {job_id} does not exist."));
+    }
+    conn.execute(
+        "UPDATE jobs SET archived = 1, archive_reason = ?1, updated_at = ?2 WHERE id = ?3",
+        params![reason, now_ms(), job_id],
+    )
+    .map_err(|e| format!("Could not archive the job: {e}"))?;
+    get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
+}
+
+/// Remove every finished job from the board. Returns how many were removed.
+pub fn clear_done_conn(conn: &Connection) -> Result<usize, String> {
+    let removed = conn
+        .execute(
+            "UPDATE jobs SET archived = 1, archive_reason = CASE WHEN archive_reason = '' THEN 'Cleared done' ELSE archive_reason END, updated_at = ?1 WHERE status = 'done' AND archived = 0",
+            params![now_ms()],
+        )
+        .map_err(|e| format!("Could not clear finished jobs: {e}"))?;
+    Ok(removed)
+}
+
+/// Add a comment to a job's thread.
+pub fn add_comment_conn(
+    conn: &Connection,
+    job_id: i64,
+    author: &str,
+    hand_id: Option<i64>,
+    content: &str,
+) -> Result<JobComment, String> {
+    if get_job(conn, job_id)?.is_none() {
+        return Err(format!("Job {job_id} does not exist."));
+    }
+    let content = content.trim();
+    if content.is_empty() {
+        return Err("Write the comment first.".to_string());
+    }
+    if content.chars().count() > 1000 {
+        return Err("Keep a comment to 1000 characters or fewer.".to_string());
+    }
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO job_comments(job_id, author, hand_id, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![job_id, author, hand_id, content, now],
+    )
+    .map_err(|e| format!("Could not save the comment: {e}"))?;
+    Ok(JobComment {
+        id: conn.last_insert_rowid(),
+        job_id,
+        author: author.to_string(),
+        hand_id,
+        content: content.to_string(),
+        created_at: now,
+    })
+}
+
+/// Filter the board by owner, status or text. Archived jobs stay out.
+pub fn search_jobs_conn(
+    conn: &Connection,
+    owner: Option<&str>,
+    status: Option<&str>,
+    text: Option<&str>,
+) -> Result<Vec<Job>, String> {
+    let status_filter = match status {
+        Some(raw) if !raw.trim().is_empty() => {
+            let clean = raw.trim().to_lowercase();
+            if !JOB_STATUSES.contains(&clean.as_str()) {
+                return Err(format!("Unknown job status \"{clean}\". Use one of: {}.", JOB_STATUSES.join(", ")));
+            }
+            Some(clean)
+        }
+        _ => None,
+    };
+    let owner_filter = owner.map(|o| o.trim().trim_start_matches('@').to_lowercase()).filter(|o| !o.is_empty());
+    let text_filter = text.map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
+    let jobs = list_jobs(conn)?;
+    Ok(jobs
+        .into_iter()
+        .filter(|j| status_filter.as_deref().map(|s| j.status == s).unwrap_or(true))
+        .filter(|j| {
+            owner_filter
+                .as_deref()
+                .map(|o| {
+                    j.owner_name.to_lowercase().contains(o)
+                        || j.owner_title.to_lowercase().contains(o)
+                        || j.owner_name.split_whitespace().next().unwrap_or("").to_lowercase() == o
+                })
+                .unwrap_or(true)
+        })
+        .filter(|j| {
+            text_filter
+                .as_deref()
+                .map(|t| j.title.to_lowercase().contains(t) || j.detail.to_lowercase().contains(t))
+                .unwrap_or(true)
+        })
+        .collect())
 }
 
 /* -------------------------------------------------------------- approvals */
@@ -912,7 +1273,7 @@ pub fn request_approval_conn(
         hand_name,
         "requested",
         Some(id),
-        &format!("Asked Teck to sign off {kind} \"{title}\"{target}"),
+        &format!("Asked the owner to sign off {kind} \"{title}\"{target}"),
     )?;
     get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
 }
@@ -925,7 +1286,7 @@ pub enum Decision {
 }
 
 /// Approve, edit or discard a pending approval. Every decision is written to the log.
-/// Editing keeps the card pending so Teck can approve the new text.
+/// Editing keeps the card pending so the owner can approve the new text.
 pub fn decide_approval_conn(
     conn: &Connection,
     id: i64,
@@ -1002,6 +1363,95 @@ pub fn decide_approval_conn(
             )?;
         }
     }
+    get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
+}
+
+/// Delete an approval card for good. Pending or decided cards can be removed;
+/// the sign-off log keeps the history.
+pub fn delete_approval_conn(conn: &Connection, id: i64, actor: &str) -> Result<(), String> {
+    let current = get_approval(conn, id)?.ok_or_else(|| format!("Approval {id} does not exist."))?;
+    conn.execute("DELETE FROM approvals WHERE id = ?1", params![id])
+        .map_err(|e| format!("Could not delete the approval: {e}"))?;
+    log_approval_conn(
+        conn,
+        actor,
+        "deleted",
+        None,
+        &format!("Deleted {} \"{}\" from {}", current.kind, current.title, current.hand_name),
+    )?;
+    Ok(())
+}
+
+/// A hand pulls back or amends its own pending card. Decided cards are locked.
+pub fn retract_approval_conn(
+    conn: &Connection,
+    id: i64,
+    hand: &Hand,
+    title: Option<&str>,
+    recipient: Option<&str>,
+    content: Option<&str>,
+) -> Result<Approval, String> {
+    let current = get_approval(conn, id)?.ok_or_else(|| format!("Approval {id} does not exist."))?;
+    if current.hand_id != Some(hand.id) {
+        return Err(format!("Approval #{id} belongs to {}, not {}. You can only retract your own card.", current.hand_name, hand.name));
+    }
+    if current.status != "pending" {
+        return Err(format!(
+            "Approval #{id} is already {} and locked. A decided card cannot be retracted or amended.",
+            current.status
+        ));
+    }
+    if title.is_none() && recipient.is_none() && content.is_none() {
+        conn.execute("DELETE FROM approvals WHERE id = ?1", params![id])
+            .map_err(|e| format!("Could not retract the approval: {e}"))?;
+        log_approval_conn(
+            conn,
+            &hand.name,
+            "retracted",
+            Some(id),
+            &format!("Retracted {} \"{}\" before sign-off", current.kind, current.title),
+        )?;
+        return Ok(current);
+    }
+    let new_title = match title {
+        Some(t) => {
+            let clean = t.trim();
+            if clean.is_empty() {
+                return Err("The approval title cannot be empty.".to_string());
+            }
+            clean.to_string()
+        }
+        None => current.title.clone(),
+    };
+    let new_content = match content {
+        Some(c) => {
+            let clean = c.trim();
+            if clean.is_empty() {
+                return Err("The approval content cannot be empty. Retract the card instead.".to_string());
+            }
+            clean.to_string()
+        }
+        None => current.content.clone(),
+    };
+    let new_recipient = match recipient {
+        Some(r) => {
+            let clean = r.trim();
+            if clean.is_empty() { None } else { Some(clean.to_string()) }
+        }
+        None => current.recipient.clone(),
+    };
+    conn.execute(
+        "UPDATE approvals SET title = ?1, content = ?2, recipient = ?3 WHERE id = ?4",
+        params![new_title, new_content, new_recipient, id],
+    )
+    .map_err(|e| format!("Could not amend the approval: {e}"))?;
+    log_approval_conn(
+        conn,
+        &hand.name,
+        "edited",
+        Some(id),
+        &format!("Amended {} \"{}\" before sign-off", current.kind, new_title),
+    )?;
     get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
 }
 
@@ -1096,7 +1546,62 @@ pub fn add_incident_conn(
         hand_name: hand_name.to_string(),
         detail: detail.to_string(),
         at: now,
+        amended: false,
+        original_detail: String::new(),
     })
+}
+
+/// Correct a wrong incident entry. The original text is kept next to the fix.
+pub fn amend_incident_conn(
+    conn: &Connection,
+    id: i64,
+    hand: &Hand,
+    new_detail: &str,
+) -> Result<Incident, String> {
+    let detail = new_detail.trim();
+    if detail.is_empty() {
+        return Err("Write the corrected incident text.".to_string());
+    }
+    if detail.chars().count() > 1000 {
+        return Err("Keep the corrected incident to 1000 characters or fewer.".to_string());
+    }
+    let current = list_incidents(conn)?
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| format!("Incident {id} does not exist."))?;
+    if current.hand_name != hand.name {
+        return Err(format!("Incident #{id} belongs to {}, not {}. You can only amend your own incident.", current.hand_name, hand.name));
+    }
+    let original = if current.amended && !current.original_detail.is_empty() {
+        current.original_detail.clone()
+    } else {
+        current.detail.clone()
+    };
+    conn.execute(
+        "UPDATE incidents SET detail = ?1, amended = 1, original_detail = ?2 WHERE id = ?3",
+        params![detail, original, id],
+    )
+    .map_err(|e| format!("Could not amend the incident: {e}"))?;
+    Ok(Incident {
+        id,
+        rule_id: current.rule_id,
+        rule_text: current.rule_text,
+        hand_name: current.hand_name,
+        detail: detail.to_string(),
+        at: current.at,
+        amended: true,
+        original_detail: original,
+    })
+}
+
+/// Save the owner's name with the company, and return the cleaned value.
+pub fn set_owner_name_conn(conn: &Connection, name: &str) -> Result<String, String> {
+    let clean = name.trim();
+    if clean.chars().count() > 60 {
+        return Err("Keep the owner name to 60 characters or fewer.".to_string());
+    }
+    set_meta(conn, "owner_name", clean)?;
+    Ok(clean.to_string())
 }
 
 /* --------------------------------------------------------------- settings */
@@ -1232,7 +1737,59 @@ pub fn save_settings(folder: &Path, input: &SettingsInput) -> Result<CompanyStat
     })
 }
 
-/// True when the hand's record allows the tool.
+pub fn update_job(folder: &Path, job_id: i64, patch: &JobPatch) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        update_job_conn(conn, job_id, patch)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn add_job_comment(folder: &Path, job_id: i64, author: &str, content: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        add_comment_conn(conn, job_id, author, None, content)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn archive_job(folder: &Path, job_id: i64, reason: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        archive_job_conn(conn, job_id, reason)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn clear_done(folder: &Path) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        clear_done_conn(conn)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn delete_approval(folder: &Path, id: i64, actor: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        delete_approval_conn(conn, id, actor)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn set_owner_name(folder: &Path, name: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        set_owner_name_conn(conn, name)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+/// The name shown in the UI for the person who owns the company.
+pub fn owner_display_name(folder: &Path) -> String {
+    with_conn(folder, |conn| Ok(get_meta(conn, "owner_name")?))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "the owner".to_string())
+}
+
+/// True when the role has the tool today. This reads the live build list and
+/// the live hand tools, never an old stored tool list.
 pub fn hand_allows_tool(hand: &Hand, tool: &str) -> bool {
-    hand.tools.iter().any(|t| t == tool) && ALL_TOOLS.contains(&tool)
+    ALL_TOOLS.contains(&tool) && effective_tools(&hand.position).iter().any(|t| t == tool)
 }

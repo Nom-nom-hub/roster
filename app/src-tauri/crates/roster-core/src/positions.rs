@@ -11,14 +11,27 @@ pub struct PositionDef {
     pub signoff: &'static [&'static str],
 }
 
-pub const ALL_TOOLS: [&str; 11] = [
+pub const ALL_TOOLS: [&str; 24] = [
     "add_job",
     "move_job",
     "assign_job",
+    "edit_job",
+    "remove_job",
+    "clear_done",
     "request_approval",
     "propose_rule",
     "report_incident",
     "list_board",
+    "search_board",
+    "list_hands",
+    "get_settings",
+    "list_incidents",
+    "list_approvals",
+    "retract_approval",
+    "amend_incident",
+    "read_rules",
+    "list_channel",
+    "add_comment",
     "open_candidate",
     "ask_candidate",
     "propose_hire",
@@ -33,14 +46,14 @@ pub const POSITIONS: [PositionDef; 6] = [
         tone: "purple",
         variant: 0,
         duties: &[
-            "Run the morning brief and keep Teck on the two things that matter.",
+            "Run the morning brief and keep the owner on the two things that matter.",
             "Keep the job board moving and hand work to the right hand.",
             "Turn what the team agrees on into jobs with one owner.",
-            "Grow the team: hear hire proposals in # general and endorse or turn them down before a hire card goes to Teck.",
+            "Grow the team: hear hire proposals in # general and endorse or turn them down before a hire card goes to the owner.",
         ],
         tools: &ALL_TOOLS,
         signoff: &[
-            "Any message that leaves the company needs Teck's approval.",
+            "Any message that leaves the company needs the owner's approval.",
             "Never change a rule without saying why in # general.",
         ],
     },
@@ -57,8 +70,8 @@ pub const POSITIONS: [PositionDef; 6] = [
         ],
         tools: &ALL_TOOLS,
         signoff: &[
-            "Every quote and outbound email needs Teck's sign-off.",
-            "No discount above 10% without Teck.",
+            "Every quote and outbound message needs the owner's sign-off.",
+            "No discount above 10% without the owner.",
         ],
     },
     PositionDef {
@@ -74,7 +87,7 @@ pub const POSITIONS: [PositionDef; 6] = [
         ],
         tools: &ALL_TOOLS,
         signoff: &[
-            "No payment, refund or invoice reminder leaves without Teck's sign-off.",
+            "No payment, refund or invoice reminder leaves without the owner's sign-off.",
             "Never invent a number, a balance or a tax figure.",
         ],
     },
@@ -91,8 +104,8 @@ pub const POSITIONS: [PositionDef; 6] = [
         ],
         tools: &ALL_TOOLS,
         signoff: &[
-            "Every customer reply needs Teck's approval before it is sent.",
-            "Refunds above $250 always go to Teck.",
+            "Every customer reply needs the owner's approval before it is sent.",
+            "Refunds above $250 always go to the owner.",
         ],
     },
     PositionDef {
@@ -107,7 +120,7 @@ pub const POSITIONS: [PositionDef; 6] = [
             "Flag blockers early in # general.",
         ],
         tools: &ALL_TOOLS,
-        signoff: &["No order, supplier message or payment leaves without Teck's sign-off."],
+        signoff: &["No order, supplier message or payment leaves without the owner's sign-off."],
     },
     PositionDef {
         id: "marketing",
@@ -122,7 +135,7 @@ pub const POSITIONS: [PositionDef; 6] = [
         ],
         tools: &ALL_TOOLS,
         signoff: &[
-            "Every post, ad or newsletter needs Teck's approval before it goes out.",
+            "Every post, ad or newsletter needs the owner's approval before it goes out.",
             "Never claim a result the company cannot show.",
         ],
     },

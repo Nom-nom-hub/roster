@@ -137,27 +137,28 @@ fn system_prompt_states_bot_in_roster_identity_tools_and_act_first_rules() {
     // Identity: a bot called a hand, inside the Roster desktop app.
     assert!(prompt.contains("bot called a hand"), "missing bot-in-Roster identity");
     assert!(prompt.contains("Roster desktop app"));
-    assert!(prompt.contains("Teck is the founder and CEO"));
+    assert!(prompt.contains("You report to the owner."));
     assert!(prompt.contains("You live in this app"));
     // No invented services or channels.
-    assert!(prompt.contains("no internet, no email, no phone, no LinkedIn, no Indeed, no payroll"));
-    assert!(prompt.contains("Never invent a service, a channel, a recipient, a salary, a website or a posting"));
-    assert!(prompt.contains("Never talk about human recruiting"));
-    // Real tools, including the hiring tools.
-    for tool in ["add_job", "move_job", "list_board", "request_approval", "propose_rule", "report_incident", "open_candidate", "ask_candidate", "propose_hire"] {
-        assert!(prompt.contains(tool), "prompt must list the real tool {tool}");
+    assert!(prompt.contains("You have no internet, no email, no phone and no ability to recruit humans."));
+    assert!(prompt.contains("Never invent a service, recipient, number or website."));
+    assert!(prompt.contains("A bot is a bot here, never a human hire."));
+    // Real tools, including the hiring and new read/edit tools.
+    for tool in ["add_job", "move_job", "list_board", "request_approval", "propose_rule", "report_incident", "open_candidate", "ask_candidate", "propose_hire", "edit_job", "remove_job", "clear_done", "list_hands", "get_settings", "list_incidents", "list_approvals", "retract_approval", "amend_incident", "read_rules", "list_channel", "search_board", "add_comment"] {
+        assert!(prompt.contains(tool), "prompt must list the live tool {tool}");
     }
-    // Act first, no question lists, defaults and approvals mean go.
-    assert!(prompt.contains("Act first, then report"));
-    assert!(prompt.contains("Never send numbered lists of questions"));
-    assert!(prompt.contains("whatever you think is best"));
-    assert!(prompt.contains("all mean decide and act"));
-    assert!(prompt.contains("Do not end with \"want me to?\""));
-    assert!(prompt.contains("Budgets, caps and dates Teck gives are real numbers"));
-    // Board work and the real positions.
+    // How to act, without repeated walls of rules.
     assert!(prompt.contains("A job on the board is the green light"));
     assert!(prompt.contains("open -> doing -> done"));
+    assert!(prompt.contains("Read the board first"));
+    assert!(prompt.contains("Never add a job that already exists"));
+    assert!(prompt.contains("Never claim an email, message, post or payment was sent or went out"));
+    assert!(prompt.contains("Custom roles are allowed"));
+    assert!(prompt.contains("quick picks, not a limit"));
+    assert!(prompt.contains("Do not repeat these"));
     assert!(prompt.contains("sales") && prompt.contains("support") && prompt.contains("ops"));
+    assert!(prompt.contains("You report to the owner."));
+    assert!(!prompt.contains("on your record"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -240,7 +241,7 @@ async fn hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit() {
         )
         .unwrap()
     };
-    assert!(proposed.contains("waiting on Teck's card"), "unexpected: {proposed}");
+    assert!(proposed.contains("waiting on the owner's card"), "unexpected: {proposed}");
     let state = load_state(&dir).unwrap();
     assert_eq!(state.hands.len(), 1);
     assert_eq!(state.approvals.len(), 1);
@@ -267,7 +268,7 @@ async fn hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit() {
     assert!(dup.contains("already has a hire card"), "unexpected: {dup}");
 
     // 4. Discard adds nobody.
-    let state = decide_approval(&dir, card.id, Decision::Discard, None, "Teck").unwrap();
+    let state = decide_approval(&dir, card.id, Decision::Discard, None, "Owner").unwrap();
     assert_eq!(state.approvals[0].status, "discarded");
     assert_eq!(state.hands.len(), 1, "discarding a hire adds nobody");
 
@@ -292,8 +293,8 @@ async fn hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit() {
     let state = load_state(&dir).unwrap();
     let second = state.approvals.iter().find(|a| a.status == "pending").unwrap().clone();
     // The generic text edit is refused for a hire card.
-    assert!(decide_approval(&dir, second.id, Decision::Edit, Some("new text"), "Teck").is_err());
-    let state = db::edit_hire_approval(&dir, second.id, Some("Theo Park Jr"), Some("support"), "Teck").unwrap();
+    assert!(decide_approval(&dir, second.id, Decision::Edit, Some("new text"), "Owner").is_err());
+    let state = db::edit_hire_approval(&dir, second.id, Some("Theo Park Jr"), Some("support"), "Owner").unwrap();
     let edited = state.approvals.iter().find(|a| a.id == second.id).unwrap();
     assert_eq!(edited.status, "pending");
     assert_eq!(edited.title, "Hire Theo Park Jr as Support");
@@ -302,7 +303,7 @@ async fn hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit() {
     assert_eq!(edited_draft.position, "support");
     assert_eq!(edited_draft.title, "Support");
 
-    let state = decide_approval(&dir, second.id, Decision::Approve, None, "Teck").unwrap();
+    let state = decide_approval(&dir, second.id, Decision::Approve, None, "Owner").unwrap();
     assert_eq!(state.hands.len(), 2, "approving a hire creates the hand for real");
     let hired = state.hands.iter().find(|h| h.name == "Theo Park Jr").expect("new hand exists");
     assert_eq!(hired.position, "support");
@@ -389,7 +390,7 @@ async fn hand_works_own_board_job_in_one_turn_and_gets_nudged_if_it_stalls() {
     // The app nudged the hand once with a short system line, then let it continue.
     let seen = bodies.lock().unwrap();
     assert_eq!(seen.len(), 3, "stall round, nudge round and final round");
-    assert!(seen[1].contains("Teck already approved. Work the jobs now with your tools"), "the nudge is sent to the model");
+    assert!(seen[1].contains("The owner already approved. Work the jobs now with your tools"), "the nudge is sent to the model");
     assert!(seen[0].contains("Board work now"), "the prompt says the board is the green light");
     let _ = std::fs::remove_dir_all(&dir);
 }

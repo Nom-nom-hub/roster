@@ -18,6 +18,7 @@ export function SettingsModal({
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
 }) {
   const s = state.settings;
+  const [ownerName, setOwnerName] = useState(state.company.ownerName ?? '');
   const [baseUrl, setBaseUrl] = useState(s.baseUrl);
   const [model, setModel] = useState(s.model);
   const [apiKey, setApiKey] = useState(s.apiKey);
@@ -46,6 +47,7 @@ export function SettingsModal({
     spendCapUsd: Number(cap),
     priceInPerMtok: Number(priceIn),
     priceOutPerMtok: Number(priceOut),
+    ownerName: ownerName.trim(),
   });
 
   const local = /localhost|127\.0\.0\.1|0\.0\.0\.0/.test(baseUrl);
@@ -107,6 +109,19 @@ export function SettingsModal({
         </div>
 
         <div className="settings__grid">
+          <label className="field">
+            <span className="field__label">Your name</span>
+            <input
+              className="field__input"
+              value={ownerName}
+              onChange={(e) => setOwnerName(e.target.value)}
+              placeholder="For example: Alex Rivera"
+              maxLength={60}
+              autoComplete="off"
+            />
+            <span className="field__help">Used once in the hand prompt as “The owner is &lt;name&gt;.” Leave it blank and the hands say “the owner”. The company name stays as it is.</span>
+          </label>
+
           <label className="field">
             <span className="field__label">Provider base URL</span>
             <input

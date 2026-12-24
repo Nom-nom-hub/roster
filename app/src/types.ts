@@ -9,6 +9,7 @@ export interface Company {
   offPlate: string;
   folder: string;
   createdAt: number;
+  ownerName: string;
 }
 
 export interface CustomRoleInput {
@@ -62,6 +63,15 @@ export interface Message {
   tools?: ToolChip[];
 }
 
+export interface JobComment {
+  id: number;
+  jobId: number;
+  author: string;
+  handId: number | null;
+  content: string;
+  createdAt: number;
+}
+
 export interface Job {
   id: number;
   title: string;
@@ -74,6 +84,18 @@ export interface Job {
   ownerVariant: number;
   createdAt: number;
   updatedAt: number;
+  dueDate: string;
+  archived: boolean;
+  archiveReason: string;
+  comments: JobComment[];
+}
+
+export interface JobPatch {
+  title?: string;
+  detail?: string;
+  status?: JobStatus;
+  ownerId?: number;
+  dueDate?: string;
 }
 
 export interface InterviewQa {
@@ -136,6 +158,8 @@ export interface Incident {
   handName: string;
   detail: string;
   at: number;
+  amended: boolean;
+  originalDetail: string;
 }
 
 export interface Settings {
@@ -155,6 +179,7 @@ export interface SettingsInput {
   spendCapUsd: number;
   priceInPerMtok: number;
   priceOutPerMtok: number;
+  ownerName: string;
 }
 
 export interface CompanyState {
@@ -174,6 +199,7 @@ export interface NewCompany {
   name: string;
   does: string;
   offPlate: string;
+  ownerName: string;
 }
 
 export interface TestResult {

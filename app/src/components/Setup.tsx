@@ -5,7 +5,7 @@ import { BotFace, Icon, RosterMark } from './BotFace';
 
 const STEPS = [
   {
-    kicker: 'Question 1 of 3',
+    kicker: 'Question 1 of 4',
     title: 'What does your',
     accent: 'company do?',
     hint: 'One or two plain sentences. The hands read this before every answer, so they know the business.',
@@ -13,20 +13,28 @@ const STEPS = [
     placeholder: 'For example: We design brands for small shops and handle their print.',
   },
   {
-    kicker: 'Question 2 of 3',
+    kicker: 'Question 2 of 4',
     title: 'What do you want',
     accent: 'off your plate?',
     hint: 'Name the work you are tired of carrying. New hands get their duties from the positions you hire for, and they read this every morning.',
-    label: 'What Teck wants off the plate',
+    label: 'What you want off your plate',
     placeholder: 'For example: Chasing late invoices, answering customer emails, posting on socials.',
   },
   {
-    kicker: 'Question 3 of 3',
+    kicker: 'Question 3 of 4',
     title: 'What should we call',
     accent: 'the company?',
     hint: 'Roster creates a company folder with a local database inside. You own the folder. Model keys, messages, jobs and approvals all stay in it.',
     label: 'Company name',
     placeholder: 'For example: Acme Studio',
+  },
+  {
+    kicker: 'Question 4 of 4',
+    title: 'What should we call',
+    accent: 'you?',
+    hint: 'Hands use this name once in their instructions. You can change it later in Settings. Leave it blank and they will say “the owner”.',
+    label: 'Your name (optional)',
+    placeholder: 'For example: Alex Rivera',
   },
 ];
 
@@ -45,6 +53,7 @@ export function Setup({
   const [does, setDoes] = useState('');
   const [offPlate, setOffPlate] = useState('');
   const [name, setName] = useState('');
+  const [ownerName, setOwnerName] = useState('');
   const [folder, setFolder] = useState(defaultDir ?? '');
   const [folderTouched, setFolderTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,13 +61,13 @@ export function Setup({
   const fieldRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
 
   const current = STEPS[step];
-  const value = step === 0 ? does : step === 1 ? offPlate : name;
+  const value = step === 0 ? does : step === 1 ? offPlate : step === 2 ? name : ownerName;
 
   useEffect(() => {
     fieldRef.current?.focus();
   }, [step]);
 
-  // Keep the folder suggestion in step with the company name until Teck edits it himself.
+  // Keep the folder suggestion in step with the company name until the owner edits it.
   useEffect(() => {
     if (step !== 2 || folderTouched) return;
     let cancelled = false;
@@ -77,18 +86,19 @@ export function Setup({
     setError(null);
     if (step === 0) setDoes(next);
     else if (step === 1) setOffPlate(next);
-    else setName(next);
+    else if (step === 2) setName(next);
+    else setOwnerName(next);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
     const trimmed = value.trim();
-    if (!trimmed) {
+    if (step < 3 && !trimmed) {
       setError(step === 0 ? 'Say what the company does.' : step === 1 ? 'Say what you want off your plate.' : 'Give the company a name.');
       return;
     }
-    if (step < 2) {
+    if (step < 3) {
       setStep(step + 1);
       return;
     }
@@ -96,10 +106,14 @@ export function Setup({
       setError('Choose a folder for the company.');
       return;
     }
+    if (ownerName.trim().length > 60) {
+      setError('Keep your name to 60 characters or fewer.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const state = await api.createCompany({ folder: folder.trim(), name, does, offPlate });
+      const state = await api.createCompany({ folder: folder.trim(), name, does, offPlate, ownerName });
       onCreated(state);
     } catch (err) {
       setError(String(err));
@@ -121,7 +135,7 @@ export function Setup({
         </span>
         <span className="eyebrow eyebrow--pill">
           <i className="eyebrow__dot" />
-          First run · 3 short questions
+          First run · 4 short questions
         </span>
       </header>
 
@@ -158,7 +172,7 @@ export function Setup({
                 aria-describedby={error ? 'setup-error' : undefined}
               />
             </label>
-          ) : (
+          ) : step === 2 ? (
             <>
               <label className="field">
                 <span className="field__label">{current.label}</span>
@@ -186,13 +200,28 @@ export function Setup({
                     setFolderTouched(true);
                     setError(null);
                   }}
-                  placeholder="C:\\Users\\Teck\\Documents\\Roster\\Acme Studio"
+                  placeholder="C:\\Users\\you\\Documents\\Roster\\Acme Studio"
                   spellCheck={false}
                   autoComplete="off"
                 />
                 <span className="field__help">Roster puts roster.db inside this folder. Nothing is uploaded anywhere.</span>
               </label>
             </>
+          ) : (
+            <label className="field">
+              <span className="field__label">{current.label}</span>
+              <input
+                ref={fieldRef}
+                key={step}
+                className="field__input"
+                value={ownerName}
+                onChange={(e) => setValue(e.target.value)}
+                placeholder={current.placeholder}
+                maxLength={60}
+                autoComplete="off"
+              />
+              <span className="field__help">The hands call you this once, then say “the owner”. Company name: {name.trim() || 'your company'}.</span>
+            </label>
           )}
 
           {pointerError && !error ? (
@@ -214,8 +243,8 @@ export function Setup({
             ) : (
               <span />
             )}
-            <button type="submit" className="btn btn--dark btn--lg" disabled={busy || !value.trim()}>
-              {busy ? 'Creating the company…' : step < 2 ? (
+            <button type="submit" className="btn btn--dark btn--lg" disabled={busy || (step < 3 && !value.trim())}>
+              {busy ? 'Creating the company…' : step < 3 ? (
                 <>
                   Continue <Icon name="arrow" size={16} />
                 </>

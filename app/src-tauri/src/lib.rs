@@ -126,7 +126,13 @@ fn default_company_dir_for(app: AppHandle, name: String) -> Result<String, Strin
 #[tauri::command]
 fn create_company(app: AppHandle, input: core::NewCompany) -> Result<core::CompanyState, String> {
     let folder = PathBuf::from(input.folder.trim());
-    let state = core::create_company(&folder, &input.name, &input.does, &input.off_plate)?;
+    let state = core::create_company_with_owner(
+        &folder,
+        &input.name,
+        &input.does,
+        &input.off_plate,
+        &input.owner_name,
+    )?;
     remember_company(&app, &state.company.folder)?;
     Ok(state)
 }
@@ -164,31 +170,69 @@ fn move_job(app: AppHandle, job_id: i64, status: String) -> Result<core::Company
 #[tauri::command]
 fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::decide_approval(&folder, id, core::Decision::Approve, None, "Teck")
+    core::decide_approval(&folder, id, core::Decision::Approve, None, &core::owner_display_name(&folder))
 }
 
 #[tauri::command]
 fn edit_approval(app: AppHandle, id: i64, content: String) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::decide_approval(&folder, id, core::Decision::Edit, Some(&content), "Teck")
+    core::decide_approval(&folder, id, core::Decision::Edit, Some(&content), &core::owner_display_name(&folder))
 }
 
 #[tauri::command]
 fn edit_hire_approval(app: AppHandle, id: i64, name: Option<String>, position: Option<String>) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::edit_hire_approval(&folder, id, name.as_deref(), position.as_deref(), "Teck")
+    core::edit_hire_approval(&folder, id, name.as_deref(), position.as_deref(), &core::owner_display_name(&folder))
 }
 
 #[tauri::command]
 fn discard_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::decide_approval(&folder, id, core::Decision::Discard, None, "Teck")
+    core::decide_approval(&folder, id, core::Decision::Discard, None, &core::owner_display_name(&folder))
+}
+
+#[tauri::command]
+fn update_job(app: AppHandle, job_id: i64, patch: core::JobPatch) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::update_job(&folder, job_id, &patch)
+}
+
+#[tauri::command]
+fn add_job_comment(app: AppHandle, job_id: i64, content: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    let actor = core::owner_display_name(&folder);
+    core::add_job_comment(&folder, job_id, &actor, &content)
+}
+
+#[tauri::command]
+fn archive_job(app: AppHandle, job_id: i64, reason: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::archive_job(&folder, job_id, &reason)
+}
+
+#[tauri::command]
+fn clear_done(app: AppHandle) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::clear_done(&folder)
+}
+
+#[tauri::command]
+fn delete_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    let actor = core::owner_display_name(&folder);
+    core::delete_approval(&folder, id, &actor)
+}
+
+#[tauri::command]
+fn save_owner_name(app: AppHandle, name: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::set_owner_name(&folder, &name)
 }
 
 #[tauri::command]
 fn add_rule(app: AppHandle, text: String) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::add_rule(&folder, &text, "Teck")
+    core::add_rule(&folder, &text, &core::owner_display_name(&folder))
 }
 
 #[tauri::command]
@@ -353,10 +397,16 @@ pub fn run() {
             hire_hand,
             add_job,
             move_job,
+            update_job,
+            add_job_comment,
+            archive_job,
+            clear_done,
             approve_approval,
             edit_approval,
             edit_hire_approval,
             discard_approval,
+            delete_approval,
+            save_owner_name,
             add_rule,
             edit_rule,
             delete_rule,

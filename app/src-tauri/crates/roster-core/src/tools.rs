@@ -2,193 +2,273 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::db::{
-    add_incident_conn, add_job_conn, add_rule_conn, assign_job_conn, get_job, hand_allows_tool,
-    list_hands, list_jobs, list_rules, move_job_with_detail_conn, request_approval_conn,
+    add_comment_conn, add_incident_conn, add_job_conn, add_rule_conn, amend_incident_conn,
+    archive_job_conn, assign_job_conn, clear_done_conn, get_approval, get_job,
+    hand_allows_tool, list_approvals, list_hands, list_incidents, list_jobs, list_messages,
+    list_rules, load_settings, move_job_with_detail_conn, request_approval_conn,
+    retract_approval_conn, search_jobs_conn, update_job_conn,
 };
-use crate::models::{CustomRoleInput, Hand, ToolAction};
+use crate::models::{CustomRoleInput, Hand, JobPatch, ToolAction};
 
-/// JSON schemas for the tools a hand is allowed to use. Only tools on the
-/// hand's record are advertised to the model.
+/// One plain line for each live tool, used by the prompt and the tool specs.
+pub const TOOL_LINES: [(&str, &str); 24] = [
+    ("add_job", "add a new job to the board; you own it unless you name another hand with owner"),
+    ("move_job", "move a job (open -> doing -> done) and write the real deliverable in its detail"),
+    ("assign_job", "give a job to the hand whose role owns that work"),
+    ("edit_job", "change a job's title, detail, status, owner or due date"),
+    ("remove_job", "archive a job with a short reason"),
+    ("clear_done", "remove all finished jobs from the board"),
+    ("request_approval", "send a card to the owner for anything that would leave the app"),
+    ("propose_rule", "add a short rule to the company handbook"),
+    ("report_incident", "log a real broken rule with consequences, in one short line"),
+    ("list_board", "read every open job with id, status, owner and detail"),
+    ("search_board", "find jobs by owner, status or text"),
+    ("list_hands", "see the team, their roles, what each owns and how loaded they are"),
+    ("get_settings", "see the spend cap and spend so far"),
+    ("list_incidents", "read recent incidents"),
+    ("list_approvals", "read approval cards and their status and history"),
+    ("retract_approval", "pull back or amend your own pending approval card"),
+    ("amend_incident", "correct a wrong incident entry; the original is kept"),
+    ("read_rules", "read the handbook and rule status"),
+    ("list_channel", "read recent chat messages in a channel"),
+    ("add_comment", "add a comment to a job's thread"),
+    ("open_candidate", "open a bot candidate for a built-in position or a custom role"),
+    ("ask_candidate", "ask a candidate one short interview question"),
+    ("propose_hire", "propose an interviewed candidate for a hire card"),
+    ("endorse_hire", "Chief of Staff only: endorse or decline a hire proposal"),
+];
+
+pub fn tool_line(name: &str) -> Option<&'static str> {
+    TOOL_LINES.iter().find(|(n, _)| *n == name).map(|(_, line)| *line)
+}
+
+pub fn tool_names() -> Vec<&'static str> {
+    TOOL_LINES.iter().map(|(n, _)| *n).collect()
+}
+
+fn tool_spec(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required
+            }
+        }
+    })
+}
+
+/// JSON schemas for the live tools a role has today.
 pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
+    let all_tools = crate::positions::ALL_TOOLS;
     let mut specs = Vec::new();
-    for name in allowed {
-        let spec = match name.as_str() {
-            "add_job" => json!({
-                "type": "function",
-                "function": {
-                    "name": "add_job",
-                    "description": "Add a job to the shared job board. You become the owner unless you name another hand with owner (for example the Ops hand for ops work). Use this for work the team agrees on.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "title": { "type": "string", "description": "Short job title, 140 characters or fewer." },
-                            "detail": { "type": "string", "description": "Optional detail about what done looks like." },
-                            "owner": { "type": "string", "description": "Optional hand name or role to own the job. Leave empty to own it yourself." }
-                        },
-                        "required": ["title"]
-                    }
-                }
-            }),
-            "assign_job" => json!({
-                "type": "function",
-                "function": {
-                    "name": "assign_job",
-                    "description": "Assign a job on the shared board to the hand whose role owns that work (ops work to the Ops hand, and so on). No approval is needed. Do not ask Teck who should own which job; decide by role and tell him in one line.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
-                            "owner": { "type": "string", "description": "The hand's name, role or title (for example \"Jan\", \"Ops\" or \"Developer\")." }
-                        },
-                        "required": ["job", "owner"]
-                    }
-                }
-            }),
-            "move_job" => json!({
-                "type": "function",
-                "function": {
-                    "name": "move_job",
-                    "description": "Move a job on the shared board (open -> doing -> done) and, when you have it, write the real deliverable into the job's detail. No approval is needed for board work.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
-                            "status": { "type": "string", "enum": ["backlog", "open", "doing", "done"], "description": "The column to move the job to." },
-                            "detail": { "type": "string", "description": "Optional: the real deliverable (the text, plan, draft or checklist) to store in the job's detail." }
-                        },
-                        "required": ["job", "status"]
-                    }
-                }
-            }),
-            "request_approval" => json!({
-                "type": "function",
-                "function": {
-                    "name": "request_approval",
-                    "description": "Ask Teck to sign off on anything that would leave the app: an email, a message to a customer, a payment or a post. Put the exact content in the request. Nothing is sent until Teck approves.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "kind": { "type": "string", "enum": ["email", "message", "payment", "post", "other"] },
-                            "title": { "type": "string", "description": "Short title shown on the approval card." },
-                            "recipient": { "type": "string", "description": "Who or what the content is for, if any." },
-                            "content": { "type": "string", "description": "The exact content that will be sent or done once approved." }
-                        },
-                        "required": ["kind", "title", "content"]
-                    }
-                }
-            }),
-            "propose_rule" => json!({
-                "type": "function",
-                "function": {
-                    "name": "propose_rule",
-                    "description": "Add a short rule to the company handbook. Use when the team learns a rule that should be followed from now on.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "text": { "type": "string", "description": "The rule, 280 characters or fewer." }
-                        },
-                        "required": ["text"]
-                    }
-                }
-            }),
-            "report_incident" => json!({
-                "type": "function",
-                "function": {
-                    "name": "report_incident",
-                    "description": "Log an incident in the incident log when a handbook rule or sign-off rule is broken. Be honest and specific.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "rule_id": { "type": "integer", "description": "The id of the handbook rule that was broken, when known." },
-                            "rule_text": { "type": "string", "description": "The rule text or a short name of the rule when the id is not known." },
-                            "detail": { "type": "string", "description": "What happened, in one or two sentences." }
-                        },
-                        "required": ["detail"]
-                    }
-                }
-            }),
-            "list_board" => json!({
-                "type": "function",
-                "function": {
-                    "name": "list_board",
-                    "description": "Read the shared job board: every job with its id, status, owner and detail.",
-                    "parameters": { "type": "object", "properties": {} }
-                }
-            }),
-            "open_candidate" => json!({
-                "type": "function",
-                "function": {
-                    "name": "open_candidate",
-                    "description": "Open a candidate bot for a role in Roster. Use one of the six built-in positions (chief-of-staff, sales, finance, support, ops, marketing) when one fits, otherwise invent the role that fits (for example Developer, QA or Designer) by setting title, dept, duties, tone and tools. The candidate is a bot in this app, not a person, and is not on the roster yet.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "position": { "type": "string", "description": "A built-in position id (chief-of-staff, sales, finance, support, ops, marketing) or a custom role title such as Developer, QA or Designer." },
-                            "reason": { "type": "string", "description": "Why the team needs this role, in one line." },
-                            "title": { "type": "string", "description": "Custom role title, for example Developer, QA or Designer. Set this to make a custom role." },
-                            "dept": { "type": "string", "description": "Custom role department, for example Engineering or Product." },
-                            "duties": { "type": "array", "items": { "type": "string" }, "description": "A short list of 2 to 4 real duties for the custom role." },
-                            "tone": { "type": "string", "enum": ["brown", "orange", "red", "green", "blue", "purple", "pink"], "description": "A colour from the Roster palette." },
-                            "tools": { "type": "array", "items": { "type": "string", "enum": ["add_job", "move_job", "assign_job", "request_approval", "propose_rule", "report_incident", "list_board", "open_candidate", "ask_candidate", "propose_hire", "endorse_hire"] }, "description": "The tool set on the custom role's record. Leave empty for all tools." }
-                        },
-                        "required": ["reason"]
-                    }
-                }
-            }),
-            "ask_candidate" => json!({
-                "type": "function",
-                "function": {
-                    "name": "ask_candidate",
-                    "description": "Ask a candidate bot one short interview question about the real work. It answers in character from the position duties and the company context. Ask two or three real questions to check the fit.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "candidate": { "type": "integer", "description": "The candidate id returned by open_candidate." },
-                            "question": { "type": "string", "description": "A short, real question about the work." }
-                        },
-                        "required": ["candidate", "question"]
-                    }
-                }
-            }),
-            "propose_hire" => json!({
-                "type": "function",
-                "function": {
-                    "name": "propose_hire",
-                    "description": "Propose an interviewed candidate for a hire under a name with a one-line reason. You may also set a custom role's title, dept, duties, tone and tools here. When the company has a Chief of Staff, any other hand's proposal waits for the Chief of Staff to endorse it in # general before a hire card goes to Teck. The Chief of Staff's own proposal goes straight to Teck as a card that says the Chief of Staff agreed. With no Chief of Staff, any hand's proposal goes straight to Teck. Approving a card creates the hand for real; Edit changes the name or role; Discard adds nobody.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "candidate": { "type": "integer", "description": "The candidate id returned by open_candidate." },
-                            "name": { "type": "string", "description": "The bot's name, 32 characters or fewer." },
-                            "why": { "type": "string", "description": "One line on why this candidate fits." },
-                            "position": { "type": "string", "description": "Optional custom role title or built-in position id to set or refine the role." },
-                            "title": { "type": "string", "description": "Optional custom role title, for example Developer, QA or Designer." },
-                            "dept": { "type": "string", "description": "Optional custom role department." },
-                            "duties": { "type": "array", "items": { "type": "string" }, "description": "Optional short list of duties for the custom role." },
-                            "tone": { "type": "string", "enum": ["brown", "orange", "red", "green", "blue", "purple", "pink"], "description": "Optional colour from the Roster palette." },
-                            "tools": { "type": "array", "items": { "type": "string", "enum": ["add_job", "move_job", "assign_job", "request_approval", "propose_rule", "report_incident", "list_board", "open_candidate", "ask_candidate", "propose_hire", "endorse_hire"] }, "description": "Optional tool set for the custom role." }
-                        },
-                        "required": ["candidate", "name", "why"]
-                    }
-                }
-            }),
-            "endorse_hire" => json!({
-                "type": "function",
-                "function": {
-                    "name": "endorse_hire",
-                    "description": "Chief of Staff only. After the team talks about a hire proposal in # general, endorse it (one hire card goes to Teck and says the Chief of Staff agreed) or turn it down (no card goes to Teck).",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "candidate": { "type": "integer", "description": "The candidate id from the proposal." },
-                            "decision": { "type": "string", "enum": ["endorse", "decline"], "description": "Endorse the hire for a card, or turn it down." },
-                            "name": { "type": "string", "description": "The bot's name to put on the card (for endorse)." },
-                            "why": { "type": "string", "description": "One line on why (for endorse or decline)." }
-                        },
-                        "required": ["candidate", "decision", "why"]
-                    }
-                }
-            }),
+    for name in all_tools {
+        if !allowed.iter().any(|a| a == name) {
+            continue;
+        }
+        let spec = match name {
+            "add_job" => tool_spec(
+                name,
+                "Add a job to the shared board. Read the board first and never add a job that already exists. You own it unless you name another hand with owner.",
+                json!({
+                    "title": { "type": "string", "description": "Short job title, 140 characters or fewer." },
+                    "detail": { "type": "string", "description": "Optional detail about what done looks like." },
+                    "owner": { "type": "string", "description": "Optional hand name or role to own the job. Leave empty to own it yourself." }
+                }),
+                &["title"],
+            ),
+            "assign_job" => tool_spec(
+                name,
+                "Assign a job to the hand whose role owns that work. Decide by role; only jobs the owner says are their own stay with them.",
+                json!({
+                    "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
+                    "owner": { "type": "string", "description": "The hand's name, role or title." }
+                }),
+                &["job", "owner"],
+            ),
+            "move_job" => tool_spec(
+                name,
+                "Move a job (open -> doing -> done) and write the real deliverable into the job's detail. No approval is needed for board work.",
+                json!({
+                    "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
+                    "status": { "type": "string", "enum": ["backlog", "open", "doing", "done"], "description": "The column to move the job to." },
+                    "detail": { "type": "string", "description": "Optional: the real deliverable (the text, plan, draft or checklist)." }
+                }),
+                &["job", "status"],
+            ),
+            "edit_job" => tool_spec(
+                name,
+                "Change a job's title, detail, status, owner or due date. Only send the fields you want to change.",
+                json!({
+                    "job": { "type": "string", "description": "The job id or title." },
+                    "title": { "type": "string", "description": "New title." },
+                    "detail": { "type": "string", "description": "New detail." },
+                    "status": { "type": "string", "enum": ["backlog", "open", "doing", "done"] },
+                    "owner": { "type": "string", "description": "New owner name, role or title." },
+                    "due_date": { "type": "string", "description": "Due date as YYYY-MM-DD, or empty to clear it." }
+                }),
+                &["job"],
+            ),
+            "remove_job" => tool_spec(
+                name,
+                "Archive a job out of the way. Give a short plain reason.",
+                json!({
+                    "job": { "type": "string", "description": "The job id or title." },
+                    "reason": { "type": "string", "description": "Why this job is being archived." }
+                }),
+                &["job", "reason"],
+            ),
+            "clear_done" => tool_spec(
+                name,
+                "Remove every finished job from the board.",
+                json!({}),
+                &[],
+            ),
+            "request_approval" => tool_spec(
+                name,
+                "Ask the owner to sign off on anything that would leave the app: an email draft, a message, a payment or a post. Nothing is sent by Roster; there is no email. Put the exact content in the request.",
+                json!({
+                    "kind": { "type": "string", "enum": ["email", "message", "payment", "post", "other"] },
+                    "title": { "type": "string", "description": "Short title shown on the approval card." },
+                    "recipient": { "type": "string", "description": "Who or what the content is for, if any." },
+                    "content": { "type": "string", "description": "The exact content that would be sent or done once approved." }
+                }),
+                &["kind", "title", "content"],
+            ),
+            "propose_rule" => tool_spec(
+                name,
+                "Add a short rule to the company handbook. It is accepted into the handbook right away.",
+                json!({
+                    "text": { "type": "string", "description": "The rule, 280 characters or fewer." }
+                }),
+                &["text"],
+            ),
+            "report_incident" => tool_spec(
+                name,
+                "Log an incident only for a real broken rule with consequences. One short line is enough. Do not log wording slips and do not spiral into apologies.",
+                json!({
+                    "rule_id": { "type": "integer", "description": "The id of the handbook rule that was broken, when known." },
+                    "rule_text": { "type": "string", "description": "The rule text or a short name of the rule." },
+                    "detail": { "type": "string", "description": "What happened and what it broke, in one short line." }
+                }),
+                &["detail"],
+            ),
+            "list_board" => tool_spec(name, "Read every open job with id, status, owner and detail.", json!({}), &[]),
+            "search_board" => tool_spec(
+                name,
+                "Find jobs by owner, status or text. Archived jobs stay out.",
+                json!({
+                    "owner": { "type": "string", "description": "Hand name, first name, role or title." },
+                    "status": { "type": "string", "enum": ["backlog", "open", "doing", "done"] },
+                    "text": { "type": "string", "description": "Words in the title or detail." }
+                }),
+                &[],
+            ),
+            "list_hands" => tool_spec(name, "See the team, their roles, what each owns and how loaded each hand is.", json!({}), &[]),
+            "get_settings" => tool_spec(name, "See the spend cap and the spend so far.", json!({}), &[]),
+            "list_incidents" => tool_spec(
+                name,
+                "Read recent incidents.",
+                json!({ "limit": { "type": "integer", "description": "How many to show, up to 20." } }),
+                &[],
+            ),
+            "list_approvals" => tool_spec(
+                name,
+                "Read approval cards with their status and history: pending, approved, edited or discarded.",
+                json!({ "status": { "type": "string", "enum": ["pending", "approved", "discarded", "all"] } }),
+                &[],
+            ),
+            "retract_approval" => tool_spec(
+                name,
+                "Pull back your own pending approval card (no extra fields), or amend its title, recipient or content. Decided cards are locked.",
+                json!({
+                    "approval": { "type": "integer", "description": "The approval id." },
+                    "title": { "type": "string", "description": "New title to amend the pending card." },
+                    "recipient": { "type": "string", "description": "New recipient to amend the pending card." },
+                    "content": { "type": "string", "description": "New exact content to amend the pending card." }
+                }),
+                &["approval"],
+            ),
+            "amend_incident" => tool_spec(
+                name,
+                "Correct your own wrong incident entry. The original text is kept.",
+                json!({
+                    "incident": { "type": "integer", "description": "The incident id." },
+                    "detail": { "type": "string", "description": "The corrected text." }
+                }),
+                &["incident", "detail"],
+            ),
+            "read_rules" => tool_spec(name, "Read the company handbook and whether proposed rules were accepted.", json!({}), &[]),
+            "list_channel" => tool_spec(
+                name,
+                "Read recent chat history for a channel, for example general or hand-3.",
+                json!({
+                    "channel": { "type": "string", "description": "Channel name, for example general or hand-3." },
+                    "limit": { "type": "integer", "description": "How many recent messages, up to 40." }
+                }),
+                &["channel"],
+            ),
+            "add_comment" => tool_spec(
+                name,
+                "Add a comment to a job's thread.",
+                json!({
+                    "job": { "type": "string", "description": "The job id or title." },
+                    "content": { "type": "string", "description": "The comment, 1000 characters or fewer." }
+                }),
+                &["job", "content"],
+            ),
+            "open_candidate" => tool_spec(
+                name,
+                "Open a bot candidate for a role in Roster. The six built-in positions (chief-of-staff, sales, finance, support, ops, marketing) are quick picks, not a limit: custom roles are allowed. Set title, dept, duties, tone and tools for a custom role such as Developer, QA or Designer. The candidate is a bot in this app, not a person, and is not on the roster yet.",
+                json!({
+                    "position": { "type": "string", "description": "A built-in position id or a custom role title such as Developer, QA or Designer." },
+                    "reason": { "type": "string", "description": "Why the team needs this role, in one line." },
+                    "title": { "type": "string", "description": "Custom role title, for example Developer, QA or Designer." },
+                    "dept": { "type": "string", "description": "Custom role department, for example Engineering." },
+                    "duties": { "type": "array", "items": { "type": "string" }, "description": "A short list of 2 to 4 real duties." },
+                    "tone": { "type": "string", "enum": ["brown", "orange", "red", "green", "blue", "purple", "pink"] },
+                    "tools": { "type": "array", "items": { "type": "string" }, "description": "Ignored: every role gets the full current tool set from the build." }
+                }),
+                &["reason"],
+            ),
+            "ask_candidate" => tool_spec(
+                name,
+                "Ask a candidate bot one short interview question about the real work.",
+                json!({
+                    "candidate": { "type": "integer", "description": "The candidate id returned by open_candidate." },
+                    "question": { "type": "string", "description": "A short, real question about the work." }
+                }),
+                &["candidate", "question"],
+            ),
+            "propose_hire" => tool_spec(
+                name,
+                "Propose an interviewed candidate for a hire under a name with a one-line reason. With a Chief of Staff, other hands' proposals wait for the Chief of Staff to endorse. With no Chief of Staff, any proposal goes straight to the owner as a card. Approving a card creates the hand; Discard adds nobody.",
+                json!({
+                    "candidate": { "type": "integer", "description": "The candidate id returned by open_candidate." },
+                    "name": { "type": "string", "description": "The bot's name, 32 characters or fewer." },
+                    "why": { "type": "string", "description": "One line on why this candidate fits." },
+                    "position": { "type": "string", "description": "Optional custom role title or built-in position id." },
+                    "title": { "type": "string", "description": "Optional custom role title." },
+                    "dept": { "type": "string", "description": "Optional custom role department." },
+                    "duties": { "type": "array", "items": { "type": "string" } },
+                    "tone": { "type": "string", "enum": ["brown", "orange", "red", "green", "blue", "purple", "pink"] }
+                }),
+                &["candidate", "name", "why"],
+            ),
+            "endorse_hire" => tool_spec(
+                name,
+                "Chief of Staff only. After the team talks about a hire proposal, endorse it for a card to the owner or turn it down.",
+                json!({
+                    "candidate": { "type": "integer", "description": "The candidate id from the proposal." },
+                    "decision": { "type": "string", "enum": ["endorse", "decline"] },
+                    "name": { "type": "string", "description": "The bot's name to put on the card (for endorse)." },
+                    "why": { "type": "string", "description": "One line on why (for endorse or decline)." }
+                }),
+                &["candidate", "decision", "why"],
+            ),
             _ => continue,
         };
         specs.push(spec);
@@ -213,6 +293,13 @@ fn arg_str_array(args: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn arg_i64(args: &Value, key: &str) -> Option<i64> {
+    args.get(key).and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok()))
+    })
+}
+
 /// Read a custom role from tool arguments when any role field is present.
 fn role_from_args(args: &Value) -> Option<CustomRoleInput> {
     let mut title = arg_str(args, "title").unwrap_or("").to_string();
@@ -227,7 +314,6 @@ fn role_from_args(args: &Value) -> Option<CustomRoleInput> {
                 if other_fields {
                     title = crate::hire::title_case(position);
                 } else {
-                    // Let open_candidate's position path title-case the custom role.
                     return None;
                 }
             }
@@ -293,7 +379,7 @@ fn resolve_hand(conn: &Connection, reference: &str) -> Result<Hand, String> {
 fn resolve_job(conn: &Connection, reference: &str) -> Result<i64, String> {
     let cleaned = reference.trim().trim_start_matches('#');
     if let Ok(id) = cleaned.parse::<i64>() {
-        if get_job(conn, id)?.is_some() {
+        if get_job(conn, id)?.map(|j| !j.archived).unwrap_or(false) {
             return Ok(id);
         }
     }
@@ -313,25 +399,22 @@ fn resolve_job(conn: &Connection, reference: &str) -> Result<i64, String> {
     }
 }
 
+fn job_ref(args: &Value) -> Option<String> {
+    match args.get("job") {
+        Some(Value::Number(n)) => Some(n.to_string()),
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        _ => None,
+    }
+}
+
 /// Execute a tool call for a hand. Every write goes through the same store
 /// functions as the UI, so the approval gate and the board rules always hold.
-/// A call to a tool that is not on the hand's record is refused and logged as
-/// an incident.
+/// Permission comes from the live build tool list for the hand's role.
 pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -> Result<String, String> {
     if !hand_allows_tool(hand, name) {
-        let detail = format!(
-            "{} ({}) tried to use the {} tool, which is not on its record.",
-            hand.name, hand.title, name
-        );
-        let _ = add_incident_conn(
-            conn,
-            None,
-            "Stay inside your tools. If a tool is not on your record, do not use it.",
-            &hand.name,
-            &detail,
-        );
         return Err(format!(
-            "Refused: the {name} tool is not on your record. This was logged in the incident log."
+            "The {} tool is not part of this build for the {} role. Pick a tool from your live tool list.",
+            name, hand.title
         ));
     }
     match name {
@@ -346,26 +429,15 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             Ok(format!("Added job #{} \"{}\" to the board with {} as owner.", job.id, job.title, owner.name))
         }
         "assign_job" => {
-            let reference = match args.get("job") {
-                Some(Value::Number(n)) => n.to_string(),
-                Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
-                _ => return Err("assign_job needs a job id or title.".to_string()),
-            };
+            let reference = job_ref(args).ok_or_else(|| "assign_job needs a job id or title.".to_string())?;
             let owner_ref = arg_str(args, "owner").ok_or_else(|| "assign_job needs an owner hand name or role.".to_string())?;
-            if normalize_hand_token(owner_ref) == "teck" {
-                return Err("Teck's own jobs stay with Teck. Pick a hand for this job.".to_string());
-            }
             let job_id = resolve_job(conn, &reference)?;
             let owner = resolve_hand(conn, owner_ref)?;
             let job = assign_job_conn(conn, job_id, owner.id)?;
             Ok(format!("Assigned job #{} \"{}\" to {} ({}).", job.id, job.title, owner.name, owner.title))
         }
         "move_job" => {
-            let reference = match args.get("job") {
-                Some(Value::Number(n)) => n.to_string(),
-                Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
-                _ => return Err("move_job needs a job id or title.".to_string()),
-            };
+            let reference = job_ref(args).ok_or_else(|| "move_job needs a job id or title.".to_string())?;
             let status = arg_str(args, "status")
                 .map(|s| s.to_lowercase())
                 .ok_or_else(|| "move_job needs a status: backlog, open, doing or done.".to_string())?;
@@ -374,6 +446,46 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             let job = move_job_with_detail_conn(conn, job_id, &status, detail)?;
             let wrote = if detail.map(|d| !d.trim().is_empty()).unwrap_or(false) { " The deliverable is saved in the job detail." } else { "" };
             Ok(format!("Moved job #{} \"{}\" to {}.{}", job.id, job.title, job.status, wrote))
+        }
+        "edit_job" => {
+            let reference = job_ref(args).ok_or_else(|| "edit_job needs a job id or title.".to_string())?;
+            let job_id = resolve_job(conn, &reference)?;
+            let owner_id = match arg_str(args, "owner") {
+                Some(owner_ref) => Some(resolve_hand(conn, owner_ref)?.id),
+                None => None,
+            };
+            let patch = JobPatch {
+                title: args.get("title").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                detail: args.get("detail").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                status: args.get("status").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                owner_id,
+                due_date: args.get("due_date").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            };
+            if patch.title.is_none()
+                && patch.detail.is_none()
+                && patch.status.is_none()
+                && patch.owner_id.is_none()
+                && patch.due_date.is_none()
+            {
+                return Err("edit_job needs at least one field to change: title, detail, status, owner or due_date.".to_string());
+            }
+            let job = update_job_conn(conn, job_id, &patch)?;
+            let due = if job.due_date.is_empty() { "no due date".to_string() } else { format!("due {}", job.due_date) };
+            Ok(format!(
+                "Updated job #{} \"{}\" [{}] owner {} ({}).",
+                job.id, job.title, job.status, job.owner_name, due
+            ))
+        }
+        "remove_job" => {
+            let reference = job_ref(args).ok_or_else(|| "remove_job needs a job id or title.".to_string())?;
+            let reason = arg_str(args, "reason").ok_or_else(|| "remove_job needs a short reason.".to_string())?;
+            let job_id = resolve_job(conn, &reference)?;
+            let job = archive_job_conn(conn, job_id, reason)?;
+            Ok(format!("Archived job #{} \"{}\": {}", job.id, job.title, job.archive_reason))
+        }
+        "clear_done" => {
+            let removed = clear_done_conn(conn)?;
+            Ok(format!("Cleared {removed} finished {} from the board.", if removed == 1 { "job" } else { "jobs" }))
         }
         "request_approval" => {
             let kind = arg_str(args, "kind").ok_or_else(|| "request_approval needs a kind.".to_string())?;
@@ -391,17 +503,20 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 content,
             )?;
             Ok(format!(
-                "Approval #{} is waiting on Teck's card. Nothing has been sent. The exact content is: {}",
+                "Approval #{} is waiting on the owner's card. Nothing has been sent. The exact content is: {}",
                 approval.id, approval.content
             ))
         }
         "propose_rule" => {
             let text = arg_str(args, "text").ok_or_else(|| "propose_rule needs the rule text.".to_string())?;
             let rule = add_rule_conn(conn, text, &hand.name)?;
-            Ok(format!("Rule #{} was added to the handbook: {}", rule.id, rule.text))
+            Ok(format!("Rule #{} was accepted into the handbook: {}", rule.id, rule.text))
         }
         "report_incident" => {
-            let detail = arg_str(args, "detail").ok_or_else(|| "report_incident needs a detail.".to_string())?;
+            let detail = arg_str(args, "detail").ok_or_else(|| "report_incident needs a one-line detail.".to_string())?;
+            if detail.chars().count() > 400 {
+                return Err("Keep an incident to one short line (400 characters or fewer). Do not write an apology essay.".to_string());
+            }
             let rule_id = args.get("rule_id").and_then(|v| v.as_i64());
             let mut rule_text = arg_str(args, "rule_text").unwrap_or("").to_string();
             if let Some(id) = rule_id {
@@ -430,10 +545,186 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                     } else {
                         format!(" — {}", j.detail.trim().chars().take(200).collect::<String>())
                     };
-                    format!("#{} [{}] {} (owner: {}){}", j.id, j.status, j.title, j.owner_name, detail)
+                    let due = if j.due_date.is_empty() { String::new() } else { format!(" due {}", j.due_date) };
+                    let comments = if j.comments.is_empty() { String::new() } else { format!(" ({} comments)", j.comments.len()) };
+                    format!("#{} [{}] {} (owner: {}{}){}{}", j.id, j.status, j.title, j.owner_name, due, comments, detail)
                 })
                 .collect();
             Ok(lines.join("\n"))
+        }
+        "search_board" => {
+            let jobs = search_jobs_conn(
+                conn,
+                arg_str(args, "owner"),
+                arg_str(args, "status"),
+                arg_str(args, "text"),
+            )?;
+            if jobs.is_empty() {
+                return Ok("No jobs match that search.".to_string());
+            }
+            let lines: Vec<String> = jobs
+                .iter()
+                .map(|j| {
+                    let due = if j.due_date.is_empty() { String::new() } else { format!(" due {}", j.due_date) };
+                    format!("#{} [{}] {} (owner: {}){}", j.id, j.status, j.title, j.owner_name, due)
+                })
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "list_hands" => {
+            let hands = list_hands(conn)?;
+            if hands.is_empty() {
+                return Ok("There are no hands on the team yet.".to_string());
+            }
+            let jobs = list_jobs(conn)?;
+            let lines: Vec<String> = hands
+                .iter()
+                .map(|h| {
+                    let active: Vec<String> = jobs
+                        .iter()
+                        .filter(|j| j.owner_id == h.id && j.status != "done")
+                        .map(|j| format!("#{} {}", j.id, j.title))
+                        .collect();
+                    let loaded = if active.is_empty() {
+                        "no open jobs".to_string()
+                    } else {
+                        format!("{} open {}", active.len(), if active.len() == 1 { "job" } else { "jobs" })
+                    };
+                    format!(
+                        "- {} — {} ({}, {}). Load: {}{}",
+                        h.name,
+                        h.title,
+                        h.dept,
+                        h.position,
+                        loaded,
+                        if active.is_empty() { String::new() } else { format!(": {}", active.join("; ")) }
+                    )
+                })
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "get_settings" => {
+            let s = load_settings(conn)?;
+            Ok(format!(
+                "Spend cap: ${:.2}. Spent so far: ${:.2}. Remaining: ${:.2}.",
+                s.spend_cap_usd,
+                s.spent_usd,
+                (s.spend_cap_usd - s.spent_usd).max(0.0)
+            ))
+        }
+        "list_incidents" => {
+            let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(10).clamp(1, 20) as usize;
+            let incidents = list_incidents(conn)?;
+            if incidents.is_empty() {
+                return Ok("No incidents are logged.".to_string());
+            }
+            let lines: Vec<String> = incidents
+                .iter()
+                .take(limit)
+                .map(|i| {
+                    format!(
+                        "#{} {} — rule: \"{}\" — {}{}",
+                        i.id,
+                        i.hand_name,
+                        i.rule_text,
+                        i.detail,
+                        if i.amended { format!(" (amended; original: {})", i.original_detail) } else { String::new() }
+                    )
+                })
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "list_approvals" => {
+            let wanted = arg_str(args, "status").unwrap_or("all").to_lowercase();
+            let approvals = list_approvals(conn)?;
+            let filtered: Vec<_> = approvals
+                .into_iter()
+                .filter(|a| wanted == "all" || a.status == wanted)
+                .collect();
+            if filtered.is_empty() {
+                return Ok("No approval cards match.".to_string());
+            }
+            let lines: Vec<String> = filtered
+                .iter()
+                .take(20)
+                .map(|a| {
+                    let decided = match (&a.decided_by, a.decided_at) {
+                        (Some(by), Some(_)) => format!(" decided by {by}"),
+                        _ => String::new(),
+                    };
+                    let preview: String = a.content.chars().take(160).collect();
+                    format!("#{} [{}] {} ({}) by {}{} — {}", a.id, a.status, a.title, a.kind, a.hand_name, decided, preview.replace('\n', " "))
+                })
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "retract_approval" => {
+            let id = arg_i64(args, "approval").ok_or_else(|| "retract_approval needs the approval id.".to_string())?;
+            let before = get_approval(conn, id)?.ok_or_else(|| format!("Approval {id} does not exist."))?;
+            let title = args.get("title").and_then(|v| v.as_str());
+            let recipient = args.get("recipient").and_then(|v| v.as_str());
+            let content = args.get("content").and_then(|v| v.as_str());
+            let had_changes = title.is_some() || recipient.is_some() || content.is_some();
+            retract_approval_conn(conn, id, hand, title, recipient, content)?;
+            if had_changes {
+                Ok(format!("Amended pending approval #{id} ({}). It still waits for the owner. Nothing has been sent.", before.title))
+            } else {
+                Ok(format!("Retracted pending approval #{id} ({}). It was pulled back before sign-off.", before.title))
+            }
+        }
+        "amend_incident" => {
+            let id = arg_i64(args, "incident").ok_or_else(|| "amend_incident needs the incident id.".to_string())?;
+            let detail = arg_str(args, "detail").ok_or_else(|| "amend_incident needs the corrected text.".to_string())?;
+            let fixed = amend_incident_conn(conn, id, hand, detail)?;
+            Ok(format!("Incident #{} was amended. The original is kept: \"{}\".", fixed.id, fixed.original_detail))
+        }
+        "read_rules" => {
+            let rules = list_rules(conn)?;
+            if rules.is_empty() {
+                return Ok("The handbook has no rules yet. Any rule proposed with propose_rule is accepted into it right away.".to_string());
+            }
+            let mut lines = vec!["Handbook rules (all accepted):".to_string()];
+            for rule in rules {
+                lines.push(format!("#{} [{}] {}", rule.id, rule.source, rule.text));
+            }
+            lines.push("Proposed rules are accepted into this handbook right away; check the list above for whether one is in.".to_string());
+            Ok(lines.join("\n"))
+        }
+        "list_channel" => {
+            let channel = arg_str(args, "channel").unwrap_or("general").to_string();
+            let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(20).clamp(1, 40) as usize;
+            if channel.starts_with("hand-") {
+                let target = channel.trim_start_matches("hand-").parse::<i64>().ok();
+                let exists = match target {
+                    Some(id) => crate::db::get_hand(conn, id)?.is_some(),
+                    None => false,
+                };
+                if !exists {
+                    return Err(format!("There is no channel #{channel}. Use general or hand-<id> for a real hand."));
+                }
+            } else if channel != "general" {
+                return Err(format!("Unknown channel \"{channel}\". Use general or hand-<id>."));
+            }
+            let all = list_messages(conn)?;
+            let mut msgs: Vec<_> = all.into_iter().filter(|m| m.channel == channel).collect();
+            if msgs.len() > limit {
+                msgs = msgs.split_off(msgs.len() - limit);
+            }
+            if msgs.is_empty() {
+                return Ok(format!("No messages in #{channel} yet."));
+            }
+            let lines: Vec<String> = msgs
+                .iter()
+                .map(|m| format!("{}: {}", m.author, m.content.trim().chars().take(300).collect::<String>()))
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "add_comment" => {
+            let reference = job_ref(args).ok_or_else(|| "add_comment needs a job id or title.".to_string())?;
+            let content = arg_str(args, "content").ok_or_else(|| "add_comment needs the comment text.".to_string())?;
+            let job_id = resolve_job(conn, &reference)?;
+            let comment = add_comment_conn(conn, job_id, &hand.name, Some(hand.id), content)?;
+            Ok(format!("Comment #{} added to job #{job_id}.", comment.id))
         }
         "open_candidate" => {
             let position = arg_str(args, "position").unwrap_or("");
@@ -441,16 +732,13 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             let role = role_from_args(args);
             let candidate = crate::hire::open_candidate_with_role_conn(conn, position, reason, role.as_ref())?;
             Ok(format!(
-                "Candidate #{} opened for {} ({}). It is not hired yet and has no channel. Profile: {} Ask it two real questions with ask_candidate, then bring Teck the pick with propose_hire.",
+                "Candidate #{} opened for {} ({}). It is not hired yet and has no channel. Profile: {} Ask it two real questions with ask_candidate, then bring the owner the pick with propose_hire.",
                 candidate.id, candidate.title, candidate.position, candidate.profile
             ))
         }
         "ask_candidate" => Err("ask_candidate runs through the chat loop. Send the candidate id and question.".to_string()),
         "propose_hire" => {
-            let candidate_id = args
-                .get("candidate")
-                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok())))
-                .ok_or_else(|| "propose_hire needs the candidate id.".to_string())?;
+            let candidate_id = arg_i64(args, "candidate").ok_or_else(|| "propose_hire needs the candidate id.".to_string())?;
             let name = arg_str(args, "name").ok_or_else(|| "propose_hire needs a name for the bot.".to_string())?;
             let why = arg_str(args, "why").ok_or_else(|| "propose_hire needs a one-line reason.".to_string())?;
             if let Some(role) = role_from_args(args) {
@@ -459,21 +747,18 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             }
             match crate::hire::request_hire_conn(conn, hand, candidate_id, name, why)? {
                 crate::hire::HireRequestOutcome::Card(approval) => Ok(format!(
-                    "Approval #{} is waiting on Teck's card to hire {} as {}. The card says the Chief of Staff agreed. Nothing happens until Teck approves; Edit can change the name or role and Discard adds nobody.",
+                    "Approval #{} is waiting on the owner's card to hire {} as {}. The card says the Chief of Staff agreed. Nothing happens until the owner approves; Edit can change the name or role and Discard adds nobody.",
                     approval.id,
                     name,
                     approval.title.trim_start_matches(&format!("Hire {name} as "))
                 )),
                 crate::hire::HireRequestOutcome::AwaitingChief { candidate_id, title } => Ok(format!(
-                    "Proposal for candidate #{candidate_id} ({title}) recorded for the Chief of Staff. Talk about it in # general with your teammates and mention @Chief of Staff so they answer; the Chief of Staff must endorse it with endorse_hire before a card goes to Teck. No card exists yet."
+                    "Proposal for candidate #{candidate_id} ({title}) recorded for the Chief of Staff. Talk about it in # general with your teammates and mention @Chief of Staff so they answer; the Chief of Staff must endorse it with endorse_hire before a card goes to the owner. No card exists yet."
                 )),
             }
         }
         "endorse_hire" => {
-            let candidate_id = args
-                .get("candidate")
-                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok())))
-                .ok_or_else(|| "endorse_hire needs the candidate id.".to_string())?;
+            let candidate_id = arg_i64(args, "candidate").ok_or_else(|| "endorse_hire needs the candidate id.".to_string())?;
             let decision = arg_str(args, "decision").ok_or_else(|| "endorse_hire needs a decision: endorse or decline.".to_string())?;
             let name = arg_str(args, "name");
             let why = arg_str(args, "why");
@@ -497,6 +782,19 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
             arg_str(args, "job").unwrap_or("job"),
             arg_str(args, "status").unwrap_or("?").to_lowercase()
         ),
+        "edit_job" => format!("Edited job {}", arg_str(args, "job").unwrap_or("?")),
+        "remove_job" => format!("Archived job {}", arg_str(args, "job").unwrap_or("?")),
+        "clear_done" => "Cleared finished jobs".to_string(),
+        "add_comment" => format!("Commented on job {}", arg_str(args, "job").unwrap_or("?")),
+        "search_board" => "Searched the job board".to_string(),
+        "list_hands" => "Read the team".to_string(),
+        "get_settings" => "Read the spend cap".to_string(),
+        "list_incidents" => "Read recent incidents".to_string(),
+        "list_approvals" => "Read approval history".to_string(),
+        "retract_approval" => format!("Updated approval #{}", args.get("approval").and_then(|v| v.as_i64()).unwrap_or(0)),
+        "amend_incident" => format!("Amended incident #{}", args.get("incident").and_then(|v| v.as_i64()).unwrap_or(0)),
+        "read_rules" => "Read the handbook".to_string(),
+        "list_channel" => format!("Read #{}", arg_str(args, "channel").unwrap_or("channel")),
         "open_candidate" => format!(
             "Opened a {} candidate",
             arg_str(args, "title").or_else(|| arg_str(args, "position")).unwrap_or("?")
@@ -524,13 +822,20 @@ fn first_number_after(text: &str, marker: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+fn failure_reason(result: &str) -> String {
+    let clean = result.trim();
+    let clean = clean.strip_prefix("Error:").unwrap_or(clean).trim();
+    let short: String = clean.chars().take(140).collect();
+    if short.is_empty() { "no reason given".to_string() } else { short }
+}
+
 /// A short lowercase chip for the chat UI plus what it opens when clicked.
 pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction {
     if !ok {
         return ToolAction {
             kind: "note".to_string(),
             id: None,
-            label: format!("{} failed", name.replace('_', " ")),
+            label: format!("{} failed: {}", name.replace('_', " "), failure_reason(result)),
         };
     }
     match name {
@@ -564,6 +869,31 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                     Some(i) => format!("moved job #{i} to {status}"),
                     None => format!("moved a job to {status}"),
                 },
+            }
+        }
+        "edit_job" => {
+            let id = first_number_after(result, "Updated job #");
+            ToolAction {
+                kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
+                id,
+                label: id.map(|i| format!("edited job #{i}")).unwrap_or_else(|| "edited a job".to_string()),
+            }
+        }
+        "remove_job" => {
+            let id = first_number_after(result, "Archived job #");
+            ToolAction {
+                kind: "note".to_string(),
+                id: None,
+                label: id.map(|i| format!("archived job #{i}")).unwrap_or_else(|| "archived a job".to_string()),
+            }
+        }
+        "clear_done" => ToolAction { kind: "note".to_string(), id: None, label: "cleared finished jobs".to_string() },
+        "add_comment" => {
+            let id = first_number_after(result, "added to job #");
+            ToolAction {
+                kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
+                id,
+                label: id.map(|i| format!("commented on job #{i}")).unwrap_or_else(|| "commented on a job".to_string()),
             }
         }
         "assign_job" => {
@@ -628,9 +958,7 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
             }
         }
         "ask_candidate" => {
-            let id = args
-                .get("candidate")
-                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok())));
+            let id = arg_i64(args, "candidate");
             ToolAction {
                 kind: "note".to_string(),
                 id: None,
@@ -653,7 +981,26 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 label: id.map(|i| format!("reported incident #{i}")).unwrap_or_else(|| "reported an incident".to_string()),
             }
         }
+        "amend_incident" => {
+            let id = first_number_after(result, "Incident #");
+            ToolAction {
+                kind: "note".to_string(),
+                id: None,
+                label: id.map(|i| format!("amended incident #{i}")).unwrap_or_else(|| "amended an incident".to_string()),
+            }
+        }
+        "retract_approval" => {
+            let id = arg_i64(args, "approval").unwrap_or(0);
+            ToolAction { kind: "approval".to_string(), id: Some(id), label: format!("updated approval #{id}") }
+        }
         "list_board" => ToolAction { kind: "note".to_string(), id: None, label: "read the board".to_string() },
+        "search_board" => ToolAction { kind: "note".to_string(), id: None, label: "searched the board".to_string() },
+        "list_hands" => ToolAction { kind: "note".to_string(), id: None, label: "read the team".to_string() },
+        "get_settings" => ToolAction { kind: "note".to_string(), id: None, label: "read the spend cap".to_string() },
+        "list_incidents" => ToolAction { kind: "note".to_string(), id: None, label: "read recent incidents".to_string() },
+        "list_approvals" => ToolAction { kind: "note".to_string(), id: None, label: "read approval history".to_string() },
+        "read_rules" => ToolAction { kind: "note".to_string(), id: None, label: "read the handbook".to_string() },
+        "list_channel" => ToolAction { kind: "note".to_string(), id: None, label: "read a channel".to_string() },
         _ => ToolAction { kind: "note".to_string(), id: None, label: "used a tool".to_string() },
     }
 }

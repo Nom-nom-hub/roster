@@ -373,7 +373,7 @@ async fn chat_streams_reply_and_runs_tool_calls_against_a_real_http_endpoint() {
     // Both the user message and the streamed reply are saved.
     assert_eq!(state.messages.len(), 2);
     assert_eq!(state.messages[0].role, "user");
-    assert_eq!(state.messages[0].author, "Teck");
+    assert_eq!(state.messages[0].author, "the owner");
     assert_eq!(state.messages[1].role, "hand");
     assert_eq!(state.messages[1].content, "Done. I put it on the board.");
     assert_eq!(state.messages[1].channel, "general");

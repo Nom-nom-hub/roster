@@ -5,6 +5,7 @@ import type {
   ChatEvent,
   CompanyState,
   CustomRoleInput,
+  JobPatch,
   JobStatus,
   NewCompany,
   SettingsInput,
@@ -21,11 +22,16 @@ export interface RosterApi {
   loadState(): Promise<CompanyState>;
   hireHand(name: string, position: string, model: string, custom?: CustomRoleInput | null): Promise<CompanyState>;
   addJob(title: string, detail: string, ownerId: number): Promise<CompanyState>;
+  updateJob(jobId: number, patch: JobPatch): Promise<CompanyState>;
+  addJobComment(jobId: number, content: string): Promise<CompanyState>;
+  archiveJob(jobId: number, reason: string): Promise<CompanyState>;
+  clearDone(): Promise<CompanyState>;
   moveJob(jobId: number, status: JobStatus): Promise<CompanyState>;
   approveApproval(id: number): Promise<CompanyState>;
   editApproval(id: number, content: string): Promise<CompanyState>;
   editHireApproval(id: number, name?: string, position?: string): Promise<CompanyState>;
   discardApproval(id: number): Promise<CompanyState>;
+  deleteApproval(id: number): Promise<CompanyState>;
   addRule(text: string): Promise<CompanyState>;
   editRule(id: number, text: string): Promise<CompanyState>;
   deleteRule(id: number): Promise<CompanyState>;
@@ -50,15 +56,26 @@ const tauriApi: RosterApi = {
   loadState: () => invoke<CompanyState>('load_state'),
   hireHand: (name, position, model, custom) => invoke<CompanyState>('hire_hand', { name, position, model, custom: custom ?? null }),
   addJob: (title, detail, ownerId) => invoke<CompanyState>('add_job', { title, detail, ownerId }),
+  updateJob: (jobId, patch) => invoke<CompanyState>('update_job', { jobId, patch }),
+  addJobComment: (jobId, content) => invoke<CompanyState>('add_job_comment', { jobId, content }),
+  archiveJob: (jobId, reason) => invoke<CompanyState>('archive_job', { jobId, reason }),
+  clearDone: () => invoke<CompanyState>('clear_done'),
   moveJob: (jobId, status) => invoke<CompanyState>('move_job', { jobId, status }),
   approveApproval: (id) => invoke<CompanyState>('approve_approval', { id }),
   editApproval: (id, content) => invoke<CompanyState>('edit_approval', { id, content }),
   editHireApproval: (id, name, position) => invoke<CompanyState>('edit_hire_approval', { id, name: name ?? null, position: position ?? null }),
   discardApproval: (id) => invoke<CompanyState>('discard_approval', { id }),
+  deleteApproval: (id) => invoke<CompanyState>('delete_approval', { id }),
   addRule: (text) => invoke<CompanyState>('add_rule', { text }),
   editRule: (id, text) => invoke<CompanyState>('edit_rule', { id, text }),
   deleteRule: (id) => invoke<CompanyState>('delete_rule', { id }),
-  saveSettings: (input) => invoke<CompanyState>('save_settings', { input }),
+  saveSettings: async (input) => {
+    const next = await invoke<CompanyState>('save_settings', { input });
+    if (input.ownerName !== undefined) {
+      return invoke<CompanyState>('save_owner_name', { name: input.ownerName });
+    }
+    return next;
+  },
   testProvider: (input) => invoke<TestResult>('test_provider', { input }),
   checkUpdate: () => invoke<UpdateInfo>('check_update'),
   downloadUpdate: (url) => invoke<string>('download_update', { url }),

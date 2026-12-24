@@ -491,10 +491,10 @@ function MessageRow({
   if (isUser) {
     return (
       <article className="chat-msg chat-msg--user msg-in">
-        <HumanFace size={30} />
+        <HumanFace size={30} label={state.company.ownerName?.trim() || 'O'} />
         <div className="chat-msg__body">
           <div className="chat-msg__meta">
-            <strong>Teck</strong>
+            <strong>{state.company.ownerName?.trim() || 'the owner'}</strong>
             <span>You</span>
             {showTime ? <time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time> : null}
           </div>

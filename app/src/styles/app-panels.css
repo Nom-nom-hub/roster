@@ -833,3 +833,49 @@
     overflow: visible;
   }
 }
+
+/* ------------------------------------------------- v0.0.5 approval history */
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.history-row {
+  position: relative;
+  padding: 9px 10px;
+  border: 1px solid var(--mock-line);
+  border-radius: 12px;
+  background: var(--surface-3);
+}
+.history-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.history-row strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 580;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.history-row p {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.history-row__delete {
+  margin-top: 7px;
+}
+.incident-row__original {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-style: italic;
+}

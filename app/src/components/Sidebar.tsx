@@ -23,6 +23,7 @@ export function Sidebar({
   onSelectChannel: (channel: string) => void;
   onHire: () => void;
 }) {
+  const ownerName = state.company.ownerName?.trim() || 'the owner';
   const activeJobs = state.jobs.filter((j) => j.status === 'open' || j.status === 'doing').length;
   const pending = state.approvals.filter((a) => a.status === 'pending').length;
 
@@ -117,10 +118,10 @@ export function Sidebar({
       </button>
 
       <div className="rail-owner">
-        <HumanFace size={30} />
+        <HumanFace size={30} label={ownerName === 'the owner' ? 'O' : ownerName} />
         <span>
-          <strong>Teck</strong>
-          <small>Founder &amp; CEO · you</small>
+          <strong>{ownerName}</strong>
+          <small>Owner · you</small>
         </span>
       </div>
     </aside>
