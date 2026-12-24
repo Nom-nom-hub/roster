@@ -309,7 +309,7 @@ fn reset_machine(app: AppHandle, hand_id: i64) -> Result<core::CompanyState, Str
 #[tauri::command]
 fn set_machine_enabled(app: AppHandle, hand_id: i64, enabled: bool) -> Result<core::CompanyState, String> {
     if !enabled {
-        if let Ok(mut map) = app.state::<Runs>().0.lock() {
+        if let Ok(map) = app.state::<Runs>().0.lock() {
             for flag in map.values() {
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
             }

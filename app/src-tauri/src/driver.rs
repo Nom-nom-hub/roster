@@ -82,7 +82,6 @@ mod win {
     use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use webview2_com::ExecuteScriptCompletedHandler;
-    use webview2_com::Microsoft::Web::WebView2::Win32::*;
     use windows::core::HSTRING;
 
     const WINDOW_LABEL: &str = "hand-view";
@@ -362,7 +361,7 @@ function _contains(condition){
                             &HSTRING::from(r#"{"format":"jpeg","quality":60}"#),
                             &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
                                 move |_error, result| {
-                                    let raw = unsafe { result.to_string() }.unwrap_or_default();
+                                    let raw = unsafe { result.to_string() };
                                     let _ = sender.send(Ok(raw));
                                     Ok(())
                                 },
