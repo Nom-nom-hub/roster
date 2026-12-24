@@ -186,6 +186,153 @@ export interface AuditEntry {
   refId: string;
 }
 
+export type DealStage = 'new' | 'talking' | 'quoted' | 'won' | 'lost';
+export type TicketStatus = 'open' | 'waiting' | 'solved';
+export type InvoiceStatus = 'unpaid' | 'paid' | 'overdue';
+export type OrderStatus = 'planned' | 'ordered' | 'shipped' | 'received' | 'cancelled';
+
+export interface SalesContact {
+  id: number;
+  name: string;
+  company: string;
+  email: string;
+  phone: string;
+  lastContact: string;
+  nextFollowUp: string;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SalesDeal {
+  id: number;
+  title: string;
+  contactId: number;
+  contactName: string;
+  stage: DealStage;
+  value: number;
+  nextFollowUp: string;
+  quote: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SalesRecords {
+  contacts: SalesContact[];
+  deals: SalesDeal[];
+}
+
+export interface TicketNote {
+  id: number;
+  ticketId: number;
+  author: string;
+  handId: number | null;
+  content: string;
+  createdAt: number;
+}
+
+export interface SupportTicket {
+  id: number;
+  subject: string;
+  requester: string;
+  openedDate: string;
+  status: TicketStatus;
+  escalated: boolean;
+  escalationApprovalId: number | null;
+  notes: TicketNote[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SupportRefund {
+  id: number;
+  ticketId: number;
+  amount: number;
+  note: string;
+  actor: string;
+  handId: number | null;
+  createdAt: number;
+}
+
+export interface SupportRecords {
+  tickets: SupportTicket[];
+  refunds: SupportRefund[];
+}
+
+export interface SpendEntry {
+  id: number;
+  vendor: string;
+  amount: number;
+  date: string;
+  category: string;
+  note: string;
+  actor: string;
+  handId: number | null;
+  createdAt: number;
+}
+
+export interface Invoice {
+  id: number;
+  number: string;
+  client: string;
+  amount: number;
+  status: InvoiceStatus;
+  dueDate: string;
+  actor: string;
+  handId: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FinanceRecords {
+  spend: SpendEntry[];
+  invoices: Invoice[];
+}
+
+export interface Supplier {
+  id: number;
+  name: string;
+  contact: string;
+  terms: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OpsOrder {
+  id: number;
+  supplier: string;
+  item: string;
+  expectedDate: string;
+  status: OrderStatus;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OpsSchedule {
+  id: number;
+  title: string;
+  date: string;
+  time: string;
+  owner: string;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OpsBlocker {
+  line: string;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export interface OpsRecords {
+  suppliers: Supplier[];
+  orders: OpsOrder[];
+  schedules: OpsSchedule[];
+  blocker: OpsBlocker;
+}
+
 export interface LogEntry {
   id: number;
   at: number;
@@ -247,6 +394,10 @@ export interface CompanyState {
   archivedJobs: Job[];
   notifications: Notification[];
   audit: AuditEntry[];
+  sales?: SalesRecords;
+  support?: SupportRecords;
+  finance?: FinanceRecords;
+  ops?: OpsRecords;
 }
 
 export interface NewCompany {

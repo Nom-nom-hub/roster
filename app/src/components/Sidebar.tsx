@@ -12,6 +12,7 @@ export function Sidebar({
   newHandId,
   onChat,
   onBoard,
+  onRecords,
   onAudit,
   onSelectChannel,
   onHire,
@@ -19,12 +20,13 @@ export function Sidebar({
   notify,
 }: {
   state: CompanyState;
-  view: 'chat' | 'board' | 'audit';
+  view: 'chat' | 'board' | 'audit' | 'records';
   channel: string;
   drafts: Draft[];
   newHandId: number | null;
   onChat: () => void;
   onBoard: () => void;
+  onRecords: () => void;
   onAudit: () => void;
   onSelectChannel: (channel: string) => void;
   onHire: () => void;
@@ -34,6 +36,16 @@ export function Sidebar({
   const ownerName = state.company.ownerName?.trim() || 'the owner';
   const activeJobs = state.jobs.filter((j) => !j.archived && (j.status === 'open' || j.status === 'doing' || j.status === 'waiting')).length;
   const pending = state.approvals.filter((a) => a.status === 'pending').length;
+  const recordCount =
+    (state.sales?.contacts.length ?? 0) +
+    (state.sales?.deals.length ?? 0) +
+    (state.support?.tickets.length ?? 0) +
+    (state.support?.refunds.length ?? 0) +
+    (state.finance?.spend.length ?? 0) +
+    (state.finance?.invoices.length ?? 0) +
+    (state.ops?.suppliers.length ?? 0) +
+    (state.ops?.orders.length ?? 0) +
+    (state.ops?.schedules.length ?? 0);
 
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
@@ -156,6 +168,11 @@ export function Sidebar({
           <Icon name="board" size={16} />
           <span>Job board</span>
           {activeJobs > 0 ? <i className="nav-badge">{activeJobs}</i> : null}
+        </button>
+        <button type="button" className={`rail-nav__item ${view === 'records' ? 'is-active' : ''}`} onClick={onRecords} aria-current={view === 'records' ? 'page' : undefined}>
+          <Icon name="folder" size={16} />
+          <span>Records</span>
+          {recordCount > 0 ? <i className="nav-badge">{recordCount}</i> : null}
         </button>
         <button type="button" className={`rail-nav__item ${view === 'audit' ? 'is-active' : ''}`} onClick={onAudit} aria-current={view === 'audit' ? 'page' : undefined}>
           <Icon name="shield" size={16} />

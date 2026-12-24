@@ -10,7 +10,25 @@ const KIND_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'job', label: 'Jobs' },
   { id: 'rule', label: 'Rules' },
   { id: 'channel', label: 'Channels' },
+  { id: 'record', label: 'Records' },
 ];
+
+const RECORD_REF_LABEL: Record<string, string> = {
+  contact: 'Contact',
+  deal: 'Deal',
+  ticket: 'Ticket',
+  refund: 'Refund',
+  spend: 'Spend',
+  invoice: 'Invoice',
+  supplier: 'Supplier',
+  order: 'Order',
+  schedule: 'Schedule',
+  blocker: 'Blocker',
+};
+
+export function isRecordRefKind(refKind: string): boolean {
+  return Object.prototype.hasOwnProperty.call(RECORD_REF_LABEL, refKind);
+}
 
 function refLabel(entry: AuditEntry): string {
   switch (entry.refKind) {
@@ -24,8 +42,13 @@ function refLabel(entry: AuditEntry): string {
       return `Rule #${entry.refId}`;
     case 'channel':
       return `Channel #${entry.refId}`;
-    default:
+    default: {
+      if (isRecordRefKind(entry.refKind)) {
+        const label = RECORD_REF_LABEL[entry.refKind];
+        return entry.refId ? `${label} #${entry.refId}` : label;
+      }
       return entry.refKind ? `${entry.refKind} ${entry.refId}` : '';
+    }
   }
 }
 
@@ -60,7 +83,7 @@ export function Audit({ state, onOpenRef }: { state: CompanyState; onOpenRef: (e
         <div>
           <h1>Audit</h1>
           <p className="audit-sub">
-            Read only. Every card, hand message, job, rule and channel action, newest first. Pick a row to open the item.
+            Read only. Every card, hand message, job, rule, channel and record action, newest first. Pick a row to open the item.
           </p>
         </div>
         <div className="audit-filters" role="search" aria-label="Filter the audit trail">
@@ -160,6 +183,8 @@ function kindLabel(kind: string): string {
       return 'Rule';
     case 'channel':
       return 'Channel';
+    case 'record':
+      return 'Record';
     default:
       return kind;
   }

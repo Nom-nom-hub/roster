@@ -29,8 +29,15 @@ pub fn neutralize_owner_text(text: &str) -> String {
 
 /// The live tool list for any hand. It comes from the build, never from a
 /// stored per-hand list, so new tools reach hands hired on older versions.
-pub fn effective_tools(_position: &str) -> Vec<String> {
-    ALL_TOOLS.iter().map(|t| t.to_string()).collect()
+pub fn effective_tools(position: &str) -> Vec<String> {
+    ALL_TOOLS
+        .iter()
+        .filter(|tool| match crate::positions::record_tool_role(tool) {
+            Some(role) => position == role,
+            None => true,
+        })
+        .map(|t| t.to_string())
+        .collect()
 }
 
 pub fn now_ms() -> i64 {
@@ -270,10 +277,23 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
                 .map_err(|e| format!("Could not add the incident column {name}: {e}"))?;
         }
     }
-    // Every existing hand gets the full current tool set from this build.
-    let tools_json = serde_json::to_string(&effective_tools("")).unwrap_or_else(|_| "[]".to_string());
-    conn.execute("UPDATE hands SET tools = ?1", params![tools_json])
-        .map_err(|e| format!("Could not refresh the hand tools: {e}"))?;
+    // Every existing hand gets the current live tool set for its own position
+    // from this build, including only its own role's record tools.
+    let old_hands: Vec<(i64, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT id, position FROM hands")
+            .map_err(|e| format!("Could not read the hands: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format!("Could not read the hands: {e}"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| format!("Could not read the hands: {e}"))?
+    };
+    for (hand_id, position) in old_hands {
+        let tools_json = serde_json::to_string(&effective_tools(&position)).unwrap_or_else(|_| "[]".to_string());
+        conn.execute("UPDATE hands SET tools = ?1 WHERE id = ?2", params![tools_json, hand_id])
+            .map_err(|e| format!("Could not refresh the hand tools: {e}"))?;
+    }
     // Strip stray quote-bracket characters that old job details carry.
     conn.execute("UPDATE jobs SET detail = replace(detail, '\">', '') WHERE detail LIKE '%\">%'", [])
         .map_err(|e| format!("Could not clean the job details: {e}"))?;
@@ -317,6 +337,7 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
             }
         }
     }
+    crate::records::ensure_tables(conn)?;
     Ok(())
 }
 
@@ -492,7 +513,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         );
         "#,
     )
-    .map_err(|e| format!("Could not create the company tables: {e}"))
+    .map_err(|e| format!("Could not create the company tables: {e}"))?;
+    crate::records::ensure_tables(conn)
 }
 
 fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
@@ -1093,6 +1115,10 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
         archived_jobs: list_archived_jobs(conn)?,
         notifications: list_notifications(conn)?,
         audit: list_audit(conn)?,
+        sales: crate::records::list_sales_records(conn)?,
+        support: crate::records::list_support_records(conn)?,
+        finance: crate::records::list_finance_records(conn)?,
+        ops: crate::records::list_ops_records(conn)?,
     })
 }
 

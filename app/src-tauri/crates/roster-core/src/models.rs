@@ -424,6 +424,242 @@ pub struct CompanyState {
     pub notifications: Vec<Notification>,
     #[serde(default)]
     pub audit: Vec<AuditEntry>,
+    #[serde(default)]
+    pub sales: SalesRecords,
+    #[serde(default)]
+    pub support: SupportRecords,
+    #[serde(default)]
+    pub finance: FinanceRecords,
+    #[serde(default)]
+    pub ops: OpsRecords,
+}
+
+/* ----------------------------------------------------- role work records */
+
+pub const DEAL_STAGES: [&str; 5] = ["new", "talking", "quoted", "won", "lost"];
+pub const TICKET_STATUSES: [&str; 3] = ["open", "waiting", "solved"];
+pub const INVOICE_STATUSES: [&str; 3] = ["unpaid", "paid", "overdue"];
+pub const ORDER_STATUSES: [&str; 5] = ["planned", "ordered", "shipped", "received", "cancelled"];
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SalesContact {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    /// Last contact date as YYYY-MM-DD, or empty.
+    #[serde(default)]
+    pub last_contact: String,
+    /// Next follow-up date as YYYY-MM-DD, or empty.
+    #[serde(default)]
+    pub next_follow_up: String,
+    #[serde(default)]
+    pub notes: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SalesDeal {
+    pub id: i64,
+    pub title: String,
+    pub contact_id: i64,
+    #[serde(default)]
+    pub contact_name: String,
+    /// new, talking, quoted, won or lost.
+    pub stage: String,
+    pub value: f64,
+    /// Next follow-up date as YYYY-MM-DD, or empty.
+    #[serde(default)]
+    pub next_follow_up: String,
+    /// The quote text for this deal, or empty when no quote was made yet.
+    #[serde(default)]
+    pub quote: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SalesRecords {
+    #[serde(default)]
+    pub contacts: Vec<SalesContact>,
+    #[serde(default)]
+    pub deals: Vec<SalesDeal>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TicketNote {
+    pub id: i64,
+    pub ticket_id: i64,
+    pub author: String,
+    pub hand_id: Option<i64>,
+    pub content: String,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportTicket {
+    pub id: i64,
+    pub subject: String,
+    pub requester: String,
+    /// Opened date as YYYY-MM-DD.
+    #[serde(default)]
+    pub opened_date: String,
+    /// open, waiting or solved.
+    pub status: String,
+    #[serde(default)]
+    pub escalated: bool,
+    #[serde(default)]
+    pub escalation_approval_id: Option<i64>,
+    #[serde(default)]
+    pub notes: Vec<TicketNote>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportRefund {
+    pub id: i64,
+    pub ticket_id: i64,
+    pub amount: f64,
+    #[serde(default)]
+    pub note: String,
+    pub actor: String,
+    pub hand_id: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportRecords {
+    #[serde(default)]
+    pub tickets: Vec<SupportTicket>,
+    #[serde(default)]
+    pub refunds: Vec<SupportRefund>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendEntry {
+    pub id: i64,
+    pub vendor: String,
+    pub amount: f64,
+    /// Date as YYYY-MM-DD.
+    pub date: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub note: String,
+    pub actor: String,
+    pub hand_id: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Invoice {
+    pub id: i64,
+    pub number: String,
+    pub client: String,
+    pub amount: f64,
+    /// unpaid, paid or overdue.
+    pub status: String,
+    #[serde(default)]
+    pub due_date: String,
+    pub actor: String,
+    pub hand_id: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FinanceRecords {
+    #[serde(default)]
+    pub spend: Vec<SpendEntry>,
+    #[serde(default)]
+    pub invoices: Vec<Invoice>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Supplier {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub contact: String,
+    #[serde(default)]
+    pub terms: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsOrder {
+    pub id: i64,
+    pub supplier: String,
+    pub item: String,
+    #[serde(default)]
+    pub expected_date: String,
+    /// planned, ordered, shipped, received or cancelled.
+    pub status: String,
+    #[serde(default)]
+    pub note: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsSchedule {
+    pub id: i64,
+    pub title: String,
+    /// Date as YYYY-MM-DD.
+    pub date: String,
+    #[serde(default)]
+    pub time: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub note: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsBlocker {
+    /// One line of what is blocking. Empty means nothing is blocked.
+    #[serde(default)]
+    pub line: String,
+    #[serde(default)]
+    pub updated_at: i64,
+    #[serde(default)]
+    pub updated_by: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsRecords {
+    #[serde(default)]
+    pub suppliers: Vec<Supplier>,
+    #[serde(default)]
+    pub orders: Vec<OpsOrder>,
+    #[serde(default)]
+    pub schedules: Vec<OpsSchedule>,
+    #[serde(default)]
+    pub blocker: OpsBlocker,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

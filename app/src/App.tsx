@@ -8,6 +8,7 @@ import { Chat, type ActiveRequest } from './components/Chat';
 import { Board } from './components/Board';
 import { SidePanel } from './components/SidePanel';
 import { Audit } from './components/Audit';
+import { Records, recordsTabForRefKind, type RecordsFocus } from './components/Records';
 import { HireModal } from './components/HireModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
@@ -23,7 +24,8 @@ export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [state, setState] = useState<CompanyState | null>(null);
-  const [view, setView] = useState<'chat' | 'board' | 'audit'>('chat');
+  const [view, setView] = useState<'chat' | 'board' | 'audit' | 'records'>('chat');
+  const [recordsFocus, setRecordsFocus] = useState<RecordsFocus | null>(null);
   const [channel, setChannel] = useState('general');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [errors, setErrors] = useState<ChatError[]>([]);
@@ -246,10 +248,17 @@ export default function App() {
         setChannel(exists ? entry.refId : 'general');
         break;
       }
-      default:
-        // A rule opens in the side panel handbook next to chat.
-        setView('chat');
+      default: {
+        const tab = recordsTabForRefKind(entry.refKind);
+        if (tab) {
+          setRecordsFocus({ tab, refKind: entry.refKind, refId: entry.refId });
+          setView('records');
+        } else {
+          // A rule opens in the side panel handbook next to chat.
+          setView('chat');
+        }
         break;
+      }
     }
   };
 
@@ -263,7 +272,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.7'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.8'}`;
     }
   })();
 
@@ -357,6 +366,7 @@ export default function App() {
           newHandId={newHandId}
           onChat={() => setView('chat')}
           onBoard={() => setView('board')}
+          onRecords={() => setView('records')}
           onAudit={() => setView('audit')}
           onSelectChannel={(next) => {
             setView('chat');
@@ -395,8 +405,20 @@ export default function App() {
             notify={notify}
             focusJobId={focusJobId}
           />
-        ) : (
+        ) : view === 'audit' ? (
           <Audit state={state} onOpenRef={openAuditRef} />
+        ) : (
+          <Records
+            state={state}
+            focus={recordsFocus}
+            onOpenCard={(approvalId) => {
+              setView('chat');
+              window.setTimeout(() => {
+                setFocusApprovalId(null);
+                setFocusApprovalId(approvalId);
+              }, 0);
+            }}
+          />
         )}
 
         <SidePanel

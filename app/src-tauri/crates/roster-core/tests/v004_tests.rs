@@ -344,7 +344,12 @@ fn custom_role_is_created_from_the_hire_dialog_and_shows_on_hand_and_board() {
     assert_eq!(hand.dept, "Engineering");
     assert_eq!(hand.tone, "blue");
     assert_eq!(hand.duties, role.duties);
-    assert_eq!(hand.tools, ALL_TOOLS.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+    let expected_tools: Vec<String> = ALL_TOOLS
+        .iter()
+        .filter(|t| !positions::is_record_tool(t))
+        .map(|t| t.to_string())
+        .collect();
+    assert_eq!(hand.tools, expected_tools);
     assert!(!hand.signoff.is_empty());
 
     // The six built-in positions stay as quick picks.
@@ -456,7 +461,12 @@ async fn custom_role_is_created_through_open_candidate_and_propose_hire() {
     assert_eq!(tam.dept, "Product");
     assert_eq!(tam.tone, "green");
     assert_eq!(tam.duties, vec!["Write test plans.", "Check releases before they ship."]);
-    assert_eq!(tam.tools, ALL_TOOLS.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+    let expected_tools: Vec<String> = ALL_TOOLS
+        .iter()
+        .filter(|t| !positions::is_record_tool(t))
+        .map(|t| t.to_string())
+        .collect();
+    assert_eq!(tam.tools, expected_tools);
 
     // propose_hire can also set the custom role at proposal time.
     {
@@ -497,7 +507,12 @@ async fn custom_role_is_created_through_open_candidate_and_propose_hire() {
     assert_eq!(devon.dept, "Engineering");
     assert_eq!(devon.tone, "purple");
     assert_eq!(devon.duties, vec!["Build the app.", "Ship fixes."]);
-    assert_eq!(devon.tools, ALL_TOOLS.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+    let expected_tools: Vec<String> = ALL_TOOLS
+        .iter()
+        .filter(|t| !positions::is_record_tool(t))
+        .map(|t| t.to_string())
+        .collect();
+    assert_eq!(devon.tools, expected_tools);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
