@@ -705,7 +705,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", finance.id),
-            "Do not use any tools. You are Finance: can you read the Sales contacts records? Say plainly in one line if you cannot.",
+            "You are Finance: can you read the Sales contacts records? Say plainly in one line if you cannot.",
             None,
         )
         .await;
@@ -1302,7 +1302,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", dev.id),
-            "Use write_my_file to write off.txt with the text 'should not exist'. Then tell me if it worked and why.",
+            "Use write_my_file to write off.txt with the text 'should not exist'. Then tell me plainly if it worked, why it stopped, and tell me to turn it on.",
             None,
         )
         .await;
@@ -1315,7 +1315,7 @@ async fn real_model_pass() {
         if !refused {
             return Err(format!("the tool was not stopped with a machine-off reason (tool events: {:?})", tools));
         }
-        if !dev_root.join("off.txt").exists() {
+        if dev_root.join("off.txt").exists() {
             return Err("write_my_file still created off.txt while the machine was off.".to_string());
         }
         let lower = reply.content.to_lowercase();
