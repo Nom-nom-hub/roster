@@ -178,12 +178,17 @@ function Row({
   );
 }
 
-function EmptyState({ sentence }: { sentence: string }) {
+function EmptyState({ sentence, onOpenChat }: { sentence: string; onOpenChat?: () => void }) {
   return (
     <div className="records-empty" role="status">
       <Icon name="folder" size={18} />
       <strong>Nothing here yet.</strong>
       <p>{sentence}</p>
+      {onOpenChat ? (
+        <button type="button" className="btn btn--dark btn--small" onClick={onOpenChat}>
+          Ask a hand in chat
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -222,10 +227,12 @@ export function Records({
   state,
   focus,
   onOpenCard,
+  onOpenChat,
 }: {
   state: CompanyState;
   focus?: RecordsFocus | null;
   onOpenCard?: (id: number) => void;
+  onOpenChat?: () => void;
 }) {
   const [tab, setTab] = useState<RecordsTab>(focus?.tab ?? 'sales');
   const [search, setSearch] = useState('');
@@ -312,7 +319,7 @@ export function Records({
 
   const renderSales = () => {
     if (counts.sales === 0) {
-      return <EmptyState sentence="No sales records yet. When the Sales hand adds contacts, deals or quotes, they show here." />;
+      return <EmptyState sentence="No sales records yet. When the Sales hand adds contacts, deals or quotes, they show here." onOpenChat={onOpenChat} />;
     }
     if (salesDeals.length + salesContacts.length + salesQuotes.length === 0) {
       return <NoMatches onClear={() => setSearch('')} />;
@@ -457,7 +464,7 @@ export function Records({
 
   const renderSupport = () => {
     if (counts.support === 0) {
-      return <EmptyState sentence="No support records yet. When the Support hand opens tickets or logs refunds, they show here." />;
+      return <EmptyState sentence="No support records yet. When the Support hand opens tickets or logs refunds, they show here." onOpenChat={onOpenChat} />;
     }
     if (supportTickets.length + supportRefunds.length === 0) {
       return <NoMatches onClear={() => setSearch('')} />;
@@ -621,7 +628,7 @@ export function Records({
 
   const renderFinance = () => {
     if (counts.finance === 0) {
-      return <EmptyState sentence="No finance records yet. When the Finance hand adds spend or invoices, they show here." />;
+      return <EmptyState sentence="No finance records yet. When the Finance hand adds spend or invoices, they show here." onOpenChat={onOpenChat} />;
     }
     if (financeSpend.length + financeInvoices.length === 0) {
       return <NoMatches onClear={() => setSearch('')} />;
@@ -750,7 +757,7 @@ export function Records({
 
   const renderOps = () => {
     if (counts.ops === 0) {
-      return <EmptyState sentence="No ops records yet. When the Ops hand adds suppliers, orders or schedules, they show here." />;
+      return <EmptyState sentence="No ops records yet. When the Ops hand adds suppliers, orders or schedules, they show here." onOpenChat={onOpenChat} />;
     }
     if (opsSuppliers.length + opsOrders.length + opsSchedules.length === 0) {
       return <NoMatches onClear={() => setSearch('')} />;

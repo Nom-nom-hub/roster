@@ -272,11 +272,13 @@ export function createPreviewApi(): RosterApi {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.8',
+        version: '0.0.9',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
         pointerError: null,
+        fatalError: null,
+        dataFolder: null,
       };
     },
     async defaultCompanyDir(name: string) {
@@ -813,7 +815,9 @@ export function createPreviewApi(): RosterApi {
       const state = require();
       if (!input.baseUrl.trim().startsWith('http')) throw new Error('The base URL must start with http:// or https://.');
       if (!input.model.trim()) throw new Error('Enter a model name.');
-      if (!(input.spendCapUsd > 0)) throw new Error('The spend cap must be more than $0.');
+      if (!(input.spendCapUsd > 0) || !Number.isFinite(input.spendCapUsd)) throw new Error('The spend cap must be more than $0.');
+      if (!(input.priceInPerMtok >= 0) || !Number.isFinite(input.priceInPerMtok)) throw new Error('The input price cannot be negative.');
+      if (!(input.priceOutPerMtok >= 0) || !Number.isFinite(input.priceOutPerMtok)) throw new Error('The output price cannot be negative.');
       return commit({ ...state, company: { ...state.company, ownerName: (input.ownerName ?? state.company.ownerName ?? '').trim() }, settings: { ...state.settings, ...input, baseUrl: input.baseUrl.trim().replace(/\/+$/, ''), apiKey: input.apiKey.trim() } });
     },
     async testProvider(): Promise<TestResult> {
@@ -826,7 +830,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.8';
+      const current = '0.0.9';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -887,6 +891,10 @@ export function createPreviewApi(): RosterApi {
     },
     async openExternal(url: string) {
       window.open(url, '_blank', 'noopener,noreferrer');
+    },
+    async openDataFolder() {
+      const state = require();
+      return state.company.folder;
     },
     async sendMessage(requestId: string, channel: string, text: string, _recipients?: number[]) {
       const state = require();

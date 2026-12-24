@@ -69,11 +69,15 @@ export function UpdateModal({
       <div className="update-modal">
         {notes ? (
           <div className="update-notes">
-            <span className="field__label">What changed in v{version}</span>
+            <span className="field__label">
+              What changed since v{update.currentVersion} (installed) · new version v{version}
+            </span>
             <pre className="update-notes__body">{notes}</pre>
           </div>
         ) : (
-          <p className="update-modal__plain">The release notes for v{version} are on the release page.</p>
+          <p className="update-modal__plain">
+            The release notes for the versions after v{update.currentVersion} are on the release page.
+          </p>
         )}
 
         {isPortable ? (

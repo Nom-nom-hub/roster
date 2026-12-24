@@ -44,12 +44,29 @@ cargo test --manifest-path src-tauri/Cargo.toml -p roster-core
 
 The Rust tests cover company creation, hiring hands, board moves, the approval gate and log, handbook rules and incidents, channel routing, settings and spend, the SSE parser, the OpenAI-compatible adapter against a local HTTP server (streaming, tool calls, error mapping, cancel) and a full chat turn with a real tool call.
 
+## First run
+
+1. Install Roster (NSIS `.exe` or MSI) or run the dev build above.
+2. **Unsigned-app warning:** the Windows installers are not code-signed, so Windows SmartScreen can show "Windows protected your PC". Choose **More info → Run anyway** to continue. The source is in this repository, and the CI workflow builds the same installers.
+3. Answer the four setup questions. Roster creates a company folder (default `Documents\Roster\<company>`) with `roster.db` inside it. You own that folder.
+4. Open **Settings**, add a model provider (base URL, model, API key) and press **Test connection**.
+5. **Hire a hand**, pick a position and a name, then talk to it in `# general` or its direct chat.
+
+## Set a model key
+
+1. Click **Settings** in the top bar.
+2. Enter the **Provider base URL** (for example `https://api.openai.com/v1` for OpenAI, or `http://localhost:11434/v1` for Ollama).
+3. Enter the **Model** name (for example `gpt-4o-mini`), then paste your **API key**. A local endpoint does not need a key.
+4. Set the **Spend cap (USD)** and the token prices for your provider. Roster stops the team at the cap.
+5. Press **Test connection**, then **Save settings**. You see a short confirmation toast. Every field is saved in `roster.db` and survives a restart and an app update.
+
 ## Where the company lives
 
 - The setup screen asks three questions: what the company does, what you want off your plate, and the company name. It then creates a folder (default `Documents\Roster\<company>`) and `roster.db` inside it.
 - The app remembers the last company folder in its app config folder (`company.json`). If the folder is gone at startup, Roster says so and offers setup again.
 - Everything lives in `roster.db`: hands, messages, jobs, approvals, the sign-off log, handbook rules, incidents, settings and the API key. Nothing is uploaded anywhere except the model calls you configure, which go straight from your computer to that provider.
-- The header shows an update check at startup. It asks GitHub Releases for the latest tag.
+- The header shows an update check at startup and every six hours. It asks GitHub Releases for the latest release. When a newer version exists, the chip opens a dialog that lists what changed since the installed version, combines the notes of every release in between, and downloads and installs the Windows setup file.
+- Data safety: the data file is `roster.db` inside your company folder, outside the app install folder, so it survives an app update and a restart. At startup Roster opens the database, runs a quick integrity check and checks the schema version. Older schemas migrate in place. If the file is damaged or newer than this app, Roster shows a plain error screen with an **Open data folder** button and a **Retry** button instead of crashing.
 
 ## Behaviour notes
 

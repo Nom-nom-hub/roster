@@ -18,6 +18,8 @@ struct Bootstrap {
     positions: Vec<core::PositionView>,
     default_dir: Option<String>,
     pointer_error: Option<String>,
+    fatal_error: Option<String>,
+    data_folder: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -93,12 +95,18 @@ fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
     let default_dir = default_company_dir(&app, "").ok();
     let mut state = None;
     let mut pointer_error = None;
+    let mut fatal_error = None;
+    let mut data_folder = None;
     match company_dir(&app) {
         Ok(folder) => {
             if folder.join(core::db::DB_FILE).exists() {
-                match core::load_state(&folder) {
-                    Ok(loaded) => state = Some(loaded),
-                    Err(error) => pointer_error = Some(error),
+                data_folder = Some(folder.to_string_lossy().to_string());
+                match core::check_database(&folder) {
+                    Ok(()) => match core::load_state(&folder) {
+                        Ok(loaded) => state = Some(loaded),
+                        Err(error) => fatal_error = Some(error),
+                    },
+                    Err(error) => fatal_error = Some(error),
                 }
             } else {
                 pointer_error = Some(format!(
@@ -115,12 +123,47 @@ fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         positions,
         default_dir,
         pointer_error,
+        fatal_error,
+        data_folder,
     })
 }
 
 #[tauri::command]
 fn default_company_dir_for(app: AppHandle, name: String) -> Result<String, String> {
     default_company_dir(&app, &name)
+}
+
+/// Open the company data folder in the system file manager. When no company is
+/// remembered yet, open the app config folder instead so the button still works.
+#[tauri::command]
+fn open_data_folder(app: AppHandle) -> Result<String, String> {
+    let folder = match company_dir(&app) {
+        Ok(folder) => folder,
+        Err(_) => config_dir(&app)?,
+    };
+    let shown = folder.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&folder)
+            .spawn()
+            .map_err(|e| format!("Could not open the data folder: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&folder)
+            .spawn()
+            .map_err(|e| format!("Could not open the data folder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&folder)
+            .spawn()
+            .map_err(|e| format!("Could not open the data folder: {e}"))?;
+    }
+    Ok(shown)
 }
 
 #[tauri::command]
@@ -441,6 +484,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             default_company_dir_for,
+            open_data_folder,
             create_company,
             load_state,
             hire_hand,

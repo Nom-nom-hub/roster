@@ -145,7 +145,21 @@ export function Sidebar({
   };
 
   return (
-    <aside className="rail" aria-label="Company navigation">
+    <aside
+      className="rail"
+      aria-label="Company navigation"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        if (adding || renamingId !== null) {
+          event.stopPropagation();
+          setAdding(false);
+          setNewName('');
+          setRenamingId(null);
+          setRenameText('');
+          setError(null);
+        }
+      }}
+    >
       <div className="workspace-switch">
         <span className="workspace-switch__mark" aria-hidden="true">
           {initial(state.company.name)}
@@ -204,6 +218,14 @@ export function Sidebar({
             aria-label="New channel name"
             maxLength={40}
             autoFocus
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setAdding(false);
+                setNewName('');
+                setError(null);
+              }
+            }}
           />
           <button type="submit" className="btn btn--dark btn--small" disabled={busy || !newName.trim()}>
             {busy ? '…' : 'Add'}
@@ -240,6 +262,13 @@ export function Sidebar({
                     aria-label={`New name for ${c.name}`}
                     maxLength={40}
                     autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setRenamingId(null);
+                        setRenameText('');
+                      }
+                    }}
                   />
                   <button type="submit" className="btn btn--dark btn--small" disabled={busy || !renameText.trim()}>Save</button>
                   <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={() => { setRenamingId(null); setRenameText(''); }}>Cancel</button>

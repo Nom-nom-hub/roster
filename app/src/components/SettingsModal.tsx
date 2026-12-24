@@ -66,9 +66,29 @@ export function SettingsModal({
     }
   };
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
+  const validate = (): string | null => {
+    const url = baseUrl.trim();
+    if (!url) return 'Enter the model provider base URL.';
+    if (!/^https?:\/\//i.test(url)) return 'The base URL must start with http:// or https://.';
+    if (!model.trim()) return 'Enter a model name.';
+    const capNum = Number(cap);
+    if (cap.trim() === '' || !Number.isFinite(capNum) || capNum <= 0) return 'The spend cap must be more than $0.';
+    const inNum = Number(priceIn);
+    if (priceIn.trim() === '' || !Number.isFinite(inNum) || inNum < 0) return 'The input price cannot be negative.';
+    const outNum = Number(priceOut);
+    if (priceOut.trim() === '' || !Number.isFinite(outNum) || outNum < 0) return 'The output price cannot be negative.';
+    if (ownerName.trim().length > 60) return 'Keep your name to 60 characters or fewer.';
+    return null;
+  };
+
+  const save = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (busy) return;
+    const problem = validate();
+    if (problem) {
+      setError(problem);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -200,9 +220,14 @@ export function SettingsModal({
           </p>
         ) : null}
         {error ? (
-          <p className="form-note form-note--error" role="alert">
-            <Icon name="alert" size={14} /> {error}
-          </p>
+          <div className="settings__error">
+            <p className="form-note form-note--error" role="alert">
+              <Icon name="alert" size={14} /> {error}
+            </p>
+            <button type="button" className="btn btn--light btn--small" onClick={() => void save()} disabled={busy}>
+              Retry
+            </button>
+          </div>
         ) : null}
 
         <div className="modal__actions modal__actions--split">

@@ -435,6 +435,8 @@ export interface Bootstrap {
   positions: PositionView[];
   defaultDir: string | null;
   pointerError: string | null;
+  fatalError?: string | null;
+  dataFolder?: string | null;
 }
 
 export type ChatEvent =
@@ -462,4 +464,5 @@ export interface ChatError {
   channel: string;
   message: string;
   at: number;
+  text?: string;
 }

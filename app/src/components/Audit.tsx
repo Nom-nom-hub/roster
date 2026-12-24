@@ -61,7 +61,7 @@ function actionLabel(action: string): string {
  * every hand message that posted, every job, rule and channel action, newest
  * first. There is nothing to edit here on purpose.
  */
-export function Audit({ state, onOpenRef }: { state: CompanyState; onOpenRef: (entry: AuditEntry) => void }) {
+export function Audit({ state, onOpenRef, onOpenChat }: { state: CompanyState; onOpenRef: (entry: AuditEntry) => void; onOpenChat?: () => void }) {
   const [handFilter, setHandFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
   const ownerName = state.company.ownerName?.trim() || 'the owner';
@@ -128,12 +128,28 @@ export function Audit({ state, onOpenRef }: { state: CompanyState; onOpenRef: (e
       {rows.length === 0 ? (
         <div className="audit-empty">
           <Icon name="shield" size={18} />
-          <strong>No audit rows match.</strong>
+          <strong>{state.audit && state.audit.length > 0 ? 'No audit rows match.' : 'The audit trail is empty.'}</strong>
           <p>
             {state.audit && state.audit.length > 0
               ? 'Try another hand or kind filter.'
               : 'Cards, hand messages, jobs, rules and channels appear here as they happen.'}
           </p>
+          {state.audit && state.audit.length > 0 ? (
+            <button
+              type="button"
+              className="btn btn--light btn--small"
+              onClick={() => {
+                setHandFilter('all');
+                setKindFilter('all');
+              }}
+            >
+              Clear filters
+            </button>
+          ) : onOpenChat ? (
+            <button type="button" className="btn btn--dark btn--small" onClick={onOpenChat}>
+              Open chat
+            </button>
+          ) : null}
         </div>
       ) : (
         <ul className="audit-list">

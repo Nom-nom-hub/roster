@@ -879,3 +879,29 @@
   color: var(--muted);
   font-style: italic;
 }
+
+/* v0.0.9: empty-approval action sits under the sentence, not beside it */
+.approval-empty {
+  flex-wrap: wrap;
+}
+.approval-empty .side-empty__action {
+  flex-basis: 100%;
+  margin-left: 22px;
+  margin-top: 2px;
+}
+
+.approval-empty {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 4px;
+  align-items: start;
+}
+.approval-empty > span {
+  min-width: 0;
+}
+.approval-empty .side-empty__action {
+  grid-column: 2;
+  justify-self: start;
+  margin: 0;
+}

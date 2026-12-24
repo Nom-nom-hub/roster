@@ -41,8 +41,8 @@ export function HireModal({
     setError(null);
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (busy) return;
     if (!isCustom && !selected) {
       setError('Pick a position first.');
@@ -306,9 +306,14 @@ export function HireModal({
         </div>
 
         {error ? (
-          <p className="form-note form-note--error" role="alert">
-            <Icon name="alert" size={14} /> {error}
-          </p>
+          <div className="settings__error">
+            <p className="form-note form-note--error" role="alert">
+              <Icon name="alert" size={14} /> {error}
+            </p>
+            <button type="button" className="btn btn--light btn--small" onClick={() => void submit()} disabled={busy}>
+              Retry
+            </button>
+          </div>
         ) : null}
 
         <div className="modal__actions">
