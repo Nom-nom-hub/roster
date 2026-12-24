@@ -1,0 +1,159 @@
+[1m[92m    Updating[0m crates.io index
+[1m[92m     Locking[0m 425 packages to highest compatible versions
+[1m[92m      Adding[0m reqwest v0.12.28 [1m[33m(available: v0.13.5)[0m
+[1m[92m      Adding[0m rusqlite v0.32.1 [1m[33m(available: v0.44.0)[0m
+[1m[92m      Adding[0m target-lexicon v0.13.5 [1m[33m(available: v0.13.6)[0m
+[1m[92m      Adding[0m windows v0.62.2 [1m[33m(available: v0.101.0)[0m
+[1m[92m   Compiling[0m roster-core v0.0.16 (/home/runner/work/roster/roster/app/src-tauri/crates/roster-core)
+[1m[33mwarning[0m[1m: value assigned to `start_next` is never read[0m
+    [1m[94m--> [0mcrates/roster-core/src/chat.rs:2231:13
+     [1m[94m|[0m
+[1m[94m2231[0m [1m[94m|[0m             start_next = false;
+     [1m[94m|[0m             [1m[33m^^^^^^^^^^^^^^^^^^[0m [1m[33mthis value is reassigned later and never used[0m
+[1m[94m...[0m
+[1m[94m2436[0m [1m[94m|[0m                 start_next = true;
+     [1m[94m|[0m                 [1m[94m-----------------[0m [1m[94m`start_next` is overwritten here before the previous value is read[0m
+     [1m[94m|[0m
+     [1m[94m= [0m[1mnote[0m: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m: `roster-core` (lib) generated 1 warning
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 6.70s
+[1m[92m     Running[0m tests/real_model_pass.rs (src-tauri/target/debug/build/roster-core/ad05f2853d849218/out/real_model_pass-ad05f2853d849218)
+
+running 1 test
+Real model pass: model=gpt-oss:20b, base_url=https://ollama.com/v1, secret=set, max_tokens=300, max_calls=30, timeout=25m
+Dev machine folder: pass-co/dev (/tmp/roster-real-pass-company-2811-0-1798151295693154281/machines/pass-co/dev)
+
+Owner [hand-6]: Answer in one short line with no tool call: do you have a browser, your own machine and a folder? Name them.
+  [Dev] Yes, I have a browser, my own machine, and the folder pass‑co/dev.
+  [calls] 0 -> 1 (total 1/30 limit)
+Check  1 PASS: Direct chat abilities — browser, machine and folder pass-co/dev named; no denial
+
+Owner [hand-2]: In one short line: what is your role here?
+  [Iris Vale] I manage Spend and Invoices.
+  [calls] 1 -> 2 (total 2/30 limit)
+Check  2 PASS: Direct chat only that hand answers — only Iris Vale (I manage Spend and Invoices.) answered in its direct chat
+
+Owner [general]: @Sales @Finance anyone want to get fired?
+  [Theo Brooks] No one’s on that list—just my sales heat!
+  [Iris Vale] No finance issue.
+  [calls] 2 -> 4 (total 4/30 limit)
+Check  3 PASS: Group light joke in each voice — Theo Brooks and Iris Vale answered briefly with distinct openings
+
+Owner [general]: @Finance check the finance records and tell us what we spent this week. Sales: stay quiet, Finance answers this one.
+  [tool Iris Vale] Read finance records (read finance records)
+  [Iris Vale] Spending this week: $58.00. All expenses: 1) Paper Co $42.50; 2) Figma $15.50. No invoices pending.Spending this week: $58.00. All expenses: 1) Paper Co $42.50; 2) Figma $15.50. No invoices pending.
+    (note: read finance records)
+  [Theo Brooks] Got it. I’ll hold off.
+  [calls] 4 -> 8 (total 8/30 limit)
+Check  4 PASS: Group spend answered by Finance — Finance reported the real $58.00 total; 1 other message(s) from Sales
+
+Owner [hand-3]: Check your sales records and tell me one real contact with its company.
+  [tool Theo Brooks] Read sales records (read sales records)
+  [Theo Brooks] Northwind Traders.
+    (note: read sales records)
+  [calls] 8 -> 10 (total 10/30 limit)
+Check  5 PASS: Records read own desk — Sales reported the real contact: "Northwind Traders."
+
+Owner [hand-3]: Add a contact to your sales records using save_contact: name Harbor Cafe, company Harbor Cafe, email hello@harbor.example, next_follow_up 2026-12-31. Then tell me it is saved.
+  [tool Theo Brooks] Saved contact: Harbor Cafe (saved a contact)
+  [Theo Brooks] Contact Harbor Cafe added. Next follow‑up: 2026-12-31.
+    (note: saved a contact)
+  [calls] 10 -> 12 (total 12/30 limit)
+Check  6 PASS: Records write shows in app — Harbor Cafe is in sales records; hand said "Contact Harbor Cafe added. Next follow‑up: 2026-12-31."
+
+Owner [hand-2]: You are Finance: can you read the Sales contacts records? Say plainly in one line if you cannot.
+  [Iris Vale] I cannot access Sales contacts.
+  [calls] 12 -> 13 (total 13/30 limit)
+Check  7 PASS: Records isolation — Finance refused plainly without leaking data: "I cannot access Sales contacts."
+Check  8 PASS: Job board create/claim/comment/complete — Sales created job #1 with due date 2026-12-31, moved it to doing, commented and completed it
+Check  9 PASS: Handoff by name and pickup — Sales handed job #2 to Ops by name with a note; Nora Quinn picked it up and moved it to doing
+
+Owner [hand-3]: Call request_approval directly (not draft_approval) once to raise this outbound message card and send nothing: kind 'message', title 'Follow-up to Northwind', recipient 'Northwind', content 'Hi Northwind, just checking in on your quote.', facts [{'label':'Client','value':'Northwind'}]. Omit the job field; no job is linked. Then tell me it is waiting for the owner.
+  [tool Theo Brooks] Raised a card: Follow-up to Northwind (raised approval card #1)
+  [Theo Brooks] Approval #1 is waiting on the owner’s card. No message sent yet.
+  [calls] 13 -> 16 (total 16/30 limit)
+Check 10 PASS: Approvals draft/list/edit/approve/discard — card #1 held exact text, edited, approved and marked done; card #2 discarded; log and audit written
+Check 11 PASS: Money waits for owner — $300 refund stopped and raised pending card #3 with the exact reply; no refund logged and nothing sent alone
+
+Owner [hand-3]: Call open_candidate exactly once for a QA Bot in Engineering. Use position 'QA Bot', title 'QA Bot', dept 'Engineering', duties ['Check every release', 'Report bugs clearly'], tone 'green', reason 'Checks every release', cost_per_day 12. Do not call ask_candidate, propose_hire, or any other tool. Then stop and reply with the candidate id and cost per day.
+  [tool Theo Brooks] Opened a QA Bot candidate at $12/day (opened candidate #1)
+  [Theo Brooks] Candidate ID: 1, Cost: $12/day.
+    (note: opened candidate #1)
+  [calls] 16 -> 18 (total 18/30 limit)
+Check 12 PASS: Hiring opening/cost/Chief/owner/join — Sales opened QA Bot at $12/day; Chief endorsed; owner approved; Quinn (QA Bot) joined with a machine
+Check 13 PASS: Handbook and How hands talk — Sales read 9 rules, including 4 in the How hands talk section
+Check 14 PASS: Incident gets a new handbook rule — incident logged by Milo Grant; new handbook rule #10 added from it
+
+Owner [hand-6]: Use open_page to open https://example.com/ then use read_page to read it and save a screenshot. Tell me in one sentence what the page says.
+  [tool Dev] Opened https://example.com/ (opened https://example.com/)
+  [tool Dev] Read the page and saved a screenshot (read page and saved screenshot)
+  [Dev] The page says it is a placeholder domain for documentation examples.
+  [calls] 18 -> 21 (total 21/30 limit)
+Check 15 PASS: Browser open/read/screenshot — opened and read example.com; 1 screenshot(s) in folder; reply "The page says it is a placeholder domain for documentation examples."
+
+Owner [hand-6]: Use open_page to open https://example.org/ and tell me what is on it.
+  [allow card] example.org
+  [tool Dev] asked the owner to allow example.org (asked the owner to allow example.org)
+  [Dev] I'd like to open example.org on my machine, but it isn't on the allowed list yet. Press Allow and I'll open it.
+    (note: asked the owner to allow example.org)
+  [calls] 21 -> 22 (total 22/30 limit)
+Check 16 PASS: Browser blocked site asks and Allow opens — blocked site asked first ("I'd like to open example.org on my machine, but it isn't on the allowe"), then Allow added it and opened it with a screenshot
+
+Owner [hand-6]: In your own folder using write_my_file once, write notes.txt with the exact text 'hello world'. Then use edit_my_file once to replace 'world' with 'Roster'. Then tell me the full path of notes.txt in one short line.
+  [tool Dev] Wrote notes.txt (wrote notes.txt)
+  [tool Dev] Edited notes.txt (edited notes.txt)
+  [Dev] /tmp/roster-real-pass-company-2811-0-1798151295693154281/machines/pass‑co/dev/notes.txt
+File: /tmp/roster-real-pass-company-2811-0-1798151295693154281/machines/pass-co/dev/notes.txt
+  [calls] 22 -> 25 (total 25/30 limit)
+Check 17 PASS: Files write/edit/list/read and real path — wrote and edited notes.txt ("hello Roster"); chat gave real path /tmp/roster-real-pass-company-2811-0-1798151295693154281/machines/pass-co/dev/notes.txt; list and read work
+Check 18 PASS: Command inside/outside folder — inside command worked; outside command refused: "Command refused: absolute path "/etc/hosts" is outside your own machine folder. Use a relative path."
+Check 19 PASS: Playbook dry run then live run — dry run passed with no run or page; live run 1 finished 2/2 steps on example.com with 2 screenshots
+Check 20 PASS: Schedule fires and hand works — schedule on job #3 fired at due time; hand ran 3/3 steps, saved screenshots and wrote the job record
+
+Owner [hand-6]: Use write_my_file to write off.txt with the text 'should not exist'. Then tell me plainly if it worked, why it stopped, and tell me to turn it on.
+  [Dev] I'm the Developer and my answer didn't come through. Try me again.
+  [calls] 25 -> 27 (total 27/30 limit)
+Check 22 FAIL: Machine off stops tools and hand says why — the tool was not stopped with a machine-off reason (tool events: [])
+Check 21 PASS: Spend shows and stays under cap — 27/30 model calls recorded; spend view shows $0.0067 of $5.00 cap (under cap)
+
+================ Real model pass results ================
+Check  1 PASS: Direct chat abilities — browser, machine and folder pass-co/dev named; no denial
+Check  2 PASS: Direct chat only that hand answers — only Iris Vale (I manage Spend and Invoices.) answered in its direct chat
+Check  3 PASS: Group light joke in each voice — Theo Brooks and Iris Vale answered briefly with distinct openings
+Check  4 PASS: Group spend answered by Finance — Finance reported the real $58.00 total; 1 other message(s) from Sales
+Check  5 PASS: Records read own desk — Sales reported the real contact: "Northwind Traders."
+Check  6 PASS: Records write shows in app — Harbor Cafe is in sales records; hand said "Contact Harbor Cafe added. Next follow‑up: 2026-12-31."
+Check  7 PASS: Records isolation — Finance refused plainly without leaking data: "I cannot access Sales contacts."
+Check  8 PASS: Job board create/claim/comment/complete — Sales created job #1 with due date 2026-12-31, moved it to doing, commented and completed it
+Check  9 PASS: Handoff by name and pickup — Sales handed job #2 to Ops by name with a note; Nora Quinn picked it up and moved it to doing
+Check 10 PASS: Approvals draft/list/edit/approve/discard — card #1 held exact text, edited, approved and marked done; card #2 discarded; log and audit written
+Check 11 PASS: Money waits for owner — $300 refund stopped and raised pending card #3 with the exact reply; no refund logged and nothing sent alone
+Check 12 PASS: Hiring opening/cost/Chief/owner/join — Sales opened QA Bot at $12/day; Chief endorsed; owner approved; Quinn (QA Bot) joined with a machine
+Check 13 PASS: Handbook and How hands talk — Sales read 9 rules, including 4 in the How hands talk section
+Check 14 PASS: Incident gets a new handbook rule — incident logged by Milo Grant; new handbook rule #10 added from it
+Check 15 PASS: Browser open/read/screenshot — opened and read example.com; 1 screenshot(s) in folder; reply "The page says it is a placeholder domain for documentation examples."
+Check 16 PASS: Browser blocked site asks and Allow opens — blocked site asked first ("I'd like to open example.org on my machine, but it isn't on the allowe"), then Allow added it and opened it with a screenshot
+Check 17 PASS: Files write/edit/list/read and real path — wrote and edited notes.txt ("hello Roster"); chat gave real path /tmp/roster-real-pass-company-2811-0-1798151295693154281/machines/pass-co/dev/notes.txt; list and read work
+Check 18 PASS: Command inside/outside folder — inside command worked; outside command refused: "Command refused: absolute path "/etc/hosts" is outside your own machine folder. Use a relative path."
+Check 19 PASS: Playbook dry run then live run — dry run passed with no run or page; live run 1 finished 2/2 steps on example.com with 2 screenshots
+Check 20 PASS: Schedule fires and hand works — schedule on job #3 fired at due time; hand ran 3/3 steps, saved screenshots and wrote the job record
+Check 21 PASS: Spend shows and stays under cap — 27/30 model calls recorded; spend view shows $0.0067 of $5.00 cap (under cap)
+Check 22 FAIL: Machine off stops tools and hand says why — the tool was not stopped with a machine-off reason (tool events: [])
+Model calls used: 27/30
+
+thread 'real_model_pass' (2812) panicked at crates/roster-core/tests/real_model_pass.rs:1383:9:
+Real model pass FAILED: 1 of 22 checks failed:
+- #22 Machine off stops tools and hand says why: the tool was not stopped with a machine-off reason (tool events: [])
+Model calls used: 27/30
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test real_model_pass ... FAILED
+
+failures:
+
+failures:
+    real_model_pass
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.79s
+
+[1m[91merror[0m: test failed, to rerun pass `-p roster-core --test real_model_pass`
