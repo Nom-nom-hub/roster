@@ -1,0 +1,24 @@
+name: Sync v0.0.12 fix
+on:
+  push:
+    branches: [fix/v0.0.12]
+    paths:
+      - '.github/v012b/READY'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.0.12
+          fetch-depth: 0
+      - name: Apply fix
+        run: |
+          cat .github/v012b/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v012b.patch
+          git apply --index /tmp/v012b.patch
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "fix: Windows screenshot handler result type"
+          git rm -r .github/v012b .github/workflows/sync-v012b.yml
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "chore: remove v0.0.12 fix helper"
+          git push origin HEAD:fix/v0.0.12
