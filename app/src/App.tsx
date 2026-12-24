@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Bootstrap, ChatError, ChatEvent, CompanyState, Draft, FaceState, UpdateInfo } from './types';
+import type { AuditEntry, Bootstrap, ChatError, ChatEvent, CompanyState, Draft, FaceState, UpdateInfo } from './types';
 import { api, inTauri } from './lib/api';
 import { makeId } from './lib/format';
 import { Setup } from './components/Setup';
@@ -7,6 +7,7 @@ import { Sidebar } from './components/Sidebar';
 import { Chat, type ActiveRequest } from './components/Chat';
 import { Board } from './components/Board';
 import { SidePanel } from './components/SidePanel';
+import { Audit } from './components/Audit';
 import { HireModal } from './components/HireModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
@@ -22,7 +23,7 @@ export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [state, setState] = useState<CompanyState | null>(null);
-  const [view, setView] = useState<'chat' | 'board'>('chat');
+  const [view, setView] = useState<'chat' | 'board' | 'audit'>('chat');
   const [channel, setChannel] = useState('general');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [errors, setErrors] = useState<ChatError[]>([]);
@@ -220,6 +221,38 @@ export default function App() {
     setChannel(`hand-${handId}`);
   };
 
+  // Open the card, job, chat, rule or channel a row on the Audit page points at.
+  const openAuditRef = (entry: AuditEntry) => {
+    switch (entry.refKind) {
+      case 'card': {
+        const id = Number(entry.refId);
+        setView('chat');
+        window.setTimeout(() => {
+          setFocusApprovalId(null);
+          setFocusApprovalId(Number.isFinite(id) ? id : null);
+        }, 0);
+        break;
+      }
+      case 'job': {
+        const id = Number(entry.refId);
+        setFocusJobId(Number.isFinite(id) ? id : null);
+        setView('board');
+        break;
+      }
+      case 'chat':
+      case 'channel': {
+        const exists = state?.channels.some((c) => c.id === entry.refId);
+        setView('chat');
+        setChannel(exists ? entry.refId : 'general');
+        break;
+      }
+      default:
+        // A rule opens in the side panel handbook next to chat.
+        setView('chat');
+        break;
+    }
+  };
+
   const updateLabel = (() => {
     if (!update) return 'Checking for updates…';
     switch (update.status) {
@@ -230,7 +263,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.6'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.7'}`;
     }
   })();
 
@@ -324,6 +357,7 @@ export default function App() {
           newHandId={newHandId}
           onChat={() => setView('chat')}
           onBoard={() => setView('board')}
+          onAudit={() => setView('audit')}
           onSelectChannel={(next) => {
             setView('chat');
             setChannel(next);
@@ -353,7 +387,7 @@ export default function App() {
             onOpenSettings={() => setModal('settings')}
             onDismissError={(id) => setErrors((list) => list.filter((e) => e.id !== id))}
           />
-        ) : (
+        ) : view === 'board' ? (
           <Board
             state={state}
             onState={setState}
@@ -361,6 +395,8 @@ export default function App() {
             notify={notify}
             focusJobId={focusJobId}
           />
+        ) : (
+          <Audit state={state} onOpenRef={openAuditRef} />
         )}
 
         <SidePanel

@@ -13,7 +13,7 @@ use crate::db::{
 };
 use crate::models::{ChatEvent, Company, Hand, Job, Message, Settings, ToolAction};
 use crate::provider::{ChatProvider, ChatRequest, OpenAiCompat, ProviderEvent, ToolCall, WireMessage};
-use crate::tools::{dispatch_tool, summarize_tool};
+use crate::tools::{dispatch_tool_at, summarize_tool};
 
 pub type EventSink = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 
@@ -404,6 +404,7 @@ pub fn system_prompt_with_since(
     out.push_str("- Work the jobs you own: move_job open -> doing -> done, and put the real deliverable in the job detail.\n");
     out.push_str("- Hands divide work by role: assign_job or edit_job owner to the hand whose role owns it, and tell the owner in one line. Only jobs the owner says are their own stay with them.\n");
     out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that would leave the app in request_approval; nothing is sent until the owner approves.\n");
+    out.push_str("- A card shows the owner your exact words, and the owner can edit them before deciding; the edited text is the final one. Only a real card that the owner approved counts as a decision: a draft, a plan or a chat line is not approval.\n");
     out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Keep team talk to one or two sentences. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n\n");
 
     // Team.
@@ -976,7 +977,7 @@ async fn run_hand_turn(
                     }
                 }
             } else {
-                let result = with_db(folder, |conn| dispatch_tool(conn, hand, &call.function.name, &args));
+                let result = with_db(folder, |conn| dispatch_tool_at(conn, hand, &call.function.name, &args, channel));
                 match result {
                     Ok(text) => {
                         let summary = summarize_tool(&call.function.name, &args, &text);

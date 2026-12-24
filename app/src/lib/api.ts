@@ -37,6 +37,8 @@ export interface RosterApi {
   editApproval(id: number, content: string): Promise<CompanyState>;
   editHireApproval(id: number, name?: string, position?: string): Promise<CompanyState>;
   discardApproval(id: number): Promise<CompanyState>;
+  undoApproval(id: number): Promise<CompanyState>;
+  markApprovalDone(id: number): Promise<CompanyState>;
   deleteApproval(id: number): Promise<CompanyState>;
   addRule(text: string): Promise<CompanyState>;
   editRule(id: number, text: string): Promise<CompanyState>;
@@ -77,6 +79,8 @@ const tauriApi: RosterApi = {
   editApproval: (id, content) => invoke<CompanyState>('edit_approval', { id, content }),
   editHireApproval: (id, name, position) => invoke<CompanyState>('edit_hire_approval', { id, name: name ?? null, position: position ?? null }),
   discardApproval: (id) => invoke<CompanyState>('discard_approval', { id }),
+  undoApproval: (id) => invoke<CompanyState>('undo_approval', { id }),
+  markApprovalDone: (id) => invoke<CompanyState>('mark_approval_done', { id }),
   deleteApproval: (id) => invoke<CompanyState>('delete_approval', { id }),
   addRule: (text) => invoke<CompanyState>('add_rule', { text }),
   editRule: (id, text) => invoke<CompanyState>('edit_rule', { id, text }),

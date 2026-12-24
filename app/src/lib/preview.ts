@@ -9,6 +9,7 @@
  */
 import type {
   Approval,
+  AuditEntry,
   Bootstrap,
   Channel,
   ChatEvent,
@@ -30,7 +31,7 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 
-const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat'];
+const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat'];
 const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
 const RELEASES_PAGE = 'https://github.com/Nom-nom-hub/roster/releases';
 
@@ -116,10 +117,21 @@ function load(): CompanyState | null {
       comments: j.comments ?? [],
     }));
     state.incidents = (state.incidents ?? []).map((i) => ({ ...i, amended: i.amended ?? false, originalDetail: i.originalDetail ?? '' }));
-    state.approvals = (state.approvals ?? []).map((a) => ({ ...a, channel: a.channel ?? null, hasUpdate: a.hasUpdate ?? false }));
+    state.approvals = (state.approvals ?? []).map((a) => ({
+      ...a,
+      channel: a.channel ?? null,
+      hasUpdate: a.hasUpdate ?? false,
+      originalContent: a.originalContent ?? '',
+      doneAt: a.doneAt ?? null,
+      jobId: a.jobId ?? null,
+      jobTitle: a.jobTitle ?? '',
+      chatChannel: a.chatChannel ?? '',
+      facts: a.facts ?? [],
+    }));
     state.channels = normalizeChannels(state);
     state.archivedJobs = state.jobs.filter((j) => j.archived);
     state.notifications = state.notifications ?? [];
+    state.audit = state.audit ?? [];
     return state;
   } catch {
     return null;
@@ -212,16 +224,37 @@ export function createPreviewApi(): RosterApi {
       channels: normalizeChannels(state),
       archivedJobs: (state.jobs ?? []).filter((j) => j.archived),
       notifications: state.notifications ?? [],
+      audit: state.audit ?? [],
     };
     save(next);
     return next;
   };
+  const auditRow = (
+    state: CompanyState,
+    actor: string,
+    handId: number | null,
+    kind: string,
+    action: string,
+    summary: string,
+    refKind: string,
+    refId: string,
+  ): AuditEntry => ({
+    id: nextId(state.audit ?? []),
+    at: Date.now(),
+    actor,
+    handId,
+    kind,
+    action,
+    summary,
+    refKind,
+    refId,
+  });
 
   const api: RosterApi = {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.6',
+        version: '0.0.7',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -253,6 +286,7 @@ export function createPreviewApi(): RosterApi {
         channels: [],
         archivedJobs: [],
         notifications: [],
+        audit: [],
       };
       return commit(state);
     },
@@ -339,7 +373,11 @@ export function createPreviewApi(): RosterApi {
         hasUpdate: false,
         comments: [],
       };
-      return commit({ ...state, jobs: [...state.jobs, job] });
+      return commit({
+        ...state,
+        jobs: [...state.jobs, job],
+        audit: [auditRow(state, ownerOf(state), null, 'job', 'created', `Created job #${job.id} "${job.title}"`, 'job', String(job.id)), ...(state.audit ?? [])],
+      });
     },
     async updateJob(jobId: number, patch) {
       const state = require();
@@ -443,7 +481,11 @@ export function createPreviewApi(): RosterApi {
         position: Math.max(0, ...state.channels.map((c) => c.position)) + 1,
         createdAt: Date.now(),
       };
-      return commit({ ...state, channels: [...state.channels, channel] });
+      return commit({
+        ...state,
+        channels: [...state.channels, channel],
+        audit: [auditRow(state, ownerOf(state), null, 'channel', 'created', `Created channel #${clean}`, 'channel', id), ...(state.audit ?? [])],
+      });
     },
     async renameChannel(id: string, name: string) {
       const state = require();
@@ -464,10 +506,15 @@ export function createPreviewApi(): RosterApi {
       if (!current) throw new Error(`Channel ${id} does not exist.`);
       if (current.kind !== 'channel') throw new Error('Direct chats cannot be deleted.');
       if (current.id === 'general') throw new Error('# general is the main room and cannot be deleted.');
+      const removed = state.messages.filter((m) => m.channel === id).length;
       return commit({
         ...state,
         channels: state.channels.filter((c) => c.id !== id),
         messages: state.messages.filter((m) => m.channel !== id),
+        audit: [
+          auditRow(state, ownerOf(state), null, 'channel', 'deleted', `Deleted channel #${current.name} with ${removed} ${removed === 1 ? 'message' : 'messages'}`, 'channel', id),
+          ...(state.audit ?? []),
+        ],
       });
     },
     async reorderChannels(ids: string[]) {
@@ -493,7 +540,7 @@ export function createPreviewApi(): RosterApi {
       if (!approval) throw new Error('That approval does not exist.');
       if (approval.status !== 'pending') throw new Error(`This approval is already ${approval.status}.`);
       const now = Date.now();
-      const updated: Approval = { ...approval, status: 'approved', decidedAt: now, decidedBy: ownerOf(state) };
+      const updated: Approval = { ...approval, status: 'approved', decidedAt: now, decidedBy: ownerOf(state), doneAt: null };
       let next: CompanyState = {
         ...state,
         approvals: state.approvals.map((a) => (a.id === id ? updated : a)),
@@ -518,7 +565,11 @@ export function createPreviewApi(): RosterApi {
             position: Math.max(0, ...next.channels.map((c) => c.position)) + 1,
             createdAt: now,
           };
-          next = { ...next, channels: [...next.channels, channel] };
+          next = {
+            ...next,
+            channels: [...next.channels, channel],
+            audit: [auditRow(next, ownerOf(state), null, 'channel', 'created', `Created channel #${clean}`, 'channel', cid), ...next.audit],
+          };
         }
       }
       // Approving a hire card creates the hand for real, straight away.
@@ -561,6 +612,13 @@ export function createPreviewApi(): RosterApi {
           next = { ...next, hands: [...state.hands, hand], channels: [...next.channels, channel], messages: [...state.messages, welcome] };
         }
       }
+      next = {
+        ...next,
+        audit: [
+          auditRow(next, ownerOf(state), null, 'card', 'approved', `Approved ${approval.kind} "${approval.title}"${approval.recipient ? ` to ${approval.recipient}` : ''}`, 'card', String(id)),
+          ...next.audit,
+        ],
+      };
       return commit(next);
     },
     async editHireApproval(id: number, name?: string, position?: string) {
@@ -590,11 +648,12 @@ export function createPreviewApi(): RosterApi {
       const now = Date.now();
       return commit({
         ...state,
-        approvals: state.approvals.map((a) => (a.id === id ? { ...a, title, content, hire: draft } : a)),
+        approvals: state.approvals.map((a) => (a.id === id ? { ...a, originalContent: a.originalContent || a.content, title, content, hire: draft } : a)),
         log: [
           { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'edited', approvalId: id, detail: `Edited hire card to ${draft.name} as ${draft.title}` },
           ...state.log,
         ],
+        audit: [auditRow(state, ownerOf(state), null, 'card', 'edited', `Edited the text of hire card #${id} "${approval.title}"`, 'card', String(id)), ...(state.audit ?? [])],
       });
     },
     async editApproval(id: number, content: string) {
@@ -606,11 +665,14 @@ export function createPreviewApi(): RosterApi {
       const now = Date.now();
       return commit({
         ...state,
-        approvals: state.approvals.map((a) => (a.id === id ? { ...a, content: content.trim() } : a)),
+        approvals: state.approvals.map((a) =>
+          a.id === id ? { ...a, originalContent: a.originalContent || a.content, content: content.trim() } : a,
+        ),
         log: [
           { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'edited', approvalId: id, detail: `Edited ${approval.kind} "${approval.title}" for ${approval.handName}` },
           ...state.log,
         ],
+        audit: [auditRow(state, ownerOf(state), null, 'card', 'edited', `Edited the text of ${approval.kind} card #${id} "${approval.title}"`, 'card', String(id)), ...(state.audit ?? [])],
       });
     },
     async discardApproval(id: number) {
@@ -621,11 +683,78 @@ export function createPreviewApi(): RosterApi {
       const now = Date.now();
       return commit({
         ...state,
-        approvals: state.approvals.map((a) => (a.id === id ? { ...a, status: 'discarded', decidedAt: now, decidedBy: ownerOf(state) } : a)),
+        approvals: state.approvals.map((a) => (a.id === id ? { ...a, status: 'discarded', decidedAt: now, decidedBy: ownerOf(state), doneAt: null } : a)),
         log: [
           { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'discarded', approvalId: id, detail: `Discarded ${approval.kind} "${approval.title}" from ${approval.handName}` },
           ...state.log,
         ],
+        audit: [auditRow(state, ownerOf(state), null, 'card', 'discarded', `Discarded ${approval.kind} card #${id} "${approval.title}". Nothing was done.`, 'card', String(id)), ...(state.audit ?? [])],
+      });
+    },
+    async undoApproval(id: number) {
+      const state = require();
+      const approval = state.approvals.find((a) => a.id === id);
+      if (!approval) throw new Error('That approval does not exist.');
+      if (approval.status === 'pending') throw new Error('This card is still pending. There is nothing to undo.');
+      if (approval.decidedAt === null || Date.now() - approval.decidedAt > 10_000) {
+        throw new Error('More than ten seconds have passed since this card was decided. It is locked.');
+      }
+      const before = state.audit ?? [];
+      let next: CompanyState = {
+        ...state,
+        approvals: state.approvals.map((a) =>
+          a.id === id ? { ...a, status: 'pending', decidedAt: null, decidedBy: null, doneAt: null } : a,
+        ),
+        log: state.log.filter((entry) => !(entry.approvalId === id && (entry.action === 'approved' || entry.action === 'discarded' || entry.action === 'done' || entry.action === 'edited' && entry.at > (approval.decidedAt ?? 0)))),
+      };
+      // Undo removes the channel or hand the approval created, so nothing is left recorded.
+      if (approval.status === 'approved' && approval.kind === 'channel' && approval.channel) {
+        const clean = approval.channel.name.trim().replace(/^#+/, '').trim().toLowerCase();
+        const created = state.channels.find((c) => c.kind === 'channel' && c.name.toLowerCase() === clean && c.createdAt >= (approval.decidedAt ?? 0));
+        if (created) {
+          next = {
+            ...next,
+            channels: next.channels.filter((c) => c.id !== created.id),
+            messages: next.messages.filter((m) => m.channel !== created.id),
+          };
+        }
+      }
+      if (approval.status === 'approved' && approval.kind === 'hire' && approval.hire) {
+        const hiredAt = approval.decidedAt ?? 0;
+        const hand = state.hands.find((h) => h.name === approval.hire?.name && h.hiredAt >= hiredAt);
+        if (hand) {
+          next = {
+            ...next,
+            hands: next.hands.filter((h) => h.id !== hand.id),
+            channels: next.channels.filter((c) => c.id !== `hand-${hand.id}`),
+            messages: next.messages.filter((m) => m.handId !== hand.id && m.channel !== `hand-${hand.id}`),
+          };
+        }
+      }
+      next = {
+        ...next,
+        audit: [
+          auditRow(next, ownerOf(state), null, 'card', 'undone', `Undid the decision on ${approval.kind} card #${id} "${approval.title}". It is pending again.`, 'card', String(id)),
+          ...before,
+        ],
+      };
+      return commit(next);
+    },
+    async markApprovalDone(id: number) {
+      const state = require();
+      const approval = state.approvals.find((a) => a.id === id);
+      if (!approval) throw new Error('That approval does not exist.');
+      if (approval.status !== 'approved') throw new Error('Only an approved card can be marked as done.');
+      if (approval.doneAt) return state;
+      const now = Date.now();
+      return commit({
+        ...state,
+        approvals: state.approvals.map((a) => (a.id === id ? { ...a, doneAt: now } : a)),
+        log: [
+          { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'done', approvalId: id, detail: `Marked ${approval.kind} "${approval.title}" as done by the owner` },
+          ...state.log,
+        ],
+        audit: [auditRow(state, ownerOf(state), null, 'card', 'marked_done', `Marked ${approval.kind} card #${id} "${approval.title}" as done by the owner`, 'card', String(id)), ...(state.audit ?? [])],
       });
     },
     async deleteApproval(id: number) {
@@ -675,7 +804,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.6';
+      const current = '0.0.7';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {

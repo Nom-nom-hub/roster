@@ -60,6 +60,8 @@ export const KIND_LABEL: Record<string, string> = {
   other: 'Other',
   hire: 'Hire',
   channel: 'Channel',
+  rule: 'Rule',
+  spend: 'Spend',
 };
 
 export const TOOL_LABEL: Record<string, string> = {
@@ -69,7 +71,9 @@ export const TOOL_LABEL: Record<string, string> = {
   edit_job: 'Edit jobs',
   remove_job: 'Archive jobs',
   clear_done: 'Clear done jobs',
-  request_approval: 'Ask for sign-off',
+  request_approval: 'Raise an approval card',
+  draft_approval: 'Draft an approval card',
+  my_cards: 'Read own cards',
   propose_rule: 'Add a handbook rule',
   report_incident: 'Report an incident',
   list_board: 'Read the board',
@@ -100,6 +104,8 @@ export const ALL_TOOLS = [
   'remove_job',
   'clear_done',
   'request_approval',
+  'draft_approval',
+  'my_cards',
   'propose_rule',
   'report_incident',
   'list_board',

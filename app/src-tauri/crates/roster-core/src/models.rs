@@ -185,7 +185,16 @@ pub struct JobPatch {
     pub due_date: Option<String>,
 }
 
-pub const APPROVAL_KINDS: [&str; 7] = ["email", "message", "payment", "post", "other", "hire", "channel"];
+pub const APPROVAL_KINDS: [&str; 9] = ["email", "message", "payment", "post", "other", "hire", "channel", "rule", "spend"];
+
+/// One fact an approval card relies on: a name, a number, a price, a client
+/// detail. A fact the hand does not have is refused before a card is raised.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardFact {
+    pub label: String,
+    pub value: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -196,22 +205,59 @@ pub struct Approval {
     pub kind: String,
     pub title: String,
     pub recipient: Option<String>,
-    /// The exact content that would leave the app. Stored and shown before any sign-off.
+    /// The exact content, or the final owner-edited text once edited. Shown before any sign-off.
     pub content: String,
+    /// The text before the owner edited it. Empty when the card was never edited.
+    #[serde(default)]
+    pub original_content: String,
     /// One of pending, approved, discarded.
     pub status: String,
     pub created_at: i64,
     pub decided_at: Option<i64>,
     pub decided_by: Option<String>,
+    /// When the owner pressed Mark as done. Roster never sends anything itself.
+    #[serde(default)]
+    pub done_at: Option<i64>,
     /// Extra details for a hire card: the bot, its role, why and the interview.
     #[serde(default)]
     pub hire: Option<HireDraft>,
     /// Details for a channel card: the channel a hand asks to create.
     #[serde(default)]
     pub channel: Option<ChannelDraft>,
+    /// The job the card belongs to, when it belongs to one.
+    #[serde(default)]
+    pub job_id: Option<i64>,
+    #[serde(default)]
+    pub job_title: String,
+    /// The chat the card was raised in, for example general or hand-2.
+    #[serde(default)]
+    pub chat_channel: String,
+    /// The facts the card uses. Any missing fact is refused before the card exists.
+    #[serde(default)]
+    pub facts: Vec<CardFact>,
     /// True while an unread hand notification points at this card.
     #[serde(default)]
     pub has_update: bool,
+}
+
+/// One row on the read-only Audit page: who did what, when, and the item it
+/// points at (a card, a job, a chat, a rule or a channel).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEntry {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    pub hand_id: Option<i64>,
+    /// card, message, job, rule or channel.
+    pub kind: String,
+    /// raised, edited, approved, discarded, undone, marked_done, posted,
+    /// created, moved, reassigned, archived, deleted, proposed, accepted.
+    pub action: String,
+    pub summary: String,
+    /// card, job, chat, rule or channel.
+    pub ref_kind: String,
+    pub ref_id: String,
 }
 
 /// A channel a hand asks the owner to create. Nothing exists until approval.
@@ -376,6 +422,8 @@ pub struct CompanyState {
     pub archived_jobs: Vec<Job>,
     #[serde(default)]
     pub notifications: Vec<Notification>,
+    #[serde(default)]
+    pub audit: Vec<AuditEntry>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

@@ -192,6 +192,18 @@ fn discard_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, Strin
 }
 
 #[tauri::command]
+fn undo_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::undo_approval(&folder, id, &core::owner_display_name(&folder))
+}
+
+#[tauri::command]
+fn mark_approval_done(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::mark_approval_done(&folder, id, &core::owner_display_name(&folder))
+}
+
+#[tauri::command]
 fn update_job(app: AppHandle, job_id: i64, patch: core::JobPatch) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
     core::update_job(&folder, job_id, &patch)
@@ -448,6 +460,8 @@ pub fn run() {
             edit_approval,
             edit_hire_approval,
             discard_approval,
+            undo_approval,
+            mark_approval_done,
             delete_approval,
             save_owner_name,
             add_rule,

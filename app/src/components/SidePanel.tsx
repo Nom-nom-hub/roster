@@ -4,6 +4,71 @@ import { api } from '../lib/api';
 import { KIND_LABEL, formatTime, formatWhen } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
 
+function factMissing(value: string): boolean {
+  const clean = value.trim();
+  return !clean || clean.toUpperCase() === 'MISSING' || clean.toUpperCase() === '[MISSING]';
+}
+
+/** Where the card belongs: the job, the chat and the recipient it names. */
+function ApprovalRefs({ approval }: { approval: Approval }) {
+  const job = approval.jobId != null;
+  const chat = Boolean(approval.chatChannel);
+  if (!job && !chat) return null;
+  return (
+    <div className="card-refs">
+      {job ? (
+        <span className="card-ref">
+          <b>Job</b> #{approval.jobId} {approval.jobTitle}
+        </span>
+      ) : null}
+      {chat ? (
+        <span className="card-ref">
+          <b>Chat</b> {approval.chatChannel}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The facts the card uses. A fact the hand did not have is shown as MISSING. */
+function ApprovalFacts({ approval }: { approval: Approval }) {
+  const facts = approval.facts ?? [];
+  if (facts.length === 0) return null;
+  return (
+    <div className="card-facts">
+      <span className="field__label">Facts it uses</span>
+      <ul>
+        {facts.map((fact, index) => {
+          const missing = factMissing(fact.value);
+          return (
+            <li key={index} className={missing ? 'is-missing' : undefined}>
+              <span>{fact.label || 'Fact'}:</span>{' '}
+              <b>{missing ? 'MISSING' : fact.value}</b>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** The exact text in full, scrollable, plus the original when the owner edited it. */
+function ApprovalText({ approval }: { approval: Approval }) {
+  return (
+    <>
+      <pre className="approval-card__content" aria-label={`Exact text for ${approval.title}`}>
+        {approval.content}
+      </pre>
+      {approval.originalContent ? (
+        <div className="card-original">
+          <span className="field__label">Original text before your edit</span>
+          <pre>{approval.originalContent}</pre>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function SidePanel({
   state,
   positions,
@@ -21,7 +86,6 @@ export function SidePanel({
 }) {
   const pending = state.approvals.filter((a) => a.status === 'pending');
   const decided = state.approvals.filter((a) => a.status !== 'pending');
-  const signed = state.approvals.find((a) => a.status === 'approved');
   const activeJobs = state.jobs.filter((j) => !j.archived && (j.status === 'open' || j.status === 'doing' || j.status === 'waiting'));
   const doneJobs = state.jobs.filter((j) => !j.archived && j.status === 'done');
 
@@ -31,7 +95,21 @@ export function SidePanel({
   const [hirePosition, setHirePosition] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
-  const [showSigned, setShowSigned] = useState(true);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Tick once a second so the ten second Undo window counts down honestly.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const UNDO_MS = 10_000;
+  const undoLeft = (approval: Approval): number => {
+    if (approval.status === 'pending' || approval.decidedAt == null) return 0;
+    return Math.max(0, Math.ceil((approval.decidedAt + UNDO_MS - now) / 1000));
+  };
 
   const removeDecided = async (approval: Approval) => {
     setBusyId(approval.id);
@@ -43,6 +121,7 @@ export function SidePanel({
       }
       const next = await api.deleteApproval(approval.id);
       onState(next);
+      if (expandedId === approval.id) setExpandedId(null);
       notify('info', approval.status === 'pending' ? 'Pending card deleted.' : 'Removed from approval history.');
     } catch (err) {
       setApprovalError(String(err));
@@ -53,13 +132,74 @@ export function SidePanel({
 
   useEffect(() => {
     if (focusApprovalId == null) return;
-    const el = document.getElementById(`approval-card-${focusApprovalId}`);
-    if (!el) return;
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    el.classList.add('approval-card--focus');
-    const timer = window.setTimeout(() => el.classList.remove('approval-card--focus'), 2400);
+    const target = state.approvals.find((a) => a.id === focusApprovalId);
+    if (target && target.status !== 'pending') setExpandedId(focusApprovalId);
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(`approval-card-${focusApprovalId}`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.add('approval-card--focus');
+      window.setTimeout(() => el.classList.remove('approval-card--focus'), 2400);
+    }, 80);
     return () => window.clearTimeout(timer);
+    // Only a new focus target should scroll; the card list itself changing must not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusApprovalId]);
+
+  const copyText = async (approval: Approval) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(approval.content);
+      } else {
+        throw new Error('no clipboard');
+      }
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = approval.content;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand('copy');
+      } catch {
+        /* the owner can still select the text in the card */
+      }
+      document.body.removeChild(area);
+    }
+    setCopiedId(approval.id);
+    window.setTimeout(() => setCopiedId((current) => (current === approval.id ? null : current)), 2000);
+  };
+
+  const undoDecision = async (approval: Approval) => {
+    setBusyId(approval.id);
+    setApprovalError(null);
+    try {
+      const next = await api.undoApproval(approval.id);
+      onState(next);
+      setExpandedId((current) => (current === approval.id ? null : current));
+      notify('info', `Undone: "${approval.title}" is pending again. Nothing is recorded.`);
+    } catch (err) {
+      setApprovalError(String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const markDone = async (approval: Approval) => {
+    setBusyId(approval.id);
+    setApprovalError(null);
+    try {
+      const next = await api.markApprovalDone(approval.id);
+      onState(next);
+      notify('ok', `Marked "${approval.title}" as done by you.`);
+    } catch (err) {
+      setApprovalError(String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const [newRule, setNewRule] = useState('');
   const [ruleError, setRuleError] = useState<string | null>(null);
@@ -79,18 +219,19 @@ export function SidePanel({
             : await api.discardApproval(approval.id);
       onState(next);
       if (action === 'approve') {
-        setShowSigned(true);
+        setExpandedId(approval.id);
         if (approval.kind === 'channel' && approval.channel) {
           notify('ok', `Channel #${approval.channel.name} created`);
         } else if (approval.kind === 'hire' && approval.hire) {
           notify('ok', `${approval.hire.name} joined the team · ${approval.hire.title}`);
         } else {
-          notify('ok', `Approved: ${approval.title}`);
+          notify('ok', `Approved by you: ${approval.title}. Roster sends nothing itself.`);
         }
       } else if (action === 'edit') {
-        notify('info', 'Saved your edit. It still waits for sign-off.');
+        notify('info', 'Saved your edit. It still waits for your decision.');
       } else {
-        notify('info', 'Discarded. Nothing was sent.');
+        setExpandedId(approval.id);
+        notify('info', 'Discarded. No action was taken.');
       }
       setEditingId(null);
     } catch (err) {
@@ -231,32 +372,6 @@ export function SidePanel({
           <span className={`mini-pill ${pending.length ? 'mini-pill--orange' : ''}`}>{pending.length} waiting</span>
         </div>
 
-        {signed && signed.status === 'approved' && showSigned && pending.length === 0 ? (
-          <div className="approval-card approval-card--sent">
-            <button type="button" className="icon-btn approval-card__dismiss" aria-label="Hide recent sign-off" onClick={() => setShowSigned(false)}>
-              <Icon name="close" size={12} />
-            </button>
-            <div className="approval-card__head">
-              <span className="approval-card__label approval-card__label--ok">
-                <Icon name="check" size={13} strokeWidth={2.4} /> Signed off
-              </span>
-              <span className="mini-pill mini-pill--green">{signed.decidedAt ? formatTime(signed.decidedAt) : ''}</span>
-            </div>
-            <strong className="approval-card__title">{signed.title}</strong>
-            <p className="approval-card__desc">
-              {KIND_LABEL[signed.kind] ?? signed.kind}
-              {signed.recipient ? ` · ${signed.recipient}` : ''} · {signed.handName}
-            </p>
-            <div className="approval-card__who">
-              <span>Approved by</span>
-              <b>{signed.decidedBy?.trim() || 'the owner'}</b>
-            </div>
-            <p className="approval-card__foot">
-              <Icon name="shield" size={12} /> Recorded in the sign-off log. Roster sends nothing by itself.
-            </p>
-          </div>
-        ) : null}
-
         {pending.length === 0 ? (
           <div className="approval-empty">
             <Icon name="lock" size={14} />
@@ -280,6 +395,8 @@ export function SidePanel({
                   {approval.recipient ? `To ${approval.recipient} · ` : ''}
                   {approval.handName} · {formatWhen(approval.createdAt)}
                 </p>
+                <ApprovalRefs approval={approval} />
+                <ApprovalFacts approval={approval} />
 
                 {editing && approval.kind === 'hire' && approval.hire ? (
                   <>
@@ -382,6 +499,7 @@ export function SidePanel({
                         </div>
                       ) : null}
                     </div>
+                    <ApprovalText approval={approval} />
                     <div className="approval-card__actions">
                       <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void decide(approval, 'approve')}>
                         {busy ? 'Saving…' : 'Approve hire'}
@@ -420,9 +538,8 @@ export function SidePanel({
                           <b>{approval.channel.purpose || 'Team talk'}</b>
                         </div>
                       </div>
-                    ) : (
-                      <pre className="approval-card__content">{approval.content}</pre>
-                    )}
+                    ) : null}
+                    <ApprovalText approval={approval} />
                     <div className="approval-card__actions">
                       <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void decide(approval, 'approve')}>
                         {busy ? 'Saving…' : approval.kind === 'channel' ? 'Approve channel' : 'Approve'}
@@ -451,10 +568,10 @@ export function SidePanel({
                 <p className="approval-card__foot">
                   <Icon name="shield" size={12} />{' '}
                   {approval.kind === 'hire'
-                    ? 'Approving creates the hand for real. Discard adds nobody.'
+                    ? 'Approving creates the hand for real. Discard adds nobody. Roster sends nothing.'
                     : approval.kind === 'channel'
                       ? 'Approving creates the channel for the team. Discard creates nothing.'
-                      : 'Nothing leaves Roster until you approve.'}
+                      : 'Roster never sends, posts or pays. You approve, then do it yourself and press Mark as done.'}
                 </p>
               </div>
             );
@@ -474,34 +591,98 @@ export function SidePanel({
           <span className="mini-pill">{decided.length}</span>
         </div>
         {decided.length === 0 ? (
-          <p className="side-empty">Approved and discarded cards stay here. Decided cards are locked; you can delete them from this list.</p>
+          <p className="side-empty">Approved and discarded cards stay here. Open one to read the final text, copy it, mark it done, or undo within ten seconds of a decision.</p>
         ) : (
           <ul className="history-list">
             {decided.map((approval) => {
               const busy = busyId === approval.id;
+              const open = expandedId === approval.id;
+              const left = undoLeft(approval);
               return (
-                <li key={approval.id} className="history-row">
-                  <div className="history-row__head">
-                    <span className={`mini-pill ${approval.status === 'approved' ? 'mini-pill--green' : 'mini-pill--red'}`}>
-                      {approval.status === 'approved' ? 'Approved' : 'Discarded'}
-                    </span>
-                    {approval.hasUpdate ? <i className="update-dot" title="This card has news for its hand" aria-label="New update for the hand" /> : null}
-                    <span>{formatWhen(approval.decidedAt ?? approval.createdAt)}</span>
-                  </div>
-                  <strong>{approval.title}</strong>
-                  <p>
-                    {KIND_LABEL[approval.kind] ?? approval.kind} · {approval.handName}
-                    {approval.decidedBy ? ` · ${approval.decidedBy}` : ''}
-                  </p>
+                <li key={approval.id} className={`history-row ${open ? 'is-open' : ''}`} id={`approval-card-${approval.id}`}>
                   <button
                     type="button"
-                    className="btn btn--ghost btn--small history-row__delete"
-                    disabled={busy}
-                    onClick={() => void removeDecided(approval)}
-                    aria-label={`Delete ${approval.title} from history`}
+                    className="history-row__toggle"
+                    aria-expanded={open}
+                    onClick={() => setExpandedId(open ? null : approval.id)}
                   >
-                    <Icon name="trash" size={12} /> {busy ? 'Deleting…' : 'Delete'}
+                    <span className="history-row__head">
+                      <span className={`mini-pill ${approval.status === 'approved' ? 'mini-pill--green' : 'mini-pill--red'}`}>
+                        {approval.status === 'approved' ? 'Approved by you' : 'Discarded by you'}
+                      </span>
+                      {approval.hasUpdate ? <i className="update-dot" title="This card has news for its hand" aria-label="New update for the hand" /> : null}
+                      <span className="history-row__when">{formatWhen(approval.decidedAt ?? approval.createdAt)}</span>
+                      <Icon name="chevron" size={13} />
+                    </span>
+                    <strong>{approval.title}</strong>
+                    <p>
+                      {KIND_LABEL[approval.kind] ?? approval.kind} · {approval.handName}
+                      {approval.decidedBy ? ` · decided by ${approval.decidedBy}` : ''}
+                    </p>
                   </button>
+                  {open ? (
+                    <div className="history-row__body">
+                      <ApprovalRefs approval={approval} />
+                      <ApprovalFacts approval={approval} />
+                      <ApprovalText approval={approval} />
+                      <p className="history-row__record">
+                        <Icon name="clock" size={12} />{' '}
+                        {approval.status === 'approved' ? 'Approved by you' : 'Discarded by you'}
+                        {approval.decidedBy ? ` (${approval.decidedBy})` : ''}
+                        {approval.decidedAt ? ` · ${formatWhen(approval.decidedAt)}` : ''}
+                        {approval.kind === 'hire'
+                          ? approval.status === 'approved'
+                            ? ' · The hand was created.'
+                            : ' · No hand was added.'
+                          : approval.kind === 'channel'
+                            ? approval.status === 'approved'
+                              ? ' · The channel was created.'
+                              : ' · No channel was created.'
+                            : approval.status === 'approved'
+                              ? ' · Roster did not send, post or pay anything. You do it yourself.'
+                              : ' · No action was taken.'}
+                      </p>
+                      {approval.doneAt ? <p className="card-done">Done by you · {formatWhen(approval.doneAt)}</p> : null}
+                      <div className="approval-card__actions">
+                        {approval.status === 'approved' ? (
+                          <>
+                            <button type="button" className="btn btn--light btn--small" disabled={busy} onClick={() => void copyText(approval)}>
+                              {copiedId === approval.id ? 'Copied' : 'Copy'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--dark btn--small"
+                              disabled={busy || approval.doneAt != null}
+                              onClick={() => void markDone(approval)}
+                            >
+                              {approval.doneAt != null ? 'Done by you' : busy ? 'Saving…' : 'Mark as done'}
+                            </button>
+                          </>
+                        ) : null}
+                        {left > 0 ? (
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--small history-row__undo"
+                            disabled={busy}
+                            onClick={() => void undoDecision(approval)}
+                            title="Undo within ten seconds of the decision. Nothing stays recorded."
+                          >
+                            Undo ({left}s)
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--small approval-card__delete"
+                          disabled={busy}
+                          onClick={() => void removeDecided(approval)}
+                          aria-label={`Delete ${approval.title} from history`}
+                        >
+                          <Icon name="trash" size={12} /> {busy ? 'Deleting…' : 'Delete'}
+                        </button>
+                      </div>
+                      {left === 0 ? <p className="history-row__locked">Locked after ten seconds.</p> : null}
+                    </div>
+                  ) : null}
                 </li>
               );
             })}
