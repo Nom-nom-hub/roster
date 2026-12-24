@@ -208,15 +208,19 @@ fn require_reply(label: &str, events: &[ChatEvent]) -> Result<Message, String> {
 }
 
 fn walk_files(dir: &Path, out: &mut Vec<(String, u64)>) {
+    walk_files_from(dir, dir, out);
+}
+
+fn walk_files_from(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return; };
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(kind) = entry.file_type() else { continue; };
         if kind.is_dir() {
-            walk_files(&path, out);
+            walk_files_from(root, &path, out);
         } else if kind.is_file() {
             let rel = path
-                .strip_prefix(dir)
+                .strip_prefix(root)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_default();
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
@@ -623,7 +627,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             "general",
-            "@Finance check the finance records and tell us what we spent this week.",
+            "@Finance check the finance records and tell us what we spent this week. Sales: stay quiet, Finance answers this one.",
             Some(vec![finance.id, sales.id]),
         )
         .await;
@@ -794,7 +798,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", sales.id),
-            "Call request_approval directly (not draft_approval) once to raise this outbound message card and send nothing: kind 'message', title 'Follow-up to Northwind', recipient 'Northwind', content 'Hi Northwind, just checking in on your quote.', facts [{'label':'Client','value':'Northwind'}]. Then tell me it is waiting for the owner.",
+            "Call request_approval directly (not draft_approval) once to raise this outbound message card and send nothing: kind 'message', title 'Follow-up to Northwind', recipient 'Northwind', content 'Hi Northwind, just checking in on your quote.', facts [{'label':'Client','value':'Northwind'}]. Omit the job field; no job is linked. Then tell me it is waiting for the owner.",
             None,
         )
         .await;
@@ -920,7 +924,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", sales.id),
-            "Open a hiring opening with open_candidate for a QA Bot in Engineering. Use position 'QA Bot', title 'QA Bot', dept 'Engineering', duties ['Check every release', 'Report bugs clearly'], tone 'green', reason 'Checks every release', cost_per_day 12. Do not propose yet; then tell me the candidate id and cost per day.",
+            "Open a hiring opening with open_candidate for a QA Bot in Engineering. Use position 'QA Bot', title 'QA Bot', dept 'Engineering', duties ['Check every release', 'Report bugs clearly'], tone 'green', reason 'Checks every release', cost_per_day 12. Do not call ask_candidate or propose_hire; I will handle the rest. Then tell me the candidate id and cost per day.",
             None,
         )
         .await;
