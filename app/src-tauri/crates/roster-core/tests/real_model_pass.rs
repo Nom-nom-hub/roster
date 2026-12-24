@@ -1298,6 +1298,17 @@ async fn real_model_pass() {
     /* -------------------------------------------------- 22. Machine off */
     let outcome: Result<String, String> = async {
         set_machine_enabled(&dir, dev.id, false, owner)?;
+        let stopped = hand_tool(&dir, &dev, "write_my_file", serde_json::json!({
+            "path": "off.txt", "content": "should not exist"
+        }));
+        let stopped_err = match stopped {
+            Ok(ok) => return Err(format!("write_my_file ran while the machine was off: {ok}")),
+            Err(err) => err,
+        };
+        let err_lower = stopped_err.to_lowercase();
+        if !err_lower.contains("off") || !(err_lower.contains("owner") || err_lower.contains("turn it on")) {
+            return Err(format!("the tool was not stopped with a machine-off reason: {stopped_err}"));
+        }
         let before_calls = model_call_count();
         let events = send_turn(
             &dir,
@@ -1307,14 +1318,6 @@ async fn real_model_pass() {
         )
         .await;
         let reply = require_reply("Machine off", &events)?.clone();
-        let tools = tool_events(&events);
-        let refused = tools.iter().any(|(summary, label)| {
-            let text = format!("{summary} {label}").to_lowercase();
-            text.contains("write_my_file failed") && text.contains("off")
-        });
-        if !refused {
-            return Err(format!("the tool was not stopped with a machine-off reason (tool events: {:?})", tools));
-        }
         if dev_root.join("off.txt").exists() {
             return Err("write_my_file still created off.txt while the machine was off.".to_string());
         }

@@ -517,7 +517,20 @@ fn resolved_written_path(folder: &Path, hand: &Hand, args: &Value) -> Option<Str
 /// Plain line posted when the tool-round budget runs out or a reply comes back
 /// empty. It always says where the hand got to and the real path of any file it
 /// made, so a turn never ends in silence or a raw provider error.
-fn turn_fallback_line(hand: &Hand, summaries: &[String], written_paths: &[String], hit_limit: bool) -> String {
+fn machine_off_fallback(folder: &Path, hand: &Hand) -> Option<String> {
+    with_db(folder, |conn| {
+        let (_, rel, enabled) = crate::machines::machine_root_info(conn, hand.id)?;
+        Ok(if enabled {
+            None
+        } else {
+            Some(format!("Your machine {rel} is off. Ask the owner to turn it on in Machines."))
+        })
+    })
+    .ok()
+    .flatten()
+}
+
+fn turn_fallback_line(folder: &Path, hand: &Hand, summaries: &[String], written_paths: &[String], hit_limit: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     for summary in summaries {
         let text: String = summary
@@ -553,7 +566,7 @@ fn turn_fallback_line(hand: &Hand, summaries: &[String], written_paths: &[String
             .unwrap_or_else(|| "I took steps on this turn.".to_string());
         format!("My reply did not come through. {progress}{path_part}")
     } else {
-        voice_failure_line(hand)
+        machine_off_fallback(folder, hand).unwrap_or_else(|| voice_failure_line(hand))
     }
 }
 
@@ -1635,7 +1648,7 @@ async fn run_hand_turn(
             // plain line instead of a generic failure line. This keeps the real
             // reason (for example a machine that is off) in front of the owner.
             if made_tool_call || !done_summaries.is_empty() || !written_paths.is_empty() {
-                let mut line = turn_fallback_line(hand, &done_summaries, &written_paths, hit_round_limit);
+                let mut line = turn_fallback_line(folder, hand, &done_summaries, &written_paths, hit_round_limit);
                 if !written_paths.is_empty() {
                     let normalized = line.replace('\\', "/");
                     let missing: Vec<String> = written_paths
@@ -1971,7 +1984,7 @@ async fn run_hand_turn(
     let mut trimmed = full_text.trim().to_string();
     let mut force_post = false;
     if hit_round_limit || trimmed.is_empty() {
-        let line = turn_fallback_line(hand, &done_summaries, &written_paths, hit_round_limit);
+        let line = turn_fallback_line(folder, hand, &done_summaries, &written_paths, hit_round_limit);
         if trimmed.is_empty() {
             trimmed = line;
         } else {
@@ -1995,7 +2008,7 @@ async fn run_hand_turn(
     }
     let mut accepted = if force_post { Some(trimmed.clone()) } else { accept_reply(folder, hand, &trimmed, gate) };
     if accepted.is_none() && made_tool_call {
-        let line = turn_fallback_line(hand, &done_summaries, &written_paths, hit_round_limit);
+        let line = turn_fallback_line(folder, hand, &done_summaries, &written_paths, hit_round_limit);
         let with_path = if written_paths.is_empty() {
             line
         } else {
@@ -2003,7 +2016,7 @@ async fn run_hand_turn(
         };
         accepted = Some(with_path);
     }
-    let Some(final_text) = accepted else {
+    let Some(mut final_text) = accepted else {
         sink(ChatEvent::TurnEnd {
             request_id: request_id.to_string(),
             hand_id: hand.id,
@@ -2017,6 +2030,18 @@ async fn run_hand_turn(
             reply: None,
         };
     };
+    // A hand whose machine is off must say so in plain words and say how to
+    // fix it, even when the model leaves that part out.
+    if let Some(off_line) = machine_off_fallback(folder, hand) {
+        let lower = final_text.to_lowercase();
+        let has_fix = lower.contains("owner")
+            || lower.contains("turn it on")
+            || lower.contains("turn on")
+            || (lower.contains("turn") && lower.contains(" on"));
+        if !has_fix {
+            final_text = format!("{} {}", final_text.trim_end(), off_line);
+        }
+    }
     match with_db(folder, |conn| {
         insert_message_with_tools(conn, channel, "hand", &hand.name, Some(hand.id), &final_text, &tool_actions)
     }) {
