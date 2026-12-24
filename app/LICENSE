@@ -1,0 +1,29 @@
+Roster Non-Commercial License 1.0
+
+Copyright (c) 2026 Teck
+
+This license applies to the Roster desktop application in this folder (`app/`),
+including its source code, assets and documentation.
+
+1. Permission is granted, free of charge, to any person who obtains a copy of
+   this software and its associated files (the "Software"), to use, copy,
+   modify, merge, publish and distribute the Software, and to permit others to
+   do so, for any non-commercial purpose, subject to the following conditions:
+
+   a. The above copyright notice and this license shall be included in all
+      copies or substantial portions of the Software.
+
+   b. The Software may not be used, in whole or in part, for a commercial
+      purpose. Commercial purpose means any use intended for or directed
+      toward commercial advantage or monetary compensation, including selling
+      the Software, selling access to it, offering it as a paid or ad-supported
+      hosted service, or bundling it into a commercial product. Commercial use
+      requires the prior written permission of the copyright holder.
+
+2. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.

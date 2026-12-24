@@ -1,0 +1,3 @@
+/* App styles are split in two parts so each stays readable. */
+@import './app-base.css';
+@import './app-panels.css';
