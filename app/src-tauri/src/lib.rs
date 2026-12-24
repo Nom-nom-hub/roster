@@ -1,5 +1,8 @@
+mod driver;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use roster_core as core;
@@ -9,6 +12,22 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
 struct Chats(Mutex<HashMap<String, CancellationToken>>);
+
+/// Discard flags for runs that are still going, keyed by run id.
+#[derive(Default)]
+struct Runs(Mutex<HashMap<i64, Arc<AtomicBool>>>);
+
+fn allowed_hosts(folder: &std::path::Path) -> Result<Vec<String>, String> {
+    let conn = core::db::open_db(folder)?;
+    Ok(core::playbooks::list_allowed_sites(&conn)?
+        .into_iter()
+        .map(|s| s.host)
+        .collect())
+}
+
+fn make_driver(app: &AppHandle, folder: &std::path::Path, cancel: &Arc<AtomicBool>) -> Result<driver::WebviewDriver, String> {
+    Ok(driver::WebviewDriver::new(app.clone(), allowed_hosts(folder)?, cancel.clone()))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +40,7 @@ struct Bootstrap {
     fatal_error: Option<String>,
     data_folder: Option<String>,
     webview_enabled: bool,
+    webview_error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,7 +111,7 @@ fn default_company_dir(app: &AppHandle, name: &str) -> Result<String, String> {
 /* ----------------------------------------------------------------- commands */
 
 #[tauri::command]
-fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
+async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
     let positions = core::position_views();
     let default_dir = default_company_dir(&app, "").ok();
     let mut state = None;
@@ -105,7 +125,11 @@ fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
                 match core::check_database(&folder) {
                     Ok(()) => {
                         // Catch up a schedule missed while the app was closed, once.
-                        let mut driver = core::playbooks::NoBrowserDriver;
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        let mut driver = match make_driver(&app, &folder, &cancel) {
+                            Ok(d) => d,
+                            Err(_) => driver::WebviewDriver::new(app.clone(), Vec::new(), cancel.clone()),
+                        };
                         match core::playbooks::run_due_schedules(&folder, core::now_ms(), true, &mut driver) {
                             Ok(loaded) => state = Some(loaded),
                             Err(_) => match core::load_state(&folder) {
@@ -125,6 +149,17 @@ fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         }
         Err(_) => {}
     }
+    let (webview_enabled, webview_error) = if cfg!(feature = "embedded-webview") {
+        match driver::probe(&app) {
+            Ok(()) => (true, None),
+            Err(reason) => (false, Some(reason)),
+        }
+    } else {
+        (
+            false,
+            Some("The embedded web view is off in this build. Turn on the embedded-webview feature to use it.".to_string()),
+        )
+    };
     Ok(Bootstrap {
         version: env!("CARGO_PKG_VERSION").to_string(),
         state,
@@ -133,7 +168,8 @@ fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         pointer_error,
         fatal_error,
         data_folder,
-        webview_enabled: cfg!(feature = "embedded-webview"),
+        webview_enabled,
+        webview_error,
     })
 }
 
@@ -220,13 +256,40 @@ fn move_job(app: AppHandle, job_id: i64, status: String) -> Result<core::Company
 }
 
 #[tauri::command]
-fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+async fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
     let actor = core::owner_display_name(&folder);
-    let mut driver = core::playbooks::NoBrowserDriver;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut driver = make_driver(&app, &folder, &cancel)?;
+    let mut control = core::playbooks::RunControl {
+        cancel: cancel.clone(),
+        ..Default::default()
+    };
+    let work_app = app.clone();
+    let work_folder = folder.clone();
+    let work_cancel = cancel.clone();
+    let progress_folder = folder.clone();
+    control.on_progress = Some(Arc::new(move |run_id: i64| {
+        emit_run(&work_app, &progress_folder, run_id);
+    }));
+    let start_app = app.clone();
+    control.on_started = Some(Arc::new(move |run_id: i64| {
+        if let Ok(mut map) = start_app.state::<Runs>().0.lock() {
+            map.insert(run_id, work_cancel.clone());
+        }
+    }));
     // A playbook card resumes its paused run from the exact step; other cards
     // take the normal approval path.
-    core::playbooks::approve_approval(&folder, id, &actor, &mut driver)
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        core::playbooks::approve_approval_with(&work_folder, id, &actor, &mut driver, &control)
+    })
+    .await
+    .map_err(|e| format!("The run could not finish: {e}"))?;
+    if let Ok(mut map) = app.state::<Runs>().0.lock() {
+        map.clear();
+    }
+    let _ = cancel;
+    result
 }
 
 #[tauri::command]
@@ -278,11 +341,66 @@ fn delete_playbook(app: AppHandle, id: i64) -> Result<core::CompanyState, String
     core::playbooks::delete_playbook(&folder, id)
 }
 
+/// Load the latest run and push it to the window, so the Workspace shows the
+/// step in progress and the page while a run is going.
+fn emit_run(app: &AppHandle, folder: &std::path::Path, run_id: i64) {
+    if let Ok(state) = core::load_state(folder) {
+        if let Some(run) = state.playbook_runs.into_iter().find(|r| r.id == run_id) {
+            let _ = app.emit("playbook:event", run);
+        }
+    }
+}
+
 #[tauri::command]
-fn run_playbook(app: AppHandle, playbook_id: i64, job_id: Option<i64>) -> Result<core::CompanyState, String> {
+async fn run_playbook(app: AppHandle, playbook_id: i64, job_id: Option<i64>) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    let mut driver = core::playbooks::NoBrowserDriver;
-    core::playbooks::run_playbook(&folder, playbook_id, job_id, "manual", &mut driver)
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut driver = make_driver(&app, &folder, &cancel)?;
+    let mut control = core::playbooks::RunControl {
+        cancel: cancel.clone(),
+        ..Default::default()
+    };
+    let emit_app = app.clone();
+    let emit_folder = folder.clone();
+    control.on_progress = Some(Arc::new(move |run_id: i64| {
+        emit_run(&emit_app, &emit_folder, run_id);
+    }));
+    let start_app = app.clone();
+    let start_cancel = cancel.clone();
+    control.on_started = Some(Arc::new(move |run_id: i64| {
+        if let Ok(mut map) = start_app.state::<Runs>().0.lock() {
+            map.insert(run_id, start_cancel.clone());
+        }
+    }));
+    let work_folder = folder.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        core::playbooks::run_playbook_with(&work_folder, playbook_id, job_id, "manual", &mut driver, &control)
+    })
+    .await
+    .map_err(|e| format!("The run could not finish: {e}"))?;
+    if let Ok(mut map) = app.state::<Runs>().0.lock() {
+        map.clear();
+    }
+    result
+}
+
+/// Discard a running run. The run thread stops at once and writes the reason;
+/// a paused run is stopped here directly.
+#[tauri::command]
+fn stop_run(app: AppHandle, run_id: i64) -> Result<core::CompanyState, String> {
+    let flag = {
+        let runs = app.state::<Runs>();
+        let map = runs.0.lock().map_err(|_| "The run list is busy.".to_string())?;
+        map.get(&run_id).cloned()
+    };
+    let folder = company_dir(&app)?;
+    if let Some(flag) = flag {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Return the current state; the run thread sends the final update.
+        return core::load_state(&folder);
+    }
+    let actor = core::owner_display_name(&folder);
+    core::playbooks::stop_run(&folder, run_id, &actor)
 }
 
 #[tauri::command]
@@ -318,10 +436,27 @@ fn delete_job_schedule(app: AppHandle, job_id: i64) -> Result<core::CompanyState
 }
 
 #[tauri::command]
-fn tick_schedules(app: AppHandle) -> Result<core::CompanyState, String> {
+async fn tick_schedules(app: AppHandle) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    let mut driver = core::playbooks::NoBrowserDriver;
-    core::playbooks::run_due_schedules(&folder, core::now_ms(), false, &mut driver)
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut driver = make_driver(&app, &folder, &cancel)?;
+    let mut control = core::playbooks::RunControl {
+        cancel: cancel.clone(),
+        ..Default::default()
+    };
+    let emit_app = app.clone();
+    let emit_folder = folder.clone();
+    control.on_progress = Some(Arc::new(move |run_id: i64| {
+        emit_run(&emit_app, &emit_folder, run_id);
+    }));
+    let register = app.clone();
+    let register_cancel = cancel.clone();
+    control.on_started = Some(Arc::new(move |run_id: i64| {
+        if let Ok(mut map) = register.state::<Runs>().0.lock() {
+            map.insert(run_id, register_cancel.clone());
+        }
+    }));
+    core::playbooks::run_due_schedules_controlled(&folder, core::now_ms(), false, &mut driver, &control)
 }
 
 #[tauri::command]
@@ -571,6 +706,7 @@ fn stop_chat(chats: State<'_, Chats>, request_id: String) -> Result<(), String> 
 pub fn run() {
     tauri::Builder::default()
         .manage(Chats::default())
+        .manage(Runs::default())
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             default_company_dir_for,
@@ -613,6 +749,7 @@ pub fn run() {
             update_playbook,
             delete_playbook,
             run_playbook,
+            stop_run,
             allow_site,
             remove_allowed_site,
             save_job_schedule,

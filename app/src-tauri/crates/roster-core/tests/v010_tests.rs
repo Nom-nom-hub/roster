@@ -48,8 +48,16 @@ impl BrowserDriver for MockDriver {
         self.calls.push(format!("open {url}"));
         Ok(url.to_string())
     }
+    fn page_text(&mut self) -> Result<String, String> {
+        self.calls.push("text".to_string());
+        Ok("Example Domain".to_string())
+    }
     fn fill(&mut self, field: &str, value: &str) -> Result<(), String> {
         self.calls.push(format!("fill {field}={value}"));
+        Ok(())
+    }
+    fn wait_for(&mut self, condition: &str, _timeout_ms: u64) -> Result<(), String> {
+        self.calls.push(format!("wait {condition}"));
         Ok(())
     }
     fn click(&mut self, label: &str) -> Result<(), String> {

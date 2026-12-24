@@ -296,8 +296,10 @@ export function createPreviewApi(): RosterApi {
   const actionText = (step: PlaybookStep): string => {
     switch (step.kind) {
       case 'open_site': return `Open ${step.target}`;
+      case 'read_text': return 'Read the page text';
       case 'fill_field': return `Fill "${step.target}" with "${step.value}"`;
       case 'click_button': return `Click "${step.target}"`;
+      case 'wait_for': return `Wait for "${step.target}" to show on the page`;
       case 'read_number': return `Read the number from "${step.target}"`;
       case 'write_record': return `Write the record: ${step.target || step.value}`;
       default: return `Run step type ${step.kind}`;
@@ -313,28 +315,62 @@ export function createPreviewApi(): RosterApi {
     if (target <= localNow) target += day;
     return target - tzOffsetMin * 60 * 1000;
   };
-  const executePreviewRun = (
-    state: CompanyState,
+  const runListeners = new Set<(run: PlaybookRun) => void>();
+  const stopFlags = new Set<number>();
+  const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+  const emitRun = (run: PlaybookRun) => {
+    runListeners.forEach((fn) => fn({ ...run, steps: run.steps.map((s) => ({ ...s })) }));
+  };
+  /** Text of a public page the browser preview can show. example.com is a fixed
+   *  IANA page, so the preview demo can wait for its words; every other page
+   *  fails honestly because the preview has no real browser engine. */
+  const previewPageText = (url: string): string => {
+    if (normalizeHost(url) === 'example.com') {
+      return 'Example Domain This domain is for use in illustrative examples in documents. You may use this domain in literature without prior coordination or asking for permission.';
+    }
+    return '';
+  };
+  const previewError = (what: string, url: string): string => {
+    const host = normalizeHost(url);
+    if (host === 'example.com') return `The browser preview cannot find ${what} on example.com. Use the desktop app on Windows to drive real pages.`;
+    return `The browser preview has no real browser to drive ${host || 'this page'}. Use the desktop app on Windows.`;
+  };
+  const executePreviewRun = async (
     playbook: Playbook,
     runId: number,
     approvedStep: number | null,
-  ): CompanyState => {
-    let next = state;
-    const run = next.playbookRuns!.find((r) => r.id === runId)!;
-    const draft: PlaybookRun = { ...run, steps: run.steps.map((s) => ({ ...s })) };
-    const hand = next.hands.find((h) => h.id === draft.handId);
-    const handName = hand?.name ?? 'A hand';
-    const job = draft.jobId != null ? next.jobs.find((j) => j.id === draft.jobId) : undefined;
-    const audit = (action: string, summary: string) => {
-      next = { ...next, audit: [auditRow(next, handName, draft.handId, 'playbook', action, summary, 'hand', String(draft.handId)), ...(next.audit ?? [])] };
+  ): Promise<CompanyState> => {
+    const readDraft = (): CompanyState => require();
+    const saveRun = (draft: PlaybookRun): CompanyState => {
+      const current = readDraft();
+      const next = commit({
+        ...current,
+        playbookRuns: (current.playbookRuns ?? []).map((r) => (r.id === runId ? { ...draft, steps: draft.steps } : r)),
+      });
+      emitRun(draft);
+      return next;
     };
-    const saveRun = (): CompanyState => ({ ...next, playbookRuns: next.playbookRuns!.map((r) => (r.id === runId ? { ...draft, steps: draft.steps } : r)) });
-    let index = Math.max(0, draft.currentStep);
+    const addAudit = (handName: string, handId: number, action: string, summary: string) => {
+      const current = readDraft();
+      return commit({
+        ...current,
+        audit: [auditRow(current, handName, handId, 'playbook', action, summary, 'hand', String(handId)), ...(current.audit ?? [])],
+      });
+    };
+    let index = Math.max(0, readDraft().playbookRuns?.find((r) => r.id === runId)?.currentStep ?? 0);
     while (index < playbook.steps.length) {
+      const state = readDraft();
+      const base = state.playbookRuns?.find((r) => r.id === runId);
+      if (!base || base.status !== 'running') return state;
+      const draft: PlaybookRun = { ...base, steps: base.steps.map((s) => ({ ...s })) };
+      const hand = state.hands.find((h) => h.id === draft.handId);
+      const handName = hand?.name ?? 'A hand';
+      const job = draft.jobId != null ? state.jobs.find((j) => j.id === draft.jobId) : undefined;
       const step = playbook.steps[index];
+      index = Math.max(0, draft.currentStep);
       if (step.askFirst && approvedStep !== index) {
         const page = draft.currentUrl.trim() || step.target;
-        const cardId = nextId(next.approvals);
+        const cardId = nextId(state.approvals);
         const card: Approval = {
           id: cardId,
           handId: draft.handId,
@@ -364,75 +400,141 @@ export function createPreviewApi(): RosterApi {
         draft.approvalId = cardId;
         draft.result = `Waiting for your approval before step ${index + 1} (${step.title}).`;
         draft.steps[index] = { ...draft.steps[index], status: 'paused', detail: 'Waiting for your approval.', at: Date.now() };
-        next = { ...next, approvals: [card, ...next.approvals] };
-        audit('run_paused', `Paused playbook "${playbook.name}" at step ${index + 1} (${step.title}): needs your approval`);
-        return saveRun();
+        const paused = commit({ ...state, approvals: [card, ...state.approvals], playbookRuns: state.playbookRuns!.map((r) => (r.id === runId ? { ...draft, steps: draft.steps } : r)) });
+        emitRun(draft);
+        return addAudit(handName, draft.handId, 'run_paused', `Paused playbook "${playbook.name}" at step ${index + 1} (${step.title}): needs your approval`);
       }
-      const host = step.kind === 'open_site' ? normalizeHost(step.target) : step.kind === 'write_record' ? '' : normalizeHost(step.target || draft.currentUrl);
-      if (host && !siteAllowed(next, host)) {
+      const host = step.kind === 'open_site' ? normalizeHost(step.target) : step.kind === 'write_record' ? '' : normalizeHost(draft.currentUrl);
+      if (host && !siteAllowed(state, host)) {
         draft.status = 'refused';
         draft.failedStep = `${index + 1}. ${step.title}`;
         draft.needsAllowHost = host;
         draft.result = `Step ${index + 1} (${step.title}) refused: ${host} is not on the allowed sites list. Allow the site, then run again.`;
         draft.finishedAt = Date.now();
-        draft.steps[index] = { ...draft.steps[index], status: 'refused', detail: `${host} is not on the allowed sites list.`, at: Date.now() };
-        audit('run_refused', `Refused playbook "${playbook.name}" at step ${index + 1} (${step.title}): ${host} is not on the allowed sites list`);
-        return saveRun();
+        draft.steps[index] = { ...draft.steps[index], status: 'refused', detail: `${host} is not on the allowed sites list.`, url: step.kind === 'open_site' ? step.target : draft.currentUrl, at: Date.now() };
+        saveRun(draft);
+        return addAudit(handName, draft.handId, 'run_refused', `Refused playbook "${playbook.name}" at step ${index + 1} (${step.title}): ${host} is not on the allowed sites list`);
+      }
+      // Live: show the step in progress and the page it is on.
+      draft.currentStep = index;
+      draft.result = `Step ${index + 1} (${step.title}): in progress`;
+      draft.steps[index] = {
+        ...draft.steps[index],
+        status: 'running',
+        detail: 'In progress…',
+        url: step.kind === 'open_site' ? step.target : draft.currentUrl,
+        at: Date.now(),
+      };
+      saveRun(draft);
+      await sleep(step.kind === 'wait_for' ? 1400 : 850);
+      if (stopFlags.has(runId)) {
+        stopFlags.delete(runId);
+        draft.status = 'stopped';
+        draft.result = `Stopped at step ${index + 1} (${step.title}): you pressed Discard.`;
+        draft.finishedAt = Date.now();
+        draft.steps[index] = { ...draft.steps[index], status: 'stopped', detail: 'Stopped: you pressed Discard.', at: Date.now() };
+        saveRun(draft);
+        return addAudit(handName, draft.handId, 'run_stopped', `Stopped playbook "${playbook.name}" at step ${index + 1}: you pressed Discard`);
       }
       let error: string | null = null;
       let detail = '';
-      if (step.kind === 'write_record') {
+      if (step.kind === 'open_site') {
+        const parsedHost = checkHttpUrl(step.target);
+        if (!parsedHost) {
+          error = 'Only http and https addresses can be opened. Local files and file paths are blocked.';
+        } else {
+          draft.currentUrl = step.target;
+          detail = `Opened ${step.target}`;
+        }
+      } else if (step.kind === 'read_text') {
+        const text = previewPageText(draft.currentUrl);
+        if (!text) error = previewError('any text', draft.currentUrl);
+        else detail = `Read: "${text.slice(0, 160)}${text.length > 160 ? '…' : ''}"`;
+      } else if (step.kind === 'wait_for') {
+        const text = previewPageText(draft.currentUrl);
+        if (!text) error = previewError('that text', draft.currentUrl);
+        else if (text.toLowerCase().includes(step.target.trim().toLowerCase())) detail = `Saw "${step.target}" on the page`;
+        else error = `The page did not show "${step.target}" within 15 seconds.`;
+      } else if (step.kind === 'fill_field') {
+        error = previewError(`the field "${step.target}"`, draft.currentUrl);
+      } else if (step.kind === 'click_button') {
+        error = previewError(`the button "${step.target}"`, draft.currentUrl);
+      } else if (step.kind === 'read_number') {
+        error = previewError(`the number "${step.target}"`, draft.currentUrl);
+      } else if (step.kind === 'write_record') {
         if (draft.jobId != null) {
           const comment = {
-            id: nextId(next.jobs.flatMap((j) => j.comments)),
+            id: nextId(state.jobs.flatMap((j) => j.comments)),
             jobId: draft.jobId,
             author: handName,
             handId: draft.handId,
             content: `Playbook "${playbook.name}": ${step.target || step.value}`,
             createdAt: Date.now(),
           };
-          next = { ...next, jobs: next.jobs.map((j) => (j.id === draft.jobId ? { ...j, comments: [...j.comments, comment], updatedAt: Date.now() } : j)) };
+          const current = readDraft();
+          commit({ ...current, jobs: current.jobs.map((j) => (j.id === draft.jobId ? { ...j, comments: [...j.comments, comment], updatedAt: Date.now() } : j)) });
           detail = `Wrote a record on job #${draft.jobId}`;
         } else {
           error = 'Link a job to this run to write a record.';
         }
-      } else {
-        error = BROWSER_OFF;
       }
       if (error) {
         draft.status = 'failed';
         draft.failedStep = `${index + 1}. ${step.title}`;
         draft.result = `Step ${index + 1} (${step.title}) failed: ${error}`;
         draft.finishedAt = Date.now();
-        draft.steps[index] = { ...draft.steps[index], status: 'failed', detail: draft.result, at: Date.now() };
-        audit('run_failed', `Playbook "${playbook.name}" stopped at step ${index + 1} (${step.title}): ${draft.result}`);
-        return saveRun();
+        draft.steps[index] = { ...draft.steps[index], status: 'failed', detail: draft.result, url: step.kind === 'open_site' ? step.target : draft.currentUrl, at: Date.now() };
+        saveRun(draft);
+        return addAudit(handName, draft.handId, 'run_failed', `Playbook "${playbook.name}" stopped at step ${index + 1} (${step.title}): ${draft.result}`);
       }
-      if (step.kind === 'open_site') draft.currentUrl = step.target;
-      draft.steps[index] = { ...draft.steps[index], status: 'done', detail, at: Date.now() };
-      audit('step_done', `Playbook "${playbook.name}" step ${index + 1} (${step.title}): ${detail}`);
+      draft.result = detail;
+      draft.steps[index] = { ...draft.steps[index], status: 'done', detail, url: draft.currentUrl, at: Date.now() };
       index += 1;
       draft.currentStep = index;
+      saveRun(draft);
+      addAudit(handName, draft.handId, 'step_done', `Playbook "${playbook.name}" step ${index} (${step.title}): ${detail}`);
     }
-    draft.status = 'done';
-    draft.result = `Finished ${playbook.steps.length} of ${playbook.steps.length} steps.`;
-    draft.finishedAt = Date.now();
-    audit('run_finished', `Finished playbook "${playbook.name}" with ${playbook.steps.length} of ${playbook.steps.length} steps`);
-    return saveRun();
+    const finalState = readDraft();
+    const finalRun = finalState.playbookRuns?.find((r) => r.id === runId);
+    if (finalRun && finalRun.status === 'running') {
+      const done: PlaybookRun = {
+        ...finalRun,
+        status: 'done',
+        currentStep: playbook.steps.length,
+        result: `Finished ${playbook.steps.length} of ${playbook.steps.length} steps.`,
+        finishedAt: Date.now(),
+        steps: finalRun.steps.map((s) => ({ ...s })),
+      };
+      saveRun(done);
+      const hand = finalState.hands.find((h) => h.id === done.handId);
+      return addAudit(hand?.name ?? 'A hand', done.handId, 'run_finished', `Finished playbook "${playbook.name}" with ${playbook.steps.length} of ${playbook.steps.length} steps`);
+    }
+    return finalState;
+  };
+  const checkHttpUrl = (url: string): string | null => {
+    const raw = url.trim();
+    if (!/^https?:\/\//i.test(raw)) return null;
+    if (raw.startsWith('/') || raw.toLowerCase().startsWith('file:')) return null;
+    try {
+      return new URL(raw).hostname.toLowerCase();
+    } catch {
+      return null;
+    }
   };
 
   const api: RosterApi = {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.10',
+        version: '0.0.11',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
         pointerError: null,
         fatalError: null,
         dataFolder: null,
-        webviewEnabled: false,
+        webviewEnabled: true,
+        webviewError: null,
       };
     },
     async defaultCompanyDir(name: string) {
@@ -751,7 +853,9 @@ export function createPreviewApi(): RosterApi {
             ...next.audit,
           ],
         };
-        return commit(executePreviewRun(next, playbook, run.id, resumeAt));
+        commit(next);
+        emitRun(updatedRun);
+        return await executePreviewRun(playbook, run.id, resumeAt);
       }
       const updated: Approval = { ...approval, status: 'approved', decidedAt: now, decidedBy: ownerOf(state), doneAt: null };
       let next: CompanyState = {
@@ -1078,7 +1182,7 @@ export function createPreviewApi(): RosterApi {
       const hand = state.hands.find((h) => h.id === playbook.handId);
       const job = jobId != null ? state.jobs.find((j) => j.id === jobId) : undefined;
       const now = Date.now();
-      const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', at: 0 }));
+      const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', url: '', at: 0 }));
       const run: PlaybookRun = {
         id: nextId(state.playbookRuns ?? []),
         playbookId,
@@ -1099,13 +1203,43 @@ export function createPreviewApi(): RosterApi {
         finishedAt: null,
         steps,
       };
-      let next: CompanyState = {
+      commit({
         ...state,
         playbookRuns: [run, ...(state.playbookRuns ?? [])],
         audit: [auditRow(state, hand?.name ?? 'A hand', playbook.handId, 'playbook', 'run_started', `Started playbook "${playbook.name}"${job ? ` on job "${job.title}"` : ''}`, 'hand', String(playbook.handId)), ...(state.audit ?? [])],
-      };
-      next = executePreviewRun(next, playbook, run.id, null);
-      return commit(next);
+      });
+      emitRun(run);
+      return await executePreviewRun(playbook, run.id, null);
+    },
+    async stopRun(runId: number) {
+      const state = require();
+      const run = state.playbookRuns?.find((r) => r.id === runId);
+      if (!run) throw new Error(`Playbook run ${runId} does not exist.`);
+      if (run.status === 'running') {
+        stopFlags.add(runId);
+        return state;
+      }
+      if (run.status === 'paused') {
+        const now = Date.now();
+        const stoppedAt = Math.max(0, run.currentStep);
+        const stopped: PlaybookRun = {
+          ...run,
+          status: 'stopped',
+          finishedAt: now,
+          result: `Stopped at step ${stoppedAt + 1} (${run.steps[stoppedAt]?.title ?? ''}): you pressed Discard.`,
+          approvalId: null,
+          steps: run.steps.map((s, i) => (i === stoppedAt ? { ...s, status: 'stopped' as const, detail: 'Stopped: you pressed Discard.', at: now } : s)),
+        };
+        const next = commit({
+          ...state,
+          approvals: run.approvalId != null ? state.approvals.map((a) => (a.id === run.approvalId ? { ...a, status: 'discarded' as const, decidedAt: now, decidedBy: ownerOf(state), doneAt: null } : a)) : state.approvals,
+          playbookRuns: state.playbookRuns!.map((r) => (r.id === runId ? stopped : r)),
+          audit: [auditRow(state, ownerOf(state), run.handId, 'playbook', 'run_stopped', `Stopped playbook "${run.playbookName}" at step ${stoppedAt + 1}: you pressed Discard`, 'hand', String(run.handId)), ...(state.audit ?? [])],
+        });
+        emitRun(stopped);
+        return next;
+      }
+      return state;
     },
     async allowSite(site: string) {
       const state = require();
@@ -1180,7 +1314,7 @@ export function createPreviewApi(): RosterApi {
           continue;
         }
         const actor = ownerOf(state);
-        const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', at: 0 }));
+        const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', url: '', at: 0 }));
         const run: PlaybookRun = {
           id: nextId(next.playbookRuns ?? []), playbookId: playbook.id, handId: playbook.handId, jobId: job.id,
           playbookName: playbook.name, status: 'running', currentStep: 0, totalSteps: steps.length, currentUrl: '',
@@ -1192,7 +1326,7 @@ export function createPreviewApi(): RosterApi {
           playbookRuns: [run, ...(next.playbookRuns ?? [])],
           audit: [auditRow(next, playbook.handId ? next.hands.find((h) => h.id === playbook.handId)?.name ?? 'A hand' : 'A hand', playbook.handId, 'playbook', 'run_started', `Started playbook "${playbook.name}" on job "${job.title}"`, 'hand', String(playbook.handId)), ...(next.audit ?? [])],
         };
-        next = executePreviewRun(next, playbook, run.id, null);
+        next = await executePreviewRun(playbook, run.id, null);
         const finished = next.playbookRuns!.find((r) => r.id === run.id)!;
         const resultText = finished.result;
         next = {
@@ -1226,7 +1360,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.10';
+      const current = '0.0.11';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -1329,6 +1463,10 @@ export function createPreviewApi(): RosterApi {
     onChatEvent(handler) {
       handlers.add(handler);
       return () => handlers.delete(handler);
+    },
+    onPlaybookEvent(handler) {
+      runListeners.add(handler);
+      return () => runListeners.delete(handler);
     },
   };
   return api;

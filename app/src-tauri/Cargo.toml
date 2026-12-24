@@ -1,14 +1,16 @@
 [package]
 name = "roster-app"
 description = "Roster: run a small company of AI hands from one desktop window."
-version = "0.0.10"
+version = "0.0.11"
 edition = "2021"
 rust-version = "1.80"
 publish = false
 
 [features]
-# Turn on the real embedded web view for a hand's workspace. Off by default:
-# browser steps fail honestly until it is switched on.
+# Turn on the real embedded web view for a hand's workspace. On by default:
+# the hidden WebView2 window handles browser steps and the Workspace frame
+# shows the live page. Turn it off with --no-default-features.
+default = ["embedded-webview"]
 embedded-webview = []
 
 [workspace]
@@ -27,3 +29,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 roster-core = { path = "crates/roster-core" }
 tokio-util = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation"] }

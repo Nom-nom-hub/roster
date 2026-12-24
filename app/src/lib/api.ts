@@ -8,6 +8,7 @@ import type {
   JobPatch,
   JobStatus,
   NewCompany,
+  PlaybookRun,
   PlaybookStep,
   SettingsInput,
   TestResult,
@@ -55,6 +56,7 @@ export interface RosterApi {
   updatePlaybook(id: number, name: string, steps: PlaybookStep[]): Promise<CompanyState>;
   deletePlaybook(id: number): Promise<CompanyState>;
   runPlaybook(playbookId: number, jobId?: number | null): Promise<CompanyState>;
+  stopRun(runId: number): Promise<CompanyState>;
   allowSite(site: string): Promise<CompanyState>;
   removeAllowedSite(site: string): Promise<CompanyState>;
   saveJobSchedule(jobId: number, playbookId: number, kind: 'hours' | 'daily', everyHours: number, atTime: string, tzOffsetMin: number): Promise<CompanyState>;
@@ -63,6 +65,7 @@ export interface RosterApi {
   sendMessage(requestId: string, channel: string, text: string, recipients?: number[]): Promise<void>;
   stopChat(requestId: string): Promise<void>;
   onChatEvent(handler: (event: ChatEvent) => void): () => void;
+  onPlaybookEvent(handler: (run: PlaybookRun) => void): () => void;
 }
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -113,6 +116,7 @@ const tauriApi: RosterApi = {
   updatePlaybook: (id, name, steps) => invoke<CompanyState>('update_playbook', { id, name, steps }),
   deletePlaybook: (id) => invoke<CompanyState>('delete_playbook', { id }),
   runPlaybook: (playbookId, jobId) => invoke<CompanyState>('run_playbook', { playbookId, jobId: jobId ?? null }),
+  stopRun: (runId) => invoke<CompanyState>('stop_run', { runId }),
   allowSite: (site) => invoke<CompanyState>('allow_site', { site }),
   removeAllowedSite: (site) => invoke<CompanyState>('remove_allowed_site', { site }),
   saveJobSchedule: (jobId, playbookId, kind, everyHours, atTime, tzOffsetMin) =>
@@ -125,6 +129,18 @@ const tauriApi: RosterApi = {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     listen<ChatEvent>('chat:event', (event) => handler(event.payload)).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  },
+  onPlaybookEvent: (handler) => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    listen<PlaybookRun>('playbook:event', (event) => handler(event.payload)).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
     });

@@ -2,7 +2,7 @@ export type Tone = 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'p
 export type FaceState = 'idle' | 'working' | 'thinking' | 'happy' | 'tired';
 export type JobStatus = 'backlog' | 'open' | 'doing' | 'waiting' | 'done';
 export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire' | 'channel' | 'rule' | 'spend' | 'playbook';
-export type StepKind = 'open_site' | 'fill_field' | 'click_button' | 'read_number' | 'write_record';
+export type StepKind = 'open_site' | 'read_text' | 'fill_field' | 'click_button' | 'wait_for' | 'read_number' | 'write_record';
 
 export interface PlaybookStep {
   id: string;
@@ -26,8 +26,9 @@ export interface RunStep {
   index: number;
   title: string;
   kind: StepKind | string;
-  status: 'pending' | 'done' | 'failed' | 'paused' | 'refused' | 'stopped';
+  status: 'pending' | 'running' | 'done' | 'failed' | 'paused' | 'refused' | 'stopped';
   detail: string;
+  url?: string;
   at: number;
 }
 
@@ -512,6 +513,7 @@ export interface Bootstrap {
   fatalError?: string | null;
   dataFolder?: string | null;
   webviewEnabled?: boolean;
+  webviewError?: string | null;
 }
 
 export type ChatEvent =
