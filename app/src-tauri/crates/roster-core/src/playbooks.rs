@@ -4,6 +4,9 @@
 //! the Audit page.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -15,9 +18,19 @@ use crate::models::{
     AllowedSite, CardFact, CompanyState, JobSchedule, Playbook, PlaybookRun, PlaybookStep, RunStep,
 };
 
-pub const STEP_KINDS: [&str; 5] = ["open_site", "fill_field", "click_button", "read_number", "write_record"];
+pub const STEP_KINDS: [&str; 7] = [
+    "open_site",
+    "read_text",
+    "fill_field",
+    "click_button",
+    "wait_for",
+    "read_number",
+    "write_record",
+];
 pub const BROWSER_OFF: &str =
-    "No browser surface is connected. Turn on the embedded web view feature to run browser steps.";
+    "The embedded web view could not start, so browser steps cannot run.";
+/// A whole run stops when it passes this many milliseconds.
+pub const RUN_TIME_CAP_MS: i64 = 2 * 60 * 1000;
 const LATE_GRACE_MS: i64 = 5 * 60 * 1000;
 
 /* ---------------------------------------------------------------- tables */
@@ -93,21 +106,32 @@ pub fn ensure_tables(conn: &Connection) -> Result<(), String> {
 
 /* -------------------------------------------------------------- driver */
 
-/// The real browser surface behind the feature flag. Tests use a local driver;
-/// the app ships with `NoBrowserDriver` so a browser step fails honestly until
-/// the embedded web view is switched on.
+/// The browser surface a run drives. The app uses a hidden WebView2 window on
+/// Windows; tests use a local page driver or a mock.
 pub trait BrowserDriver {
+    /// Open a page and return the address it really landed on (after redirects).
     fn open(&mut self, url: &str) -> Result<String, String>;
+    /// Return the visible text of the open page.
+    fn page_text(&mut self) -> Result<String, String>;
     fn fill(&mut self, field: &str, value: &str) -> Result<(), String>;
     fn click(&mut self, label: &str) -> Result<(), String>;
+    /// Wait until the page shows the text or matches the selector.
+    fn wait_for(&mut self, condition: &str, timeout_ms: u64) -> Result<(), String>;
     fn read_number(&mut self, what: &str) -> Result<String, String>;
+    /// Stop loading and drop any wait in progress. Called on Discard and on the
+    /// time cap.
+    fn stop(&mut self) {}
 }
 
+/// A driver that never touches a page: every browser step fails honestly.
 #[derive(Default)]
 pub struct NoBrowserDriver;
 
 impl BrowserDriver for NoBrowserDriver {
     fn open(&mut self, _url: &str) -> Result<String, String> {
+        Err(BROWSER_OFF.to_string())
+    }
+    fn page_text(&mut self) -> Result<String, String> {
         Err(BROWSER_OFF.to_string())
     }
     fn fill(&mut self, _field: &str, _value: &str) -> Result<(), String> {
@@ -116,8 +140,103 @@ impl BrowserDriver for NoBrowserDriver {
     fn click(&mut self, _label: &str) -> Result<(), String> {
         Err(BROWSER_OFF.to_string())
     }
+    fn wait_for(&mut self, _condition: &str, _timeout_ms: u64) -> Result<(), String> {
+        Err(BROWSER_OFF.to_string())
+    }
     fn read_number(&mut self, _what: &str) -> Result<String, String> {
         Err(BROWSER_OFF.to_string())
+    }
+}
+
+/* --------------------------------------------------------------- safety */
+
+/// The one gate every browser step passes: http and https only, no local files
+/// or paths, and the host must be on the allowlist.
+pub fn check_navigation_url(url: &str, allowed_hosts: &[String]) -> Result<String, String> {
+    let raw = url.trim();
+    if raw.is_empty() {
+        return Err("No page address was given.".to_string());
+    }
+    let lower = raw.to_lowercase();
+    let looks_local = lower.starts_with('/')
+        || lower.starts_with("~/")
+        || lower.starts_with("\\\\")
+        || lower.contains(":\\")
+        || lower == "about:blank"
+        || (!lower.contains("://") && (lower.contains('/') || lower.contains('\\')));
+    if looks_local {
+        return Err(
+            "Local files and file paths are blocked. Use a web address that starts with http:// or https://."
+                .to_string(),
+        );
+    }
+    let parsed = url::Url::parse(raw).map_err(|_| {
+        "That is not a full web address. Use one that starts with http:// or https://.".to_string()
+    })?;
+    let scheme = parsed.scheme().to_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(format!(
+            "Only http and https addresses can be opened. \"{scheme}\" pages and local files are blocked."
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Web addresses with a user name or password are blocked.".to_string());
+    }
+    let host = parsed.host_str().unwrap_or("").to_lowercase();
+    if host.is_empty() {
+        return Err("That web address has no site name.".to_string());
+    }
+    if !allowed_hosts.iter().any(|h| normalize_host(h) == host) {
+        return Err(format!(
+            "{host} is not on the allowed sites list. Allow the site, then run again."
+        ));
+    }
+    Ok(parsed.to_string())
+}
+
+/* --------------------------------------------------------------- control */
+
+pub type ProgressFn = Arc<dyn Fn(i64) + Send + Sync>;
+
+/// Shared control for one run: its total time limit, the Discard flag and the
+/// live progress hook.
+#[derive(Clone, Default)]
+pub struct RunControl {
+    /// Total time limit in milliseconds. `None` uses `RUN_TIME_CAP_MS`.
+    pub limit_ms: Option<i64>,
+    pub cancel: Arc<AtomicBool>,
+    pub on_progress: Option<ProgressFn>,
+    pub on_started: Option<ProgressFn>,
+}
+
+impl RunControl {
+    pub fn with_limit(ms: i64) -> Self {
+        Self {
+            limit_ms: Some(ms),
+            ..Self::default()
+        }
+    }
+    fn announce_start(&self, run_id: i64) {
+        if let Some(hook) = &self.on_started {
+            hook(run_id);
+        }
+    }
+    fn progress(&self, run_id: i64) {
+        if let Some(hook) = &self.on_progress {
+            hook(run_id);
+        }
+    }
+}
+
+fn plain_duration(ms: i64) -> String {
+    if ms >= 60_000 && ms % 60_000 == 0 {
+        let minutes = ms / 60_000;
+        format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+    } else if ms >= 1000 && ms % 1000 == 0 {
+        let seconds = ms / 1000;
+        format!("{seconds} second{}", if seconds == 1 { "" } else { "s" })
+    } else {
+        format!("{ms} milliseconds")
     }
 }
 
@@ -296,6 +415,20 @@ fn clean_steps(steps: Vec<PlaybookStep>) -> Result<Vec<PlaybookStep>, String> {
                     return Err(format!("Step {} needs a button or number to look for.", index + 1));
                 }
             }
+            "wait_for" => {
+                if target.is_empty() {
+                    return Err(format!("Step {} needs the text to wait for.", index + 1));
+                }
+                if !value.is_empty() {
+                    let secs: i64 = value
+                        .parse()
+                        .map_err(|_| format!("Step {} needs a wait in whole seconds, like 15.", index + 1))?;
+                    if !(1..=60).contains(&secs) {
+                        return Err(format!("Step {} can wait 1 to 60 seconds.", index + 1));
+                    }
+                }
+            }
+            "read_text" => {}
             "write_record" => {
                 if target.is_empty() && value.is_empty() {
                     return Err(format!("Step {} needs the record text.", index + 1));
@@ -492,7 +625,9 @@ fn save_run(conn: &Connection, run: &PlaybookRun) -> Result<(), String> {
 fn action_text(step: &PlaybookStep) -> String {
     match step.kind.as_str() {
         "open_site" => format!("Open {}", step.target),
+        "read_text" => "Read the page text".to_string(),
         "fill_field" => format!("Fill \"{}\" with \"{}\"", step.target, step.value),
+        "wait_for" => format!("Wait for \"{}\" to show on the page", step.target),
         "click_button" => format!("Click \"{}\"", step.target),
         "read_number" => format!("Read the number from \"{}\"", step.target),
         "write_record" => format!("Write the record: {}", if step.target.is_empty() { &step.value } else { &step.target }),
@@ -546,6 +681,48 @@ fn fail_step(
     Ok(())
 }
 
+/// Stop a run at a step and say why in plain words. Used by Discard and by the
+/// total time cap.
+fn stop_run_at(
+    conn: &Connection,
+    run: &mut PlaybookRun,
+    index: usize,
+    reason: &str,
+    hand_name: &str,
+) -> Result<(), String> {
+    let title = run
+        .steps
+        .get(index)
+        .map(|s| s.title.clone())
+        .unwrap_or_else(|| "the end".to_string());
+    run.status = "stopped".to_string();
+    run.result = format!("Stopped at step {} ({}): {reason}.", index + 1, title);
+    run.finished_at = Some(now_ms());
+    if let Some(step) = run.steps.get_mut(index) {
+        if step.status == "running" || step.status == "pending" || step.status == "paused" {
+            step.status = "stopped".to_string();
+            step.detail = format!("Stopped: {reason}.");
+            step.at = now_ms();
+        }
+    }
+    save_run(conn, run)?;
+    audit_conn(
+        conn,
+        hand_name,
+        Some(run.hand_id),
+        "playbook",
+        "run_stopped",
+        &format!(
+            "Stopped playbook \"{}\" at step {}: {reason}",
+            run.playbook_name,
+            index + 1
+        ),
+        "hand",
+        &run.hand_id.to_string(),
+    )?;
+    Ok(())
+}
+
 fn execute_run(
     conn: &Connection,
     run: &mut PlaybookRun,
@@ -553,14 +730,33 @@ fn execute_run(
     job_title: &str,
     driver: &mut dyn BrowserDriver,
     approved_step: Option<usize>,
+    control: &RunControl,
 ) -> Result<(), String> {
     let hand_name = get_hand(conn, run.hand_id)?
         .map(|h| h.name)
         .unwrap_or_else(|| "A hand".to_string());
     let steps = playbook.steps.clone();
+    let allowed_hosts: Vec<String> = list_allowed_sites(conn)?.into_iter().map(|s| s.host).collect();
+    let limit_ms = control.limit_ms.unwrap_or(RUN_TIME_CAP_MS);
+    let started = Instant::now();
     let mut index = run.current_step.max(0) as usize;
     while index < steps.len() {
         let step = &steps[index];
+        // Discard stops the whole run before the next step starts.
+        if control.cancel.load(Ordering::SeqCst) {
+            driver.stop();
+            stop_run_at(conn, run, index, "you pressed Discard", &hand_name)?;
+            control.progress(run.id);
+            return Ok(());
+        }
+        // The total time cap stops the whole run with a plain message.
+        if started.elapsed().as_millis() as i64 >= limit_ms {
+            driver.stop();
+            let reason = format!("the run passed the {} time limit", plain_duration(limit_ms));
+            stop_run_at(conn, run, index, &reason, &hand_name)?;
+            control.progress(run.id);
+            return Ok(());
+        }
         // An ask-first step pauses the run before anything happens.
         if step.ask_first && approved_step != Some(index) {
             let page = if run.current_url.trim().is_empty() {
@@ -672,13 +868,58 @@ fn execute_run(
             }
         }
 
+        // Mark the step as in progress and tell the window, so the Workspace
+        // shows the step and the page while it runs.
+        run.current_step = index as i64;
+        run.result = format!("Step {} ({}): in progress", index + 1, step.title);
+        if let Some(entry) = run.steps.get_mut(index) {
+            entry.status = "running".to_string();
+            entry.detail = "In progress…".to_string();
+            entry.url = if step.kind == "open_site" {
+                step.target.clone()
+            } else {
+                run.current_url.clone()
+            };
+            entry.at = now_ms();
+        }
+        save_run(conn, run)?;
+        control.progress(run.id);
+
         let result = match step.kind.as_str() {
-            "open_site" => driver.open(&step.target).map(|url| {
-                run.current_url = url.clone();
-                format!("Opened {url}")
+            "open_site" => match driver.open(&step.target) {
+                Ok(url) => match check_navigation_url(&url, &allowed_hosts) {
+                    Ok(clean) => {
+                        run.current_url = clean.clone();
+                        Ok(format!("Opened {clean}"))
+                    }
+                    Err(error) => Err(format!("The page went somewhere not allowed: {error}")),
+                },
+                Err(error) => Err(error),
+            },
+            "read_text" => driver.page_text().map(|text| {
+                let clean = text.trim();
+                let words: Vec<char> = clean.chars().collect();
+                let shown: String = if words.len() > 160 {
+                    format!("{}…", words.into_iter().take(160).collect::<String>())
+                } else {
+                    clean.to_string()
+                };
+                format!("Read: \"{shown}\"")
             }),
             "fill_field" => driver.fill(&step.target, &step.value).map(|_| format!("Filled \"{}\"", step.target)),
             "click_button" => driver.click(&step.target).map(|_| format!("Clicked \"{}\"", step.target)),
+            "wait_for" => {
+                let asked: u64 = if step.value.trim().is_empty() {
+                    15
+                } else {
+                    step.value.trim().parse::<u64>().unwrap_or(15).clamp(1, 60)
+                };
+                let remaining = (limit_ms - started.elapsed().as_millis() as i64).max(0) as u64;
+                let timeout_ms = (asked * 1000).min(remaining.max(1));
+                driver
+                    .wait_for(&step.target, timeout_ms)
+                    .map(|_| format!("Saw \"{}\" on the page", step.target))
+            }
             "read_number" => driver
                 .read_number(&step.target)
                 .map(|number| format!("Read {number} from \"{}\"", step.target)),
@@ -700,8 +941,11 @@ fn execute_run(
                 if let Some(entry) = run.steps.get_mut(index) {
                     entry.status = "done".to_string();
                     entry.detail = detail.clone();
+                    entry.url = run.current_url.clone();
                     entry.at = now_ms();
                 }
+                run.result = detail.clone();
+                save_run(conn, run)?;
                 audit_conn(
                     conn,
                     &hand_name,
@@ -712,10 +956,27 @@ fn execute_run(
                     "hand",
                     &run.hand_id.to_string(),
                 )?;
+                control.progress(run.id);
             }
             Err(error) => {
+                // A driver that aborted a wait because of Discard or the time
+                // cap must not look like a failed step.
+                if control.cancel.load(Ordering::SeqCst) {
+                    driver.stop();
+                    stop_run_at(conn, run, index, "you pressed Discard", &hand_name)?;
+                    control.progress(run.id);
+                    return Ok(());
+                }
+                if started.elapsed().as_millis() as i64 >= limit_ms {
+                    driver.stop();
+                    let reason = format!("the run passed the {} time limit", plain_duration(limit_ms));
+                    stop_run_at(conn, run, index, &reason, &hand_name)?;
+                    control.progress(run.id);
+                    return Ok(());
+                }
                 let plain = format!("Step {} ({}) failed: {error}", index + 1, step.title);
                 fail_step(conn, run, index, plain, &hand_name)?;
+                control.progress(run.id);
                 return Ok(());
             }
         }
@@ -723,11 +984,25 @@ fn execute_run(
         run.current_step = index as i64;
     }
 
+    if control.cancel.load(Ordering::SeqCst) {
+        driver.stop();
+        run.status = "stopped".to_string();
+        run.result = format!(
+            "Stopped after step {}: you pressed Discard.",
+            steps.len()
+        );
+        run.finished_at = Some(now_ms());
+        save_run(conn, run)?;
+        control.progress(run.id);
+        return Ok(());
+    }
+
     run.status = "done".to_string();
     run.current_step = steps.len() as i64;
     run.result = format!("Finished {} of {} steps.", steps.len(), steps.len());
     run.finished_at = Some(now_ms());
     save_run(conn, run)?;
+    control.progress(run.id);
     audit_conn(
         conn,
         &hand_name,
@@ -742,14 +1017,33 @@ fn execute_run(
     Ok(())
 }
 
-/// Start a real run. Browser steps fail with a plain message unless a driver
-/// is connected; ask-first steps pause and raise a real approval card.
+/// Start a real run. Browser steps use the given driver; ask-first steps pause
+/// and raise a real approval card.
 pub fn run_playbook(
     folder: &std::path::Path,
     playbook_id: i64,
     job_id: Option<i64>,
     trigger: &str,
     driver: &mut dyn BrowserDriver,
+) -> Result<CompanyState, String> {
+    run_playbook_with(
+        folder,
+        playbook_id,
+        job_id,
+        trigger,
+        driver,
+        &RunControl::default(),
+    )
+}
+
+/// Start a real run with a time cap, a Discard flag and live progress.
+pub fn run_playbook_with(
+    folder: &std::path::Path,
+    playbook_id: i64,
+    job_id: Option<i64>,
+    trigger: &str,
+    driver: &mut dyn BrowserDriver,
+    control: &RunControl,
 ) -> Result<CompanyState, String> {
     let conn = open_db(folder)?;
     let playbook = get_playbook(&conn, playbook_id)?.ok_or_else(|| "That playbook does not exist.".to_string())?;
@@ -770,6 +1064,7 @@ pub fn run_playbook(
             kind: step.kind.clone(),
             status: "pending".to_string(),
             detail: String::new(),
+            url: String::new(),
             at: 0,
         })
         .collect();
@@ -783,6 +1078,7 @@ pub fn run_playbook(
     )
     .map_err(|e| format!("Could not start the playbook run: {e}"))?;
     let run_id = conn.last_insert_rowid();
+    control.announce_start(run_id);
     audit_conn(
         &conn,
         &hand.name,
@@ -798,7 +1094,8 @@ pub fn run_playbook(
         &hand.id.to_string(),
     )?;
     let mut run = get_run(&conn, run_id)?.ok_or_else(|| "The playbook run could not be read back.".to_string())?;
-    execute_run(&conn, &mut run, &playbook, &job_title, driver, None)?;
+    control.progress(run.id);
+    execute_run(&conn, &mut run, &playbook, &job_title, driver, None, control)?;
     load_state_conn(&conn, folder)
 }
 
@@ -809,6 +1106,17 @@ pub fn approve_approval(
     approval_id: i64,
     actor: &str,
     driver: &mut dyn BrowserDriver,
+) -> Result<CompanyState, String> {
+    approve_approval_with(folder, approval_id, actor, driver, &RunControl::default())
+}
+
+/// Approve a paused card with a time cap, a Discard flag and live progress.
+pub fn approve_approval_with(
+    folder: &std::path::Path,
+    approval_id: i64,
+    actor: &str,
+    driver: &mut dyn BrowserDriver,
+    control: &RunControl,
 ) -> Result<CompanyState, String> {
     let conn = open_db(folder)?;
     let approval = get_approval(&conn, approval_id)?.ok_or_else(|| format!("Approval {approval_id} does not exist."))?;
@@ -858,7 +1166,25 @@ pub fn approve_approval(
         &run.hand_id.to_string(),
     )?;
     let resume_at = run.current_step.max(0) as usize;
-    execute_run(&conn, &mut run, &playbook, &job_title, driver, Some(resume_at))?;
+    control.announce_start(run.id);
+    control.progress(run.id);
+    execute_run(&conn, &mut run, &playbook, &job_title, driver, Some(resume_at), control)?;
+    load_state_conn(&conn, folder)
+}
+
+/// Stop a run that has no live thread behind it, such as a paused run. A run
+/// that is still going is stopped through its Discard flag.
+pub fn stop_run(folder: &std::path::Path, run_id: i64, actor: &str) -> Result<CompanyState, String> {
+    let conn = open_db(folder)?;
+    let mut run = get_run(&conn, run_id)?.ok_or_else(|| format!("Playbook run {run_id} does not exist."))?;
+    if run.status == "running" || run.status == "paused" {
+        if let Some(card_id) = run.approval_id {
+            let _ = decide_approval_conn(&conn, card_id, Decision::Discard, None, actor);
+        }
+        let index = run.current_step.max(0) as usize;
+        run.approval_id = None;
+        stop_run_at(&conn, &mut run, index, "you pressed Discard", actor)?;
+    }
     load_state_conn(&conn, folder)
 }
 
@@ -1062,6 +1388,17 @@ pub fn run_due_schedules(
     catch_up: bool,
     driver: &mut dyn BrowserDriver,
 ) -> Result<CompanyState, String> {
+    run_due_schedules_controlled(folder, now, catch_up, driver, &RunControl::default())
+}
+
+/// Run every due schedule with a time cap, a Discard flag and live progress.
+pub fn run_due_schedules_controlled(
+    folder: &std::path::Path,
+    now: i64,
+    catch_up: bool,
+    driver: &mut dyn BrowserDriver,
+    control: &RunControl,
+) -> Result<CompanyState, String> {
     let due: Vec<JobSchedule> = {
         let conn = open_db(folder)?;
         schedules_by_job(&conn)?
@@ -1072,7 +1409,14 @@ pub fn run_due_schedules(
     for schedule in due {
         let late = catch_up || now - schedule.next_run_at > LATE_GRACE_MS;
         let trigger = if catch_up { "catchup" } else { "schedule" };
-        let run_result = run_playbook(folder, schedule.playbook_id, Some(schedule.job_id), trigger, driver);
+        let run_result = run_playbook_with(
+            folder,
+            schedule.playbook_id,
+            Some(schedule.job_id),
+            trigger,
+            driver,
+            control,
+        );
         let conn = open_db(folder)?;
         let latest = conn
             .query_row(

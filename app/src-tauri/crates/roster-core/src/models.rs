@@ -165,10 +165,13 @@ pub struct RunStep {
     pub index: i64,
     pub title: String,
     pub kind: String,
-    /// pending, done, failed, paused or refused.
+    /// pending, running, done, failed, paused, refused or stopped.
     pub status: String,
     #[serde(default)]
     pub detail: String,
+    /// The page the hand was on when this step ran.
+    #[serde(default)]
+    pub url: String,
     #[serde(default)]
     pub at: i64,
 }

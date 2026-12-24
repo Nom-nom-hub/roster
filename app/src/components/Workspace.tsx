@@ -6,8 +6,10 @@ import { BotFace, Icon } from './BotFace';
 
 const STEP_KINDS: Array<{ id: StepKind; label: string; targetLabel: string; valueLabel: string; targetPlaceholder: string; valuePlaceholder: string }> = [
   { id: 'open_site', label: 'Open a site', targetLabel: 'Site address', valueLabel: '', targetPlaceholder: 'https://example.com/orders', valuePlaceholder: '' },
+  { id: 'read_text', label: 'Read the page text', targetLabel: 'Note (optional)', valueLabel: '', targetPlaceholder: 'What to look for', valuePlaceholder: '' },
   { id: 'fill_field', label: 'Fill a field', targetLabel: 'Field name', valueLabel: 'Text to type', targetPlaceholder: 'Search', valuePlaceholder: 'today' },
   { id: 'click_button', label: 'Click a button', targetLabel: 'Button name', valueLabel: '', targetPlaceholder: 'Submit order', valuePlaceholder: '' },
+  { id: 'wait_for', label: 'Wait for text', targetLabel: 'Text to wait for', valueLabel: 'Seconds (optional)', targetPlaceholder: 'Order total', valuePlaceholder: '15' },
   { id: 'read_number', label: 'Read a number', targetLabel: 'What to read', valueLabel: '', targetPlaceholder: 'Overdue count', valuePlaceholder: '' },
   { id: 'write_record', label: 'Write a record', targetLabel: 'Record text', valueLabel: '', targetPlaceholder: 'Orders checked at noon', valuePlaceholder: '' },
 ];
@@ -40,6 +42,7 @@ export function Workspace({
   onState,
   notify,
   webviewEnabled,
+  webviewError,
   onOpenChat,
 }: {
   state: CompanyState;
@@ -48,6 +51,7 @@ export function Workspace({
   onState: (state: CompanyState) => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
   webviewEnabled: boolean;
+  webviewError?: string | null;
   onOpenChat: (handId: number) => void;
 }) {
   const hands = state.hands;
@@ -135,8 +139,13 @@ export function Workspace({
         return;
       }
       const def = STEP_KINDS.find((k) => k.id === steps[i].kind);
-      if (steps[i].target.trim() === '' && !(steps[i].kind === 'write_record' && steps[i].value.trim())) {
+      const optionalTarget = steps[i].kind === 'read_text';
+      if (steps[i].target.trim() === '' && !optionalTarget && !(steps[i].kind === 'write_record' && steps[i].value.trim())) {
         setFormError(`Step ${i + 1} needs ${def ? def.targetLabel.toLowerCase() : 'a target'}.`);
+        return;
+      }
+      if (steps[i].kind === 'wait_for' && steps[i].value.trim() !== '' && !/^\d+$/.test(steps[i].value.trim())) {
+        setFormError(`Step ${i + 1} needs a wait in whole seconds, like 15.`);
         return;
       }
       if (steps[i].kind === 'open_site' && !/^https?:\/\//i.test(steps[i].target.trim())) {
@@ -206,6 +215,16 @@ export function Workspace({
     }
   };
 
+  const discardRun = async (runId: number) => {
+    try {
+      const next = await api.stopRun(runId);
+      onState(next);
+      notify('info', 'Discard sent. The run stops at once.');
+    } catch (err) {
+      notify('error', String(err));
+    }
+  };
+
   const allowHost = async (host: string, playbookId: number, jobId?: number | null) => {
     if (busy) return;
     setBusy(true);
@@ -271,22 +290,21 @@ export function Workspace({
               <span className={`mini-pill ${url ? 'mini-pill--green' : ''}`}>{url ? 'Live' : 'Idle'}</span>
             </div>
             <div className="ws-frame__view">
-              {webviewEnabled && url ? (
-                <iframe className="ws-frame__iframe" src={url} title={`${hand.name}'s browser view`} sandbox="allow-same-origin allow-forms allow-scripts" referrerPolicy="no-referrer" />
-              ) : (
-                <div className="ws-frame__waiting">
+              {webviewEnabled && !webviewError && url ? (
+                <iframe key={url} className="ws-frame__iframe" src={url} title={`${hand.name}'s browser view`} sandbox="allow-same-origin allow-forms allow-scripts" referrerPolicy="no-referrer" />
+              ) : webviewError ? (
+                <div className="ws-frame__waiting" role="status">
                   <Icon name="eye" size={22} />
-                  <strong>{url ? 'Waiting for the embedded web view' : 'Waiting for a page'}</strong>
-                  <p>
-                    {url
-                      ? 'A page address is set, but the embedded web view is off in this build.'
-                      : `${hand.name} has not opened a page yet. The URL bar shows the page when a step really opens one.`}
-                  </p>
-                  <small>
-                    {webviewEnabled
-                      ? 'When a browser step opens a site, it loads here.'
-                      : 'Embedded web view is off by default. Browser steps fail with a plain message and never pretend to browse.'}
-                  </small>
+                  <strong>The embedded web view could not start</strong>
+                  <p>{webviewError}</p>
+                  <small>Browser steps fail with a plain message until the web view starts. Nothing pretends to browse.</small>
+                </div>
+              ) : (
+                <div className="ws-frame__waiting" role="status">
+                  <Icon name="eye" size={22} />
+                  <strong>Waiting for a page</strong>
+                  <p>{`${hand.name} has not opened a page yet. The URL bar shows the page when a step really opens one.`}</p>
+                  <small>When a browser step opens a site, the live page loads here.</small>
                 </div>
               )}
             </div>
@@ -303,6 +321,11 @@ export function Workspace({
               ) : (
                 <span className="mini-pill">Idle</span>
               )}
+              {activeRun && activeRun.status === 'running' ? (
+                <button type="button" className="btn btn--light btn--small ws-discard" onClick={() => void discardRun(activeRun.id)}>
+                  Discard run
+                </button>
+              ) : null}
             </div>
             {activeRun ? (
               <>
@@ -317,9 +340,9 @@ export function Workspace({
                 {activeRun.failedStep && activeRun.status === 'failed' ? <p className="ws-failed">Failed step: <b>{activeRun.failedStep}</b></p> : null}
                 {activeRun.needsAllowHost && activeRun.status === 'refused' ? (
                   <div className="ws-allow">
-                    <span><b>{activeRun.needsAllowHost}</b> is not on the allowed sites list.</span>
-                    <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void allowHost(activeRun.needsAllowHost as string, activeRun.playbookId, activeRun.jobId)}>
-                      Allow {activeRun.needsAllowHost}
+                    <span className="ws-allow__text"><b>{activeRun.needsAllowHost}</b> is not on the allowed sites list.</span>
+                    <button type="button" className="btn btn--dark btn--small ws-allow__btn" disabled={busy} onClick={() => void allowHost(activeRun.needsAllowHost as string, activeRun.playbookId, activeRun.jobId)}>
+                      Allow this site
                     </button>
                   </div>
                 ) : null}
@@ -347,6 +370,7 @@ export function Workspace({
                     <span className="ws-step__body">
                       <b>{i + 1}. {s.title}</b>
                       <small>{kindLabel(s.kind)} · {s.status}{s.detail ? ` — ${s.detail}` : ''}</small>
+                      {s.url ? <small className="ws-step__url" title={s.url}>{s.url}</small> : null}
                     </span>
                   </li>
                 ))}
@@ -420,8 +444,9 @@ export function Workspace({
                           <b>{i + 1}. {s.title}</b>
                           <small>
                             {kindLabel(s.kind)}
-                            {s.kind === 'open_site' || s.kind === 'fill_field' || s.kind === 'click_button' || s.kind === 'read_number' ? ` · ${s.target}` : ''}
+                            {s.kind === 'open_site' || s.kind === 'fill_field' || s.kind === 'click_button' || s.kind === 'wait_for' || s.kind === 'read_number' ? ` · ${s.target}` : ''}
                             {s.kind === 'fill_field' ? ` · “${s.value}”` : ''}
+                            {s.kind === 'wait_for' && s.value ? ` · ${s.value}s` : ''}
                             {s.askFirst ? ' · ask first' : ''}
                           </small>
                         </li>
@@ -548,9 +573,9 @@ export function Workspace({
                   {run.failedStep && run.status === 'failed' ? <p className="ws-failed">Step: <b>{run.failedStep}</b></p> : null}
                   {run.needsAllowHost && run.status === 'refused' ? (
                     <div className="ws-allow">
-                      <span><b>{run.needsAllowHost}</b> is not on the allowed sites list.</span>
-                      <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void allowHost(run.needsAllowHost as string, run.playbookId, run.jobId)}>
-                        Allow {run.needsAllowHost}
+                      <span className="ws-allow__text"><b>{run.needsAllowHost}</b> is not on the allowed sites list.</span>
+                      <button type="button" className="btn btn--dark btn--small ws-allow__btn" disabled={busy} onClick={() => void allowHost(run.needsAllowHost as string, run.playbookId, run.jobId)}>
+                        Allow this site
                       </button>
                     </div>
                   ) : null}

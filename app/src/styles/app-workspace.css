@@ -622,3 +622,61 @@
     padding: 14px 14px 24px;
   }
 }
+
+/* ------------------------------------------------- live run and allow row */
+
+.ws-task__head {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ws-discard {
+  margin-left: auto;
+}
+.ws-step--running {
+  border-color: rgba(122, 162, 255, 0.45);
+}
+.ws-step--running .ws-step__dot {
+  background: #a9c1ff;
+  box-shadow: 0 0 0 3px rgba(122, 162, 255, 0.22);
+}
+.ws-step__url {
+  color: #8fa8d8 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.ws-allow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ws-allow__text {
+  flex: 1 1 150px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.ws-allow__btn {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-height: 26px;
+  height: auto;
+  padding: 4px 10px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.ws-run .ws-allow {
+  margin-top: 2px;
+  padding: 7px 8px;
+}
+.ws-run .ws-allow__btn {
+  font-size: 10.5px;
+  padding: 3px 9px;
+  min-height: 24px;
+}

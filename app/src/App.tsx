@@ -186,6 +186,21 @@ export default function App() {
     return api.onChatEvent(onEvent);
   }, [notify, refresh]);
 
+  // Live playbook progress: the running step and the page it is on.
+  useEffect(() => {
+    return api.onPlaybookEvent((run) => {
+      setState((prev) => {
+        if (!prev) return prev;
+        const runs = prev.playbookRuns ?? [];
+        const exists = runs.some((r) => r.id === run.id);
+        return {
+          ...prev,
+          playbookRuns: exists ? runs.map((r) => (r.id === run.id ? run : r)) : [run, ...runs],
+        };
+      });
+    });
+  }, []);
+
   // While the app is open, check the job schedules once a minute.
   useEffect(() => {
     if (!inTauri || !state) return;
@@ -316,7 +331,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.10'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.11'}`;
     }
   })();
 
@@ -498,6 +513,7 @@ export default function App() {
             onState={setState}
             notify={notify}
             webviewEnabled={Boolean(boot.webviewEnabled)}
+            webviewError={boot.webviewError ?? null}
             onOpenChat={(handId) => openHand(handId)}
           />
         ) : (
