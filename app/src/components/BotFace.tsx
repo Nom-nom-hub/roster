@@ -58,10 +58,10 @@ export function BotFace({
   );
 }
 
-export function HumanFace({ size = 30, label = 'Teck', tone = 'sand' }: { size?: number; label?: string; tone?: 'sand' | 'ink' }) {
+export function HumanFace({ size = 30, label = '', tone = 'sand' }: { size?: number; label?: string; tone?: 'sand' | 'ink' }) {
   return (
     <span className={`human-face human-face--${tone}`} style={{ fontSize: `${size}px` }} aria-hidden="true">
-      <span>{label.slice(0, 1).toUpperCase()}</span>
+      <span>{(label.trim().slice(0, 1) || 'O').toUpperCase()}</span>
     </span>
   );
 }

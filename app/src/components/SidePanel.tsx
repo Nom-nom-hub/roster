@@ -20,9 +20,10 @@ export function SidePanel({
   focusApprovalId?: number | null;
 }) {
   const pending = state.approvals.filter((a) => a.status === 'pending');
+  const decided = state.approvals.filter((a) => a.status !== 'pending');
   const signed = state.approvals.find((a) => a.status === 'approved');
-  const activeJobs = state.jobs.filter((j) => j.status === 'open' || j.status === 'doing');
-  const doneJobs = state.jobs.filter((j) => j.status === 'done');
+  const activeJobs = state.jobs.filter((j) => !j.archived && (j.status === 'open' || j.status === 'doing'));
+  const doneJobs = state.jobs.filter((j) => !j.archived && j.status === 'done');
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
@@ -31,6 +32,20 @@ export function SidePanel({
   const [busyId, setBusyId] = useState<number | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [showSigned, setShowSigned] = useState(true);
+
+  const removeDecided = async (approval: Approval) => {
+    setBusyId(approval.id);
+    setApprovalError(null);
+    try {
+      const next = await api.deleteApproval(approval.id);
+      onState(next);
+      notify('info', 'Removed from approval history.');
+    } catch (err) {
+      setApprovalError(String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   useEffect(() => {
     if (focusApprovalId == null) return;
@@ -228,7 +243,7 @@ export function SidePanel({
             </p>
             <div className="approval-card__who">
               <span>Approved by</span>
-              <b>{signed.decidedBy ?? 'Teck'}</b>
+              <b>{signed.decidedBy?.trim() || 'the owner'}</b>
             </div>
             <p className="approval-card__foot">
               <Icon name="shield" size={12} /> Recorded in the sign-off log. Roster sends nothing by itself.
@@ -424,6 +439,47 @@ export function SidePanel({
         ) : null}
       </section>
 
+      {/* ------------------------------------------------ approval history */}
+      <section className="side-section">
+        <div className="side-head">
+          <strong>Approval history</strong>
+          <span className="mini-pill">{decided.length}</span>
+        </div>
+        {decided.length === 0 ? (
+          <p className="side-empty">Approved and discarded cards stay here. Decided cards are locked; you can delete them from this list.</p>
+        ) : (
+          <ul className="history-list">
+            {decided.map((approval) => {
+              const busy = busyId === approval.id;
+              return (
+                <li key={approval.id} className="history-row">
+                  <div className="history-row__head">
+                    <span className={`mini-pill ${approval.status === 'approved' ? 'mini-pill--green' : 'mini-pill--red'}`}>
+                      {approval.status === 'approved' ? 'Approved' : 'Discarded'}
+                    </span>
+                    <span>{formatWhen(approval.decidedAt ?? approval.createdAt)}</span>
+                  </div>
+                  <strong>{approval.title}</strong>
+                  <p>
+                    {KIND_LABEL[approval.kind] ?? approval.kind} · {approval.handName}
+                    {approval.decidedBy ? ` · ${approval.decidedBy}` : ''}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small history-row__delete"
+                    disabled={busy}
+                    onClick={() => void removeDecided(approval)}
+                    aria-label={`Delete ${approval.title} from history`}
+                  >
+                    <Icon name="trash" size={12} /> {busy ? 'Deleting…' : 'Delete'}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
       {/* ------------------------------------------------------------- log */}
       <section className="side-section">
         <div className="side-head">
@@ -552,6 +608,9 @@ export function SidePanel({
                 </div>
                 <strong>{incident.handName}</strong>
                 <p>{incident.detail}</p>
+                {incident.amended && incident.originalDetail ? (
+                  <small className="incident-row__original">Original: {incident.originalDetail}</small>
+                ) : null}
                 <small>Rule: {incident.ruleText}</small>
               </li>
             ))}

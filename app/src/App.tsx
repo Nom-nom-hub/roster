@@ -161,7 +161,7 @@ export default function App() {
           setErrors((list) => [...list.slice(-5), entry]);
           notify('error', event.message);
           if (viewRef.current !== 'chat' || channelRef.current !== ch) {
-            // The message stays in the channel feed even when Teck is elsewhere.
+            // The message stays in the channel feed even when the owner is elsewhere.
           }
           break;
         }
@@ -228,7 +228,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.4'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.5'}`;
     }
   })();
 

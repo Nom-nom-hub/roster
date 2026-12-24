@@ -8,12 +8,15 @@ pub struct Company {
     pub off_plate: String,
     pub folder: String,
     pub created_at: i64,
+    /// The owner's name, typed in setup or Settings. Blank means "the owner".
+    #[serde(default)]
+    pub owner_name: String,
 }
 
 pub const TONES: [&str; 7] = ["brown", "orange", "red", "green", "blue", "purple", "pink"];
 
-/// A role made by Teck or a hand: title, department, short duty list, palette
-/// colour and the tool set on the hand's record.
+/// A role made by the owner or a hand: title, department, short duty list,
+/// palette colour and tool set. Tool sets are always read live from the build.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomRoleInput {
@@ -106,6 +109,42 @@ pub struct Job {
     pub owner_variant: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Due date as YYYY-MM-DD, or empty when none is set.
+    #[serde(default)]
+    pub due_date: String,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub archive_reason: String,
+    #[serde(default)]
+    pub comments: Vec<JobComment>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JobComment {
+    pub id: i64,
+    pub job_id: i64,
+    pub author: String,
+    pub hand_id: Option<i64>,
+    pub content: String,
+    pub created_at: i64,
+}
+
+/// Fields a hand or the UI may change on a job. Missing fields stay as they are.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct JobPatch {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<i64>,
+    #[serde(default)]
+    pub due_date: Option<String>,
 }
 
 pub const APPROVAL_KINDS: [&str; 6] = ["email", "message", "payment", "post", "other", "hire"];
@@ -139,8 +178,8 @@ pub struct InterviewQa {
     pub answer: String,
 }
 
-/// The details of a hire approval card. The hand is created only when Teck
-/// approves the card. Edit can change the name or the position first.
+/// The details of a hire approval card. The hand is created only when the
+/// owner approves the card. Edit can change the name or the position first.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HireDraft {
@@ -151,7 +190,7 @@ pub struct HireDraft {
     pub why: String,
     pub profile: String,
     pub interview: Vec<InterviewQa>,
-    /// True when the Chief of Staff endorsed this hire before the card went to Teck.
+    /// True when the Chief of Staff endorsed this hire before the card went to the owner.
     #[serde(default)]
     pub chief_agreed: bool,
     #[serde(default)]
@@ -220,7 +259,7 @@ pub struct LogEntry {
 pub struct Rule {
     pub id: i64,
     pub text: String,
-    /// "Starter", "Teck" or the name of the hand that proposed it.
+    /// "Starter", "Owner" or the name of the hand that proposed it.
     pub source: String,
     pub created_at: i64,
 }
@@ -234,6 +273,10 @@ pub struct Incident {
     pub hand_name: String,
     pub detail: String,
     pub at: i64,
+    #[serde(default)]
+    pub amended: bool,
+    #[serde(default)]
+    pub original_detail: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -283,6 +326,8 @@ pub struct NewCompany {
     pub name: String,
     pub does: String,
     pub off_plate: String,
+    #[serde(default)]
+    pub owner_name: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

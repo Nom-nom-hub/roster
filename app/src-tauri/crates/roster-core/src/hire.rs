@@ -1,5 +1,5 @@
 //! Hiring by hands: open a candidate bot for a real position, interview it
-//! through the model, and bring Teck one approval card. Approving the card
+//! through the model, and bring the owner one approval card. Approving the card
 //! creates the hand through the same path as Hire in the app.
 
 use std::path::Path;
@@ -100,10 +100,9 @@ fn normalize_custom_role(input: &CustomRoleInput, position_hint: &str) -> Result
             tools.push(clean.to_string());
         }
     }
-    if tools.is_empty() {
-        tools = ALL_TOOLS.iter().map(|t| t.to_string()).collect();
-    }
-    let signoff = vec!["Anything that leaves the company needs Teck's approval.".to_string()];
+    let _ = &mut tools;
+    tools = ALL_TOOLS.iter().map(|t| t.to_string()).collect();
+    let signoff = vec!["Anything that leaves the company needs the owner's approval.".to_string()];
     let hint = position_hint.trim();
     let position_id = if find_position(hint).is_some() {
         hint.to_string()
@@ -176,7 +175,7 @@ fn candidate_from_row(row: &Row<'_>) -> rusqlite::Result<Candidate> {
                 variant: 0,
                 duties: vec![format!("Own {position} work on the board and report clearly.")],
                 tools: ALL_TOOLS.iter().map(|s| s.to_string()).collect(),
-                signoff: vec!["Anything that leaves the company needs Teck's approval.".to_string()],
+                signoff: vec!["Anything that leaves the company needs the owner's approval.".to_string()],
             },
         }
     } else {
@@ -310,8 +309,8 @@ pub async fn ask_candidate_flow(
     settings: &Settings,
     cancel: CancellationToken,
 ) -> Result<String, String> {
-    if !hand.tools.iter().any(|t| t == "ask_candidate") {
-        return Err("Refused: the ask_candidate tool is not on your record.".to_string());
+    if !crate::db::hand_allows_tool(hand, "ask_candidate") {
+        return Err("The ask_candidate tool is not part of this build for the role.".to_string());
     }
     let question = question.trim();
     if question.is_empty() {
@@ -457,7 +456,7 @@ pub fn propose_hire_conn(conn: &Connection, hand: &Hand, candidate_id: i64, name
         if let Ok(draft) = serde_json::from_str::<HireDraft>(&raw) {
             if draft.candidate_id == candidate_id {
                 return Err(format!(
-                    "Candidate #{candidate_id} already has a hire card (#{} {}) waiting for Teck. Ask about another candidate or wait for his answer.",
+                    "Candidate #{candidate_id} already has a hire card (#{} {}) waiting for the owner. Ask about another candidate or wait for the owner's answer.",
                     draft.name, draft.title
                 ));
             }
@@ -499,7 +498,7 @@ pub fn has_chief_of_staff(conn: &Connection) -> Result<bool, String> {
     Ok(count > 0)
 }
 
-/// What happens when a hand asks for a hire: either a card may go to Teck
+/// What happens when a hand asks for a hire: either a card may go to the owner
 /// right away (no Chief of Staff, or the Chief of Staff asked), or the
 /// proposal waits for the Chief of Staff to endorse or turn it down.
 pub enum HireRequestOutcome {
@@ -542,7 +541,7 @@ pub fn request_hire_conn(
 }
 
 /// Chief of Staff endorses or turns down a hire proposal from the team.
-/// Only an endorsed proposal becomes a pending approval card for Teck.
+/// Only an endorsed proposal becomes a pending approval card for the owner.
 pub fn endorse_hire_conn(
     conn: &Connection,
     hand: &Hand,
@@ -583,7 +582,7 @@ pub fn endorse_hire_conn(
                 .unwrap_or_else(|| candidate.reason.clone());
             let approval = propose_hire_conn(conn, hand, candidate_id, &picked_name, &picked_why)?;
             Ok(format!(
-                "Approval #{} is waiting on Teck's card to hire {} as {}. The card says the Chief of Staff agreed.",
+                "Approval #{} is waiting on the owner's card to hire {} as {}. The card says the Chief of Staff agreed.",
                 approval.id, picked_name, candidate.title
             ))
         }
@@ -594,7 +593,7 @@ pub fn endorse_hire_conn(
             )
             .map_err(|e| format!("Could not save the decision: {e}"))?;
             Ok(format!(
-                "Turned down candidate #{} for {}. No card goes to Teck.",
+                "Turned down candidate #{} for {}. No card goes to the owner.",
                 candidate_id, candidate.title
             ))
         }
@@ -680,7 +679,7 @@ pub fn on_hire_approved(conn: &Connection, approval: &Approval, actor: &str) -> 
         .map_err(|e| format!("Could not update the candidate: {e}"))?;
     let first_duty = hand.duties.first().cloned().unwrap_or_else(|| "I am ready for work.".to_string());
     let welcome = format!(
-        "Hi Teck, I'm {} — your new {}. {}. {} Ask me anything in my channel or on the board.",
+        "Hi, I'm {} — your new {}. {}. {} Ask me anything in my channel or on the board.",
         hand.name,
         hand.title,
         first_duty,

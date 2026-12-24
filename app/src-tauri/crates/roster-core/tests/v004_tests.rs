@@ -196,7 +196,7 @@ async fn instruction_with_words_only_reply_gets_one_nudge_then_a_tool_call() {
     let seen = bodies.lock().unwrap();
     assert_eq!(seen.len(), 3, "words round, nudge round, then the reply");
     assert!(
-        seen[1].contains("Teck gave you an instruction. Do it now with your tools."),
+        seen[1].contains("The owner gave you an instruction. Do it now with your tools."),
         "the nudge must be sent to the model"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -229,13 +229,13 @@ async fn hire_a_hand_with_no_role_reaches_a_card() {
             &serde_json::json!({"candidate": 1, "question": "What do you check before a refund?"}),
         ),
         text_reply("I check the order, the policy and the amount before I suggest a refund."),
-        // Round 5: propose the hire. With no Chief of Staff this goes straight to Teck as a card.
+        // Round 5: propose the hire. With no Chief of Staff this goes straight to the owner as a card.
         tool_reply(
             "propose_hire",
             &serde_json::json!({"candidate": 1, "name": "Theo Park", "why": "Keeps customer replies calm and on time."}),
         ),
         // Round 6: the final report.
-        text_reply("I opened a Support candidate and sent Teck the hire card for Theo Park."),
+        text_reply("I opened a Support candidate and sent the owner the hire card for Theo Park."),
     ])
     .await;
     point_at(&dir, url);
@@ -244,11 +244,11 @@ async fn hire_a_hand_with_no_role_reaches_a_card() {
     let seen = bodies.lock().unwrap();
     assert_eq!(seen.len(), 8, "nudge, open, two interviews with answers, propose, final reply");
     assert!(
-        seen[0].contains("Teck asked for a hand without naming a role"),
+        seen[0].contains("The owner asked for a hand without naming a role"),
         "the turn tells the hand to pick the role itself"
     );
     assert!(
-        seen[1].contains("Teck gave you an instruction. Do it now with your tools."),
+        seen[1].contains("The owner gave you an instruction. Do it now with your tools."),
         "a words-only answer to hire is nudged once"
     );
     let state = load_state(&dir).unwrap();
@@ -344,7 +344,7 @@ fn custom_role_is_created_from_the_hire_dialog_and_shows_on_hand_and_board() {
     assert_eq!(hand.dept, "Engineering");
     assert_eq!(hand.tone, "blue");
     assert_eq!(hand.duties, role.duties);
-    assert_eq!(hand.tools, role.tools);
+    assert_eq!(hand.tools, ALL_TOOLS.iter().map(|t| t.to_string()).collect::<Vec<_>>());
     assert!(!hand.signoff.is_empty());
 
     // The six built-in positions stay as quick picks.
@@ -360,7 +360,7 @@ fn custom_role_is_created_from_the_hire_dialog_and_shows_on_hand_and_board() {
     assert_eq!(job.owner_tone, "blue");
     let prompt = system_prompt(&dir, &hand, "general", &state.hands, false);
     assert!(prompt.contains("Build the desktop app."));
-    assert!(prompt.contains("You are Rae Lin, the Developer at Acme Studio."));
+    assert!(prompt.contains("You are Rae Lin, the Developer at Acme Studio, a bot called a hand"));
 
     // Everything survives a reopen.
     let reopened = load_state(&dir).unwrap();
@@ -437,7 +437,7 @@ async fn custom_role_is_created_through_open_candidate_and_propose_hire() {
         )
         .unwrap()
     };
-    assert!(proposed.contains("waiting on Teck's card"), "unexpected: {proposed}");
+    assert!(proposed.contains("waiting on the owner's card"), "unexpected: {proposed}");
     let state = load_state(&dir).unwrap();
     let card = state.approvals[0].clone();
     let draft = card.hire.clone().unwrap();
@@ -445,18 +445,18 @@ async fn custom_role_is_created_through_open_candidate_and_propose_hire() {
     assert_eq!(draft.dept, "Product");
     assert_eq!(draft.tone, "green");
     assert_eq!(draft.duties, vec!["Write test plans.", "Check releases before they ship."]);
-    assert_eq!(draft.tools, vec!["add_job", "move_job", "list_board", "ask_candidate"]);
+    assert_eq!(draft.tools, ALL_TOOLS.iter().map(|t| t.to_string()).collect::<Vec<_>>());
     assert!(card.content.contains("Duties:") && card.content.contains("Write test plans."));
 
     // Approving the card creates the hand with the custom role, not a built-in.
-    let state = decide_approval(&dir, card.id, Decision::Approve, None, "Teck").unwrap();
+    let state = decide_approval(&dir, card.id, Decision::Approve, None, "Owner").unwrap();
     let tam = state.hands.iter().find(|h| h.name == "Tam Rivera").expect("custom hand exists");
     assert_eq!(tam.position, "custom-qa-engineer");
     assert_eq!(tam.title, "QA Engineer");
     assert_eq!(tam.dept, "Product");
     assert_eq!(tam.tone, "green");
     assert_eq!(tam.duties, vec!["Write test plans.", "Check releases before they ship."]);
-    assert_eq!(tam.tools, vec!["add_job", "move_job", "list_board", "ask_candidate"]);
+    assert_eq!(tam.tools, ALL_TOOLS.iter().map(|t| t.to_string()).collect::<Vec<_>>());
 
     // propose_hire can also set the custom role at proposal time.
     {
@@ -491,13 +491,13 @@ async fn custom_role_is_created_through_open_candidate_and_propose_hire() {
     assert_eq!(second_draft.title, "Developer");
     assert_eq!(second_draft.dept, "Engineering");
     assert_eq!(second_draft.tone, "purple");
-    let state = decide_approval(&dir, second.id, Decision::Approve, None, "Teck").unwrap();
+    let state = decide_approval(&dir, second.id, Decision::Approve, None, "Owner").unwrap();
     let devon = state.hands.iter().find(|h| h.name == "Devon Cole").expect("developer hand exists");
     assert_eq!(devon.title, "Developer");
     assert_eq!(devon.dept, "Engineering");
     assert_eq!(devon.tone, "purple");
     assert_eq!(devon.duties, vec!["Build the app.", "Ship fixes."]);
-    assert_eq!(devon.tools, vec!["add_job", "move_job", "list_board"]);
+    assert_eq!(devon.tools, ALL_TOOLS.iter().map(|t| t.to_string()).collect::<Vec<_>>());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

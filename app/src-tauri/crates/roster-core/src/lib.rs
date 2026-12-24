@@ -10,7 +10,7 @@ pub mod update;
 pub use chat::{is_local_endpoint, mentioned_hands, pick_responders, send_message, EventSink};
 pub use db::*;
 pub use models::*;
-pub use positions::{position_views, POSITIONS};
+pub use positions::{position_views, ALL_TOOLS, POSITIONS};
 pub use provider::{chat_endpoint, ChatProvider, OpenAiCompat};
 pub use update::check_update;
 

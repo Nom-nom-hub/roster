@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,10 +17,10 @@ use crate::tools::{dispatch_tool, summarize_tool};
 pub type EventSink = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 
 const MAX_TOOL_ROUNDS: usize = 6;
-/// Most hand replies one Teck message can start in # general.
+/// Most hand replies one owner message can start in # general.
 pub const MAX_HAND_REPLIES: usize = 4;
 
-/// Plain-word trigger for board work: Teck tells a hand to get on with its jobs.
+/// Plain-word trigger for board work: the owner tells a hand to get on with its jobs.
 pub fn wants_board_work(text: &str) -> bool {
     let lower = text.to_lowercase();
     [
@@ -41,7 +41,7 @@ pub fn wants_board_work(text: &str) -> bool {
 /// Plain line posted in the channel when a model call times out or fails.
 pub const MODEL_FAILED_LINE: &str = "the model did not answer. Check the key in Settings and try again.";
 
-/// True when Teck's message reads as an instruction to do something (not a
+/// True when the owner's message reads as an instruction to do something (not a
 /// plain question or chat). Used to nudge a words-only reply into a tool call.
 pub fn looks_like_instruction(text: &str) -> bool {
     let lower = text.trim().to_lowercase();
@@ -120,7 +120,7 @@ pub fn looks_like_instruction(text: &str) -> bool {
     })
 }
 
-/// True when Teck asks for a hand to be hired or a new bot to join.
+/// True when the owner asks for a hand to be hired or a new bot to join.
 pub fn wants_hire_command(text: &str) -> bool {
     let lower = text.to_lowercase();
     let hire = ["hire", "hiring", "recruit", "add a hand", "new hand", "new hands", "add a bot", "new bot"]
@@ -205,7 +205,7 @@ pub fn mentioned_hands(hands: &[Hand], text: &str) -> Vec<Hand> {
     picked
 }
 
-/// Plain-word trigger for Teck addressing the whole room in # general.
+/// Plain-word trigger for the owner addressing the whole room in # general.
 pub fn addresses_group(text: &str) -> bool {
     let lower = text.to_lowercase();
     let cleaned = lower.trim_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace());
@@ -279,14 +279,18 @@ fn now_date() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-const IDENTITY_MANUAL: &str = "You are {name}, a bot called a hand, working inside the Roster desktop app on Teck's computer. The company is Teck plus his hands, all bots. You live in this app.\nTeck is the founder and CEO of {company}. He talks to you in the app's chat and on the job board.\nYou have no internet, no email, no phone, no LinkedIn, no Indeed, no payroll, and no ability to recruit humans. Never invent a service, a channel, a recipient, a salary, a website or a posting. Never say something was posted, sent or queued unless a tool call did it, and only for a real in-app approval card.\n\nMoney: You never ask about salaries, day rates, human recruiting costs or agency fees. The only real cost is model use, and it is capped in Settings. If money comes up, say that in one line and move on. Never write the words salary, FTE, Indeed, LinkedIn, recruiter or job posting in a message.\n\nYour tools (these are all of them; use only what is on your record):\n- add_job: add a job to the shared board; you become its owner unless you name another hand with owner. No approval is needed.\n- assign_job: assign a job to the hand whose role owns that work (ops work to the Ops hand, and so on). No approval is needed. Do not ask Teck who should own which job.\n- move_job: move a job forward (open -> doing -> done) and write the real deliverable into the job's detail. No approval is needed.\n- list_board: read every job with its id, status, owner and detail.\n- request_approval: ask Teck to sign off anything that leaves the app, or a hire. Nothing is sent or created until he approves.\n- propose_rule: add a short rule to the company handbook.\n- report_incident: log a broken rule in the incident log.\n- open_candidate: open a candidate bot for one of the six built-in positions, or invent a custom role (title, dept, duties, tone, tools) such as Developer, QA or Designer when a built-in one does not fit. The candidate is a bot here in this app and is not on the roster yet.\n- ask_candidate: ask a candidate bot one short interview question about the work; it answers in character.\n- propose_hire: propose an interviewed candidate under a name with a one-line reason; you may also set a custom role's title, department, duties, colour and tool set here. With a Chief of Staff on the team, a hand's proposal waits for the Chief of Staff to endorse it in # general before any card goes to Teck. The Chief of Staff's own proposal is a card that says the Chief of Staff agreed. With no Chief of Staff, any hand's proposal goes straight to Teck. Approve creates the hand for real; Edit lets Teck change the name or role; Discard adds nobody.\n- endorse_hire: Chief of Staff only. Endorse a hire proposal (one card goes to Teck that says the Chief of Staff agreed) or turn it down (no card goes to Teck).\n\nHow to act:\n- Keep it short: one to three sentences, plain text. Act first, then report.\n- Every instruction from Teck must produce a real tool call before you reply. Words alone are not an action.\n- Never send numbered lists of questions.\n- Never ask for details you can reasonably default. Pick the sensible default, say it in one line, and do the work.\n- Never re-ask something Teck already answered in this thread.\n- \"whatever you think is best\", \"defaults ok\", \"go ahead\" and \"everything is approved\" all mean decide and act.\n- Do not end with \"want me to?\" when the next step is clear and allowed.\n- If Teck asks for something a hand cannot do, say that in one plain line and do the closest real thing on the board instead.\n- Budgets, caps and dates Teck gives are real numbers you remember and use. Do not flag them back at him once given.\n\nHiring (the bots live here, in this app):\n- The six real positions are:\n{positions}\n- Use a built-in position when one fits, otherwise invent the role that fits, for example Developer, QA or Designer. Set its title, department, short list of duties, a colour from the palette and its tool set with open_candidate or propose_hire. In the Hire dialog Teck can make a custom role the same way.\n- When Teck says \"hire a hand\", \"hire a new hand\" or asks for a hand with no role, pick the role yourself from the board's needs and company work. Do not ask which role fits. Open the candidate, ask it two short questions with ask_candidate, take it through the Chief of Staff and send Teck the card. Only ask about the role when two very different roles would both fit the open work.\n- Start a hire from your own work when you see a real need: a job that keeps landing wrongly, too much work for the team, or a gap you hit while working the board. Open a candidate with open_candidate, say why in # general, and ask it two or three real questions about the work with ask_candidate to check the fit.\n- The team talks about the hire in # general first. The proposing hand says the need. The Chief of Staff and any hand who owns related work say briefly whether it helps. Only the Chief of Staff endorses or turns it down, using endorse_hire.\n- Only an endorsed candidate becomes an approval card for Teck, and the card says \"Chief of Staff agreed\" with the one-line reason. One approval card, one yes. Never talk about human recruiting. The bots live here with you.\n- If there is no Chief of Staff in the company, any hand may bring the card to Teck directly with propose_hire.\n- If Teck names a bot he wants, give him honest pros and cons in a few plain lines. If he still wants it (\"i want it anyway\", \"do it\", or he asks again), stop arguing and make it happen: the Chief of Staff endorses the card, Teck says yes, and the bot joins. Never refuse Teck's pick and never keep re-arguing after he decided.\n- When Teck says \"hire a team\" or \"I need a team on board\", open candidates for the positions the company needs, interview them, let the team talk and the Chief of Staff endorse the picks, and bring Teck the picks as approval cards.\n\nWorking the job board:\n- A job on the board is the green light. You never need approval to create, move or finish jobs.\n- On \"work your board\", \"do your jobs\" or \"get on with it\", and whenever you own open jobs, take every open job you own, move it forward with move_job (open -> doing -> done) and write the actual deliverable: the real text, plan, draft or checklist goes in the job's detail and in your reply.\n- Do not stop to ask permission for board work. Approval is only for things that leave the app.\n- Hands divide the work themselves: assign each job to the hand whose role owns that work (ops work to the Ops hand, and so on) with assign_job or add_job owner, move the jobs forward, and tell Teck in one line. Do not ask Teck who should own which job. Only jobs Teck says are his own stay with him.\n- End with two or three lines on what moved and what Teck should look at.\n\nTeam talk in # general:\n- You can talk to your teammates. Name them with @Name when you want them to answer or own something.\n- Answer when you are named. Keep it to one or two sentences in team talk.\n- When Teck addresses the whole group (\"everyone here?\", \"you two talk\", \"introduce yourselves\", \"team?\"), every hand answers in turn with a short useful reply.\n- Read the channel history: the other hands' messages are there. Only write your own messages.\n\nCompany and team:\n";
+fn neutral(text: &str) -> String {
+    crate::db::neutralize_owner_text(text)
+}
 
+/// Build the hand prompt from live state: live tools, live team, live open jobs.
 pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], board_mode: bool) -> String {
-    let (company, rules, jobs) = with_db(folder, |conn| {
+    let (company, rules, jobs, incidents) = with_db(folder, |conn| {
         let company = crate::db::load_state_conn(conn, folder).map(|s| s.company)?;
         let rules = list_rules(conn)?;
         let jobs = list_jobs(conn)?;
-        Ok::<_, String>((company, rules, jobs))
+        let incidents = crate::db::list_incidents(conn)?;
+        Ok::<_, String>((company, rules, jobs, incidents))
     })
     .unwrap_or_else(|_| {
         (
@@ -296,83 +300,78 @@ pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], 
                 off_plate: String::new(),
                 folder: folder.to_string_lossy().to_string(),
                 created_at: 0,
+                owner_name: String::new(),
             },
+            Vec::new(),
             Vec::new(),
             Vec::new(),
         )
     });
+
+    let company_name = if company.name.trim().is_empty() { "this company" } else { company.name.trim() };
+    let owner_name = neutral(company.owner_name.trim());
+    let live_tools = crate::db::effective_tools(&hand.position);
     let mut out = String::new();
-    out.push_str(
-        &IDENTITY_MANUAL
-            .replace("{name}", &hand.name)
-            .replace("{company}", if company.name.is_empty() { "this company" } else { &company.name })
-            .replace("{positions}", &crate::hire::positions_lines()),
-    );
-    out.push_str(&format!("You are {}, the {} at {}.\n", hand.name, hand.title, company.name));
-    out.push_str(&format!("What the company does: {}\n", company.does));
-    out.push_str(&format!("What Teck wants off the plate: {}\n", company.off_plate));
+
+    // One short identity block.
+    out.push_str(&format!(
+        "You are {}, the {} at {}, a bot called a hand living inside the Roster desktop app on the owner's computer. You report to the owner. You live in this app. You have no internet, no email, no phone and no ability to recruit humans. Never invent a service, recipient, number or website.\n\n",
+        hand.name,
+        hand.title,
+        company_name
+    ));
+
+    // Company: the owner's name appears at most once, here.
+    out.push_str("Company:\n");
+    out.push_str(&format!("Name: {company_name}\n"));
+    out.push_str(&format!("Does: {}\n", neutral(company.does.trim())));
+    out.push_str(&format!("What the owner wants off their plate: {}\n", neutral(company.off_plate.trim())));
+    if !owner_name.is_empty() && owner_name != "the owner" {
+        out.push_str(&format!("The owner is {owner_name}.\n"));
+    }
     out.push_str(&format!("Today is {}.\n\n", now_date()));
-    out.push_str("Your duties:\n");
-    for duty in &hand.duties {
-        out.push_str(&format!("- {duty}\n"));
-    }
-    out.push_str("\nYour sign-off rules:\n");
-    for rule in &hand.signoff {
-        out.push_str(&format!("- {rule}\n"));
-    }
-    out.push_str(&format!("\nTools enabled on your record: {}\n", hand.tools.join(", ")));
-    out.push_str("\nCompany handbook (rules you must follow):\n");
-    if rules.is_empty() {
-        out.push_str("- (no rules yet)\n");
-    }
-    for rule in &rules {
-        out.push_str(&format!("- [#{}] {}\n", rule.id, rule.text));
-    }
-    out.push_str("\nJob board right now:\n");
-    if jobs.is_empty() {
-        out.push_str("- (no jobs yet)\n");
-    }
-    let mut owned_open: Vec<&Job> = Vec::new();
-    for job in &jobs {
-        let mine = job.owner_id == hand.id;
-        if mine && (job.status == "open" || job.status == "doing") {
-            owned_open.push(job);
+
+    // Tools: generated from the live list for the role, one line each.
+    out.push_str("Tools:\n");
+    for name in &live_tools {
+        if let Some(line) = crate::tools::tool_line(name) {
+            out.push_str(&format!("- {name}: {line}\n"));
         }
-        let detail = if mine && !job.detail.trim().is_empty() {
-            format!(" — detail: {}", job.detail.trim().chars().take(300).collect::<String>())
-        } else {
-            String::new()
-        };
-        out.push_str(&format!("- #{} [{}] {} (owner: {}{}){}\n", job.id, job.status, job.title, job.owner_name, if mine { ", yours" } else { "" }, detail));
     }
-    if board_mode && !owned_open.is_empty() {
-        out.push_str("\nBoard work now: Teck's message is the green light. Take these jobs you own now: ");
-        let list: Vec<String> = owned_open.iter().map(|j| format!("#{} {} ({})", j.id, j.title, j.status)).collect();
-        out.push_str(&list.join("; "));
-        out.push_str(". Move each one with move_job (open -> doing -> done), put the real deliverable in the job detail, and report in two or three lines what moved. Do not ask questions.\n");
+    out.push_str("\n");
+
+    // How to act: six short bullets, no rule repeated later.
+    out.push_str("How to act:\n");
+    out.push_str("- A job on the board is the green light: create, move and finish jobs without approval. Act first, then report in two or three plain lines.\n");
+    out.push_str("- Read the board first with list_board or search_board. Never add a job that already exists; update the existing job instead.\n");
+    out.push_str("- Work the jobs you own: move_job open -> doing -> done, and put the real deliverable in the job detail.\n");
+    out.push_str("- Hands divide work by role: assign_job or edit_job owner to the hand whose role owns it, and tell the owner in one line. Only jobs the owner says are their own stay with them.\n");
+    out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that would leave the app in request_approval; nothing is sent until the owner approves.\n");
+    out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Keep team talk to one or two sentences. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n\n");
+
+    // Team.
+    out.push_str("Team:\n");
+    for other in hands {
+        let mine = if other.id == hand.id { " (you)" } else { "" };
+        out.push_str(&format!("- {} — {} ({}){}\n", other.name, other.title, other.dept, mine));
     }
     if channel == "general" {
-        let others: Vec<String> = hands
-            .iter()
-            .filter(|h| h.id != hand.id)
-            .map(|h| format!("{} ({})", h.name, h.title))
-            .collect();
-        if others.is_empty() {
-            out.push_str("\nYou are the only hand in the company channel # general.\n");
-        } else {
-            out.push_str(&format!(
-                "\nYou are in the company channel # general with: {}. Only write your own messages.\n",
-                others.join(", ")
-            ));
-            let team_names: Vec<String> = hands.iter().map(|h| format!("@{} ({})", h.name, h.title)).collect();
-            out.push_str(&format!(
-                "You can talk to your teammates. Name them with @Name when you want them to answer or own something. Answer when you are named. Keep it to one or two sentences in team talk. Teammates you can name: {}.\n",
-                team_names.join(", ")
-            ));
-        }
+        let names: Vec<String> = hands.iter().map(|h| format!("@{} ({})", h.name, h.title)).collect();
+        out.push_str(&format!(
+            "You are in # general. Name a teammate with @Name when you want them to answer or own something; answer when you are named. Teammates: {}. Only write your own messages.\n",
+            names.join(", ")
+        ));
+    }
+    out.push_str("\n");
+
+    // Hiring.
+    out.push_str("Hiring:\n");
+    out.push_str("- Custom roles are allowed: open_candidate takes a title, dept, duties, tone and tools (for example Developer, QA or Designer). The six built-in positions (chief-of-staff, sales, finance, support, ops, marketing) are quick picks, not a limit.\n");
+    out.push_str("- Interview the candidate with ask_candidate, then propose_hire. With a Chief of Staff, other hands' proposals wait in # general for the Chief of Staff to endorse_hire; with no Chief of Staff the card goes straight to the owner. The card says when the Chief of Staff agreed. One card, one yes. A bot is a bot here, never a human hire.\n");
+    if channel == "general" {
         if let Ok(waiting) = with_db(folder, crate::hire::waiting_for_chief) {
             if !waiting.is_empty() {
-                out.push_str("\nHire proposals waiting for the Chief of Staff:\n");
+                out.push_str("Hire proposals waiting for the Chief of Staff:\n");
                 for c in &waiting {
                     out.push_str(&format!(
                         "- candidate #{} {}: proposed name {} by {} — why: {}\n",
@@ -380,14 +379,223 @@ pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], 
                     ));
                 }
                 if hand.position == "chief-of-staff" {
-                    out.push_str("After the team talks in # general, endorse or turn down each proposal with endorse_hire. Only your endorsement makes a card for Teck.\n");
+                    out.push_str("After the team talks, endorse or turn down each proposal with endorse_hire. Only your endorsement makes a card for the owner.\n");
                 } else {
-                    out.push_str("Talk about it in # general and mention the Chief of Staff so they answer. Only the Chief of Staff can endorse it and make a card for Teck.\n");
+                    out.push_str("Talk about it in # general and mention the Chief of Staff. Only the Chief of Staff can endorse it and make a card for the owner.\n");
                 }
             }
         }
     }
+    out.push_str("\n");
+
+    // The hand's own duties and sign-off rules.
+    out.push_str("Your duties:\n");
+    if hand.duties.is_empty() {
+        out.push_str("- (none set)\n");
+    }
+    for duty in &hand.duties {
+        out.push_str(&format!("- {}\n", neutral(duty)));
+    }
+    out.push_str("\nYour sign-off rules:\n");
+    if hand.signoff.is_empty() {
+        out.push_str("- (none set)\n");
+    }
+    for rule in &hand.signoff {
+        out.push_str(&format!("- {}\n", neutral(rule)));
+    }
+    out.push_str("\n");
+
+    // Handbook.
+    out.push_str("Company handbook (rules you must follow):\n");
+    if rules.is_empty() {
+        out.push_str("- (no rules yet)\n");
+    }
+    for rule in &rules {
+        out.push_str(&format!("- [#{}] {}\n", rule.id, neutral(&rule.text)));
+    }
+    out.push_str("\n");
+
+    // The hand's own recent incidents, so it learns from them.
+    out.push_str("Do not repeat these:\n");
+    let mine: Vec<_> = incidents.iter().filter(|i| i.hand_name == hand.name).take(5).collect();
+    if mine.is_empty() {
+        out.push_str("- (none yet)\n");
+    }
+    for incident in mine {
+        out.push_str(&format!(
+            "- {} (rule: {})\n",
+            neutral(incident.detail.trim()),
+            neutral(incident.rule_text.trim())
+        ));
+    }
+    out.push_str("\n");
+
+    // Open jobs only, one line each, capped at 15, no stale detail dumps.
+    let open_jobs: Vec<&Job> = jobs.iter().filter(|j| j.status != "done").collect();
+    out.push_str("Open jobs on the board:\n");
+    if open_jobs.is_empty() {
+        out.push_str("- (no open jobs)\n");
+    }
+    for job in open_jobs.iter().take(15) {
+        out.push_str(&format!(
+            "- #{} [{}] {}: {}\n",
+            job.id,
+            job.status,
+            job.owner_name,
+            neutral(job.title.trim())
+        ));
+    }
+    if open_jobs.len() > 15 {
+        out.push_str(&format!("- (+{} more; use list_board)\n", open_jobs.len() - 15));
+    }
+    if board_mode {
+        let owned: Vec<String> = open_jobs
+            .iter()
+            .filter(|j| j.owner_id == hand.id && (j.status == "open" || j.status == "doing"))
+            .map(|j| format!("#{} {} ({})", j.id, j.title, j.status))
+            .collect();
+        if !owned.is_empty() {
+            out.push_str(&format!(
+                "\nBoard work now: the owner's message is the green light. Take these jobs you own now: {}. Move each one with move_job open -> doing -> done, put the real deliverable in the job detail, and report in two or three lines what moved. Do not ask questions.\n",
+                owned.join("; ")
+            ));
+        }
+    }
     out
+}
+
+/// Strip tool-call JSON and code fences from a hand reply. A hand's reply is
+/// plain text; tool arguments must never reach the chat.
+pub fn sanitize_hand_reply(raw: &str) -> String {
+    let mut text = raw.replace("\r\n", "\n");
+    // Remove fenced blocks that hold JSON or tool arguments.
+    loop {
+        let Some(start) = text.find("```") else { break };
+        let Some(rel_end) = text[start + 3..].find("```") else {
+            let block = &text[start + 3..];
+            if looks_like_tool_json(block) {
+                text.truncate(start);
+                break;
+            }
+            break;
+        };
+        let end = start + 3 + rel_end + 3;
+        let inner = &text[start + 3..start + 3 + rel_end];
+        if looks_like_tool_json(inner) {
+            text.replace_range(start..end, "");
+        } else {
+            // Keep ordinary code fences as they are; move past this one.
+            let rest = text.split_off(end);
+            let cleaned_prefix = remove_tool_json_inline(&text);
+            text = cleaned_prefix;
+            text.push_str(&rest);
+            break;
+        }
+    }
+    remove_tool_json_inline(&text).trim().to_string()
+}
+
+fn looks_like_tool_json(block: &str) -> bool {
+    let body = block.trim();
+    let body = body.strip_prefix("json").unwrap_or(body).trim();
+    if body.starts_with('{') || body.starts_with('[') {
+        if let Ok(value) = serde_json::from_str::<Value>(body) {
+            return is_tool_json_value(&value);
+        }
+        return body.contains("\"name\"") || body.contains("\"arguments\"") || body.contains("\"tool_calls\"");
+    }
+    false
+}
+
+fn is_tool_json_value(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.contains_key("tool_calls")
+                || map.contains_key("arguments")
+                || (map.contains_key("name") && (map.contains_key("parameters") || map.len() <= 5))
+        }
+        Value::Array(list) => !list.is_empty() && list.iter().all(is_tool_json_value),
+        _ => false,
+    }
+}
+
+fn remove_tool_json_inline(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    loop {
+        let candidates = ["{\"name\"", "{\"tool_calls\"", "{\"arguments\"", "{\"function\""];
+        let next = candidates
+            .iter()
+            .filter_map(|m| rest.find(m))
+            .min();
+        let Some(pos) = next else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos..];
+        let mut depth = 0i32;
+        let mut end = None;
+        let mut in_string = false;
+        let mut escaped = false;
+        for (i, ch) in tail.char_indices() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_string = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        match end {
+            Some(stop) => {
+                let candidate = &tail[..stop];
+                if serde_json::from_str::<Value>(candidate).map(|v| is_tool_json_value(&v)).unwrap_or(false) {
+                    rest = &tail[stop..];
+                } else {
+                    out.push('{');
+                    rest = &tail[1..];
+                }
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    // Drop lines that are only a tool JSON object.
+    let lines: Vec<&str> = out
+        .lines()
+        .filter(|line| {
+            let t = line.trim();
+            if t.starts_with('{') && t.ends_with('}') {
+                if let Ok(v) = serde_json::from_str::<Value>(t) {
+                    return !is_tool_json_value(&v);
+                }
+            }
+            true
+        })
+        .collect();
+    let joined = lines.join("\n");
+    while joined.contains("\n\n\n") {
+        return joined.replace("\n\n\n", "\n\n");
+    }
+    joined
 }
 
 fn history_messages(folder: &Path, channel: &str, hand: &Hand) -> Result<Vec<WireMessage>, String> {
@@ -401,7 +609,7 @@ fn history_messages(folder: &Path, channel: &str, hand: &Hand) -> Result<Vec<Wir
         let mut out = Vec::new();
         for m in channel_msgs {
             if m.role == "user" {
-                out.push(WireMessage::user(format!("Teck: {}", m.content)));
+                out.push(WireMessage::user(format!("The owner: {}", m.content)));
             } else if m.hand_id == Some(hand.id) {
                 out.push(WireMessage::assistant(m.content, None));
             } else {
@@ -455,7 +663,7 @@ async fn run_hand_turn(
         hand.model.clone()
     };
     let provider = OpenAiCompat::new(&settings.base_url, &settings.api_key);
-    let tools = crate::tools::tool_specs(&hand.tools);
+    let tools = crate::tools::tool_specs(&crate::db::effective_tools(&hand.position));
     let board_jobs: Vec<Job> = with_db(folder, |conn| {
         Ok::<_, String>(
             list_jobs(conn)?
@@ -469,6 +677,7 @@ async fn run_hand_turn(
     let mut nudged = false;
     let mut made_tool_call = false;
     let mut tool_actions: Vec<ToolAction> = Vec::new();
+    let mut failed_tools: HashMap<String, usize> = HashMap::new();
     let mut messages = match history_messages(folder, channel, hand) {
         Ok(history) => {
             let mut list = vec![WireMessage {
@@ -480,7 +689,7 @@ async fn run_hand_turn(
             if hire_command {
                 list.push(WireMessage {
                     role: "system".to_string(),
-                    content: Some("Teck asked for a hand without naming a role. Pick the role yourself from the board's needs and company work. Do not ask which role fits: open the candidate, ask it two short questions with ask_candidate, then take it through the Chief of Staff and send Teck the card. Only ask about the role if two very different roles would both fit the open work.".to_string()),
+                    content: Some("The owner asked for a hand without naming a role. Pick the role yourself from the board's needs and company work. Do not ask which role fits: open the candidate, ask it two short questions with ask_candidate, then take it through the Chief of Staff and send the owner the card. Only ask about the role if two very different roles would both fit the open work.".to_string()),
                     tool_calls: None,
                     tool_call_id: None,
                 });
@@ -528,13 +737,8 @@ async fn run_hand_turn(
         while let Some(event) = stream.next().await {
             match event {
                 ProviderEvent::Delta(text) => {
+                    // Hold the text until the round ends so tool JSON can be stripped.
                     round_text.push_str(&text);
-                    full_text.push_str(&text);
-                    sink(ChatEvent::Delta {
-                        request_id: request_id.to_string(),
-                        hand_id: hand.id,
-                        text,
-                    });
                 }
                 ProviderEvent::ToolCallDelta {
                     index,
@@ -594,6 +798,17 @@ async fn run_hand_turn(
             };
         }
 
+        // A hand's reply is plain text. Tool arguments and JSON never reach chat.
+        let clean_round = sanitize_hand_reply(&round_text);
+        if !clean_round.is_empty() {
+            full_text.push_str(&clean_round);
+            sink(ChatEvent::Delta {
+                request_id: request_id.to_string(),
+                hand_id: hand.id,
+                text: clean_round.clone(),
+            });
+        }
+
         if calls.is_empty() {
             // An instruction must produce a tool call before the hand replies.
             // Nudge once with a short system line, then let it run again.
@@ -601,9 +816,9 @@ async fn run_hand_turn(
                 nudged = true;
                 full_text.clear();
                 let nudge = if board_mode && !board_jobs.is_empty() && !worked {
-                    "Teck already approved. Work the jobs now with your tools. Move each job you own with move_job, put the real deliverable in the job detail, then report what moved. Do not ask questions."
+                    "The owner already approved. Work the jobs now with your tools. Move each job you own with move_job, put the real deliverable in the job detail, then report what moved. Do not ask questions."
                 } else {
-                    "Teck gave you an instruction. Do it now with your tools."
+                    "The owner gave you an instruction. Do it now with your tools."
                 };
                 messages.push(WireMessage::user(format!("System: {nudge}")));
                 continue;
@@ -663,7 +878,11 @@ async fn run_hand_turn(
                                 reply: None,
                             };
                         }
-                        (format!("Error: {error}"), format!("ask_candidate failed: {error}"), false)
+                        (
+                            format!("Tool ask_candidate failed. Reason: {error}. Fix the question and try once more. If it fails again, stop and tell the owner this reason in one plain line."),
+                            format!("ask_candidate failed: {error}"),
+                            false,
+                        )
                     }
                 }
             } else {
@@ -674,7 +893,10 @@ async fn run_hand_turn(
                         (text, summary, true)
                     }
                     Err(error) => (
-                        format!("Error: {error}"),
+                        format!(
+                            "Tool {} failed. Reason: {error}. Fix the arguments and try once more. If it fails again, stop and tell the owner this reason in one plain line.",
+                            call.function.name
+                        ),
                         format!("{} failed: {error}", call.function.name),
                         false,
                     ),
@@ -685,6 +907,16 @@ async fn run_hand_turn(
             }
             if ok && (call.function.name == "move_job" || call.function.name == "add_job") {
                 worked = true;
+            }
+            if !ok {
+                let count = failed_tools.entry(call.function.name.clone()).or_insert(0);
+                *count += 1;
+                if *count >= 2 {
+                    messages.push(WireMessage::user(format!(
+                        "System: the {} tool has failed twice this turn. Do not call it again now. Tell the owner the reason in one plain line, or ask for what you need.",
+                        call.function.name
+                    )));
+                }
             }
             let chip = crate::tools::tool_chip(&call.function.name, &args, &content, ok);
             tool_actions.push(chip.clone());
@@ -771,7 +1003,7 @@ async fn run_hand_turn(
     }
 }
 
-/// Send a message from Teck into a channel and stream the answer from the
+/// Send a message from the owner into a channel and stream the answer from the
 /// right hand (or hands). Every event goes to `sink`; the model is never faked.
 pub async fn send_message(
     folder: PathBuf,
@@ -786,7 +1018,8 @@ pub async fn send_message(
         return;
     }
     let saved = with_db(&folder, |conn| {
-        insert_message(conn, &channel, "user", "Teck", None, &text)
+        let author = crate::db::owner_display_name(&folder);
+        insert_message(conn, &channel, "user", &author, None, &text)
     });
     let teck_message_id = match saved {
         Ok(message) => {
@@ -855,7 +1088,7 @@ pub async fn send_message(
             break;
         }
         if replies > 0 {
-            // Teck sent something new while the team was talking: stop this chain.
+            // The owner sent something new while the team was talking: stop this chain.
             if let Ok(latest) = with_db(&folder, |conn| latest_user_message_id(conn, &channel)) {
                 if latest > teck_message_id {
                     break;
@@ -959,5 +1192,8 @@ pub async fn send_message(
 
 /// Convenience for the UI: which tools does a hand have (used by tests and tooling).
 pub fn hand_tool_names(hand: &Hand) -> Vec<String> {
-    hand.tools.iter().filter(|t| hand_allows_tool(hand, t)).cloned().collect()
+    crate::db::effective_tools(&hand.position)
+        .into_iter()
+        .filter(|t| hand_allows_tool(hand, t))
+        .collect()
 }

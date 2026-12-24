@@ -166,34 +166,24 @@ fn prompt_forbids_salary_and_human_recruiting_words_and_teaches_team_talk() {
 
     assert!(prompt.contains("bot called a hand"));
     assert!(prompt.contains("Roster desktop app"));
-    // Money talk is killed: no salary, FTE or human recruiting words.
-    assert!(
-        prompt.contains("You never ask about salaries, day rates, human recruiting costs or agency fees"),
-        "prompt must forbid asking about salaries"
-    );
-    assert!(
-        prompt.contains("The only real cost is model use, and it is capped in Settings"),
-        "prompt must name model use as the only real cost"
-    );
-    assert!(
-        prompt.contains("Never write the words salary, FTE, Indeed, LinkedIn, recruiter or job posting in a message"),
-        "prompt must name the banned recruiting words"
-    );
-    assert!(prompt.contains("Never talk about human recruiting"));
+    assert!(prompt.contains("You report to the owner."));
+    // No invented services or channels, no human recruiting.
+    assert!(prompt.contains("You have no internet, no email, no phone and no ability to recruit humans."));
+    assert!(prompt.contains("Never invent a service, recipient, number or website."));
+    assert!(prompt.contains("A bot is a bot here, never a human hire."));
     // Team talk in # general.
-    assert!(prompt.contains("You can talk to your teammates"));
-    assert!(prompt.contains("Name them with @Name when you want them to answer or own something"));
-    assert!(prompt.contains("Answer when you are named"));
-    assert!(prompt.contains("Keep it to one or two sentences in team talk"));
+    assert!(prompt.contains("Name a teammate with @Name when you want them to answer or own something"));
+    assert!(prompt.contains("answer when you are named"));
+    assert!(prompt.contains("Keep team talk to one or two sentences"));
     // Hiring through the team and the chief.
     assert!(prompt.contains("endorse_hire"));
     assert!(prompt.contains("Chief of Staff agreed"));
-    assert!(prompt.contains("Only the Chief of Staff endorses or turns it down"));
-    assert!(prompt.contains("If Teck names a bot he wants"));
-    assert!(prompt.contains("Never refuse Teck's pick"));
-    assert!(prompt.contains("i want it anyway"));
-    assert!(prompt.contains("The team talks about the hire in # general first"));
-    assert!(prompt.contains("If there is no Chief of Staff in the company, any hand may bring the card to Teck directly"));
+    assert!(prompt.contains("proposals wait in # general for the Chief of Staff to endorse_hire"));
+    assert!(prompt.contains("One card, one yes."));
+    // Custom roles are allowed; built-ins are quick picks only.
+    assert!(prompt.contains("Custom roles are allowed"));
+    assert!(prompt.contains("quick picks, not a limit"));
+    assert!(prompt.contains("You report to the owner."));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -346,7 +336,7 @@ async fn chief_endorsed_hire_goes_through_team_talk_and_decline_makes_no_card() 
     };
     assert!(refused.contains("Only the Chief of Staff"), "unexpected: {refused}");
 
-    // Team talk in # general: Nova says why, then Teck asks the Chief of Staff.
+    // Team talk in # general: Nova says why, then the owner asks the Chief of Staff.
     {
         let conn = open_db(&dir).unwrap();
         insert_message(
@@ -370,7 +360,7 @@ async fn chief_endorsed_hire_goes_through_team_talk_and_decline_makes_no_card() 
             "endorse_hire",
             &serde_json::json!({"candidate": 1, "decision": "endorse", "name": "Theo Park", "why": "Takes the customer thread off Nova's plate."}),
         ),
-        text_reply("I endorse Theo Park for Support. The card is with Teck."),
+        text_reply("I endorse Theo Park for Support. The card is with the owner."),
     ])
     .await;
     point_at(&dir, url);
@@ -393,8 +383,8 @@ async fn chief_endorsed_hire_goes_through_team_talk_and_decline_makes_no_card() 
     };
     assert_eq!(candidate.stage, "endorsed");
 
-    // Teck approves the card: the hand joins the roster.
-    let state = decide_approval(&dir, card.id, Decision::Approve, None, "Teck").unwrap();
+    // the owner approves the card: the hand joins the roster.
+    let state = decide_approval(&dir, card.id, Decision::Approve, None, "the owner").unwrap();
     assert_eq!(state.hands.len(), 3, "approving the card adds the hand");
     assert!(state.hands.iter().any(|h| h.name == "Theo Park" && h.position == "support"));
     assert!(state.messages.iter().any(|m| m.channel == "general" && m.author == "Theo Park"));
@@ -429,7 +419,7 @@ async fn chief_endorsed_hire_goes_through_team_talk_and_decline_makes_no_card() 
         .unwrap()
     };
     assert!(declined.contains("Turned down candidate #2"), "unexpected: {declined}");
-    assert!(declined.contains("No card goes to Teck"));
+    assert!(declined.contains("No card goes to the owner"));
     let state = load_state(&dir).unwrap();
     assert_eq!(state.approvals.len(), before, "a turned-down hire makes no card");
     assert_eq!(state.hands.len(), 3, "a turned-down hire adds nobody");
@@ -442,7 +432,7 @@ async fn chief_endorsed_hire_goes_through_team_talk_and_decline_makes_no_card() 
 }
 
 #[test]
-fn hire_without_a_chief_goes_straight_to_teck() {
+fn hire_without_a_chief_goes_straight_to_owner() {
     let dir = new_company();
     let state = hire_hand(&dir, "Nova Reed", "sales", "").unwrap();
     let nova = state.hands[0].clone();
@@ -463,7 +453,7 @@ fn hire_without_a_chief_goes_straight_to_teck() {
         )
         .unwrap()
     };
-    assert!(result.contains("waiting on Teck's card"), "unexpected: {result}");
+    assert!(result.contains("waiting on the owner's card"), "unexpected: {result}");
     let state = load_state(&dir).unwrap();
     assert_eq!(state.approvals.len(), 1);
     let draft = state.approvals[0].hire.clone().unwrap();

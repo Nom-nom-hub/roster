@@ -179,40 +179,40 @@ fn approvals_gate_outbound_content_and_log_who_and_when() {
     assert_eq!(state.log[0].actor, "Theo Park");
 
     // Approve records it, stamps the actor and time, and logs it.
-    let state = decide_approval(&dir, approval.id, Decision::Approve, None, "Teck").unwrap();
+    let state = decide_approval(&dir, approval.id, Decision::Approve, None, "the owner").unwrap();
     let approved = state.approvals.iter().find(|a| a.id == approval.id).unwrap();
     assert_eq!(approved.status, "approved");
-    assert_eq!(approved.decided_by.as_deref(), Some("Teck"));
+    assert_eq!(approved.decided_by.as_deref(), Some("the owner"));
     assert!(approved.decided_at.is_some());
     assert_eq!(state.log[0].action, "approved");
-    assert_eq!(state.log[0].actor, "Teck");
+    assert_eq!(state.log[0].actor, "the owner");
     assert_eq!(state.log[0].approval_id, Some(approval.id));
     assert!(state.log[0].detail.contains("Send a reminder to Northwind"));
     assert!(state.log[0].at > 0);
     assert!(state.log[0].at >= approved.created_at);
 
     // A decided approval cannot be approved or discarded again.
-    assert!(decide_approval(&dir, approval.id, Decision::Approve, None, "Teck").unwrap_err().contains("already approved"));
-    assert!(decide_approval(&dir, approval.id, Decision::Discard, None, "Teck").is_err());
+    assert!(decide_approval(&dir, approval.id, Decision::Approve, None, "the owner").unwrap_err().contains("already approved"));
+    assert!(decide_approval(&dir, approval.id, Decision::Discard, None, "the owner").is_err());
 
     // Edit changes the exact text, keeps the card pending, and logs the edit.
     let second = {
         let conn = open_db(&dir).unwrap();
         request_approval_conn(&conn, Some(theo_id), "Theo Park", "message", "Nudge June", None, "Can you call Northwind?").unwrap()
     };
-    let state = decide_approval(&dir, second.id, Decision::Edit, Some("Please call Northwind before noon."), "Teck").unwrap();
+    let state = decide_approval(&dir, second.id, Decision::Edit, Some("Please call Northwind before noon."), "the owner").unwrap();
     let edited = state.approvals.iter().find(|a| a.id == second.id).unwrap();
     assert_eq!(edited.status, "pending");
     assert_eq!(edited.content, "Please call Northwind before noon.");
     assert_eq!(state.log[0].action, "edited");
-    assert_eq!(state.log[0].actor, "Teck");
-    assert!(decide_approval(&dir, second.id, Decision::Edit, Some("   "), "Teck").is_err(), "empty edit is refused");
+    assert_eq!(state.log[0].actor, "the owner");
+    assert!(decide_approval(&dir, second.id, Decision::Edit, Some("   "), "the owner").is_err(), "empty edit is refused");
 
     // Discard drops it from the pending list and logs the discard.
-    let state = decide_approval(&dir, second.id, Decision::Discard, None, "Teck").unwrap();
+    let state = decide_approval(&dir, second.id, Decision::Discard, None, "the owner").unwrap();
     let dropped = state.approvals.iter().find(|a| a.id == second.id).unwrap();
     assert_eq!(dropped.status, "discarded");
-    assert_eq!(dropped.decided_by.as_deref(), Some("Teck"));
+    assert_eq!(dropped.decided_by.as_deref(), Some("the owner"));
     assert_eq!(state.log[0].action, "discarded");
     let pending: Vec<&Approval> = state.approvals.iter().filter(|a| a.status == "pending").collect();
     assert!(pending.is_empty());
@@ -235,14 +235,15 @@ fn handbook_rules_incidents_and_tool_gating() {
     let milo = state.hands[0].clone();
 
     // The user can edit the handbook.
-    let state = add_rule(&dir, "Refunds above $250 need a callback, not an email.", "Teck").unwrap();
+    let state = add_rule(&dir, "Refunds above $250 need a callback, not an email.", "the owner").unwrap();
     let rule = state.rules.last().unwrap().clone();
-    assert_eq!(rule.source, "Teck");
-    let state = edit_rule(&dir, rule.id, "Refunds above $200 always go to Teck.").unwrap();
-    assert_eq!(state.rules.last().unwrap().text, "Refunds above $200 always go to Teck.");
+    assert_eq!(rule.source, "the owner");
+    let state = edit_rule(&dir, rule.id, "Refunds above $200 always go to the owner.").unwrap();
+    assert_eq!(state.rules.last().unwrap().text, "Refunds above $200 always go to the owner.");
     assert!(edit_rule(&dir, rule.id, " ").is_err());
 
-    // A hand can add a job through its tools, and cannot use a tool outside its record.
+    // A hand can add a job through its tools. Tools come live from the build,
+    // so an old stored tool list never blocks a role's current tools.
     let conn = open_db(&dir).unwrap();
     let added = tools::dispatch_tool(&conn, &milo, "add_job", &serde_json::json!({"title": "Sort the inbox"})).unwrap();
     assert!(added.contains("Sort the inbox"));
@@ -250,12 +251,12 @@ fn handbook_rules_incidents_and_tool_gating() {
 
     let mut no_move = milo.clone();
     no_move.tools.retain(|t| t != "move_job");
-    let err = tools::dispatch_tool(&conn, &no_move, "move_job", &serde_json::json!({"job": "Sort the inbox", "status": "doing"})).unwrap_err();
-    assert!(err.contains("not on your record"));
+    tools::dispatch_tool(&conn, &no_move, "move_job", &serde_json::json!({"job": "Sort the inbox", "status": "doing"}))
+        .expect("live role tools stay available even with a stale stored list");
+    let err = tools::dispatch_tool(&conn, &no_move, "not_a_real_tool", &serde_json::json!({})).unwrap_err();
+    assert!(err.contains("not part of this build"));
     let incidents = list_incidents(&conn).unwrap();
-    assert_eq!(incidents.len(), 1, "a refused tool call is logged as an incident");
-    assert_eq!(incidents[0].hand_name, "Milo Grant");
-    assert!(incidents[0].detail.contains("move_job"));
+    assert_eq!(incidents.len(), 0, "a refused unknown tool does not create a fake incident");
 
     // A hand can report an incident against a rule.
     tools::dispatch_tool(
@@ -266,11 +267,11 @@ fn handbook_rules_incidents_and_tool_gating() {
     )
     .unwrap();
     let state = load_state(&dir).unwrap();
-    assert_eq!(state.incidents.len(), 2);
-    assert_eq!(state.incidents[0].rule_text, "Refunds above $200 always go to Teck.");
+    assert_eq!(state.incidents.len(), 1);
+    assert_eq!(state.incidents[0].rule_text, "Refunds above $200 always go to the owner.");
     assert_eq!(state.incidents[0].hand_name, "Milo Grant");
 
-    // A hand's approval request is always pending until Teck decides.
+    // A hand's approval request is always pending until the owner decides.
     let result = tools::dispatch_tool(
         &conn,
         &milo,

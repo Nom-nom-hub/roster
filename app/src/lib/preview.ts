@@ -29,54 +29,54 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 
-const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire'];
+const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire'];
 const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
 const RELEASES_PAGE = 'https://github.com/Nom-nom-hub/roster/releases';
 
 const POSITIONS: PositionView[] = [
   {
     id: 'chief-of-staff', title: 'Chief of Staff', dept: 'Leadership', tone: 'purple', variant: 0,
-    duties: ['Run the morning brief and keep Teck on the two things that matter.', 'Keep the job board moving and hand work to the right hand.', 'Turn what the team agrees on into jobs with one owner.', 'Hear hire proposals in # general and endorse or turn them down before a hire card goes to Teck.'],
+    duties: ['Run the morning brief and keep the owner on the two things that matter.', 'Keep the job board moving and hand work to the right hand.', 'Turn what the team agrees on into jobs with one owner.', 'Hear hire proposals in # general and endorse or turn them down before a hire card goes to the owner.'],
     tools: ALL_TOOLS,
-    signoff: ["Any message that leaves the company needs Teck's approval.", 'Never change a rule without saying why in # general.'],
+    signoff: ["Any message that leaves the company needs the owner's approval.", 'Never change a rule without saying why in # general.'],
   },
   {
     id: 'sales', title: 'Sales', dept: 'Revenue', tone: 'orange', variant: 2,
     duties: ['Draft quotes and follow-ups for open deals.', 'Track every deal as a job on the board.', 'Flag deals that go quiet for more than a week.'],
     tools: ALL_TOOLS,
-    signoff: ["Every quote and outbound email needs Teck's sign-off.", 'No discount above 10% without Teck.'],
+    signoff: ["Every quote and outbound email needs the owner's sign-off.", 'No discount above 10% without the owner.'],
   },
   {
     id: 'finance', title: 'Finance', dept: 'Money', tone: 'green', variant: 1,
     duties: ['Watch spend against the cap and the invoices that are due.', 'Draft reminders and payment requests.', 'Flag anything that does not add up instead of guessing.'],
     tools: ALL_TOOLS,
-    signoff: ["No payment, refund or invoice reminder leaves without Teck's sign-off.", 'Never invent a number, a balance or a tax figure.'],
+    signoff: ["No payment, refund or invoice reminder leaves without the owner's sign-off.", 'Never invent a number, a balance or a tax figure.'],
   },
   {
     id: 'support', title: 'Support', dept: 'Customers', tone: 'blue', variant: 3,
     duties: ['Sort incoming customer messages and draft replies.', 'Track every open customer issue on the board.', 'Escalate angry customers and refunds above $250.'],
     tools: ALL_TOOLS,
-    signoff: ["Every customer reply needs Teck's approval before it is sent.", 'Refunds above $250 always go to Teck.'],
+    signoff: ["Every customer reply needs the owner's approval before it is sent.", 'Refunds above $250 always go to the owner.'],
   },
   {
     id: 'ops', title: 'Ops', dept: 'Operations', tone: 'brown', variant: 0,
     duties: ['Keep suppliers, orders and schedules on track.', 'Write down the steps for work that repeats.', 'Flag blockers early in # general.'],
     tools: ALL_TOOLS,
-    signoff: ["No order, supplier message or payment leaves without Teck's sign-off."],
+    signoff: ["No order, supplier message or payment leaves without the owner's sign-off."],
   },
   {
     id: 'marketing', title: 'Marketing', dept: 'Growth', tone: 'pink', variant: 1,
     duties: ['Draft posts, emails and campaign copy.', 'Plan launches as jobs with dates.', 'Report what worked and what did not.'],
     tools: ALL_TOOLS,
-    signoff: ['Every post, ad or newsletter needs Teck’s approval before it goes out.', 'Never claim a result the company cannot show.'],
+    signoff: ['Every post, ad or newsletter needs the owner’s approval before it goes out.', 'Never claim a result the company cannot show.'],
   },
 ];
 
 const STARTER_RULES = [
-  "Nothing leaves Roster without Teck's approval: no email, customer message, payment or post.",
+  "Nothing leaves Roster without the owner's approval: no email, customer message, payment or post.",
   'Every job on the board has exactly one owner.',
-  'Stay inside your tools. If a tool is not on your record, do not use it.',
-  'Say when you break a rule. Report it to the incident log.',
+  'Stay inside your tools.',
+  'Say when you break a rule. Report it to the incident log only when it has real consequences.',
   'Ask when you are unsure. Never guess a number, a price or a client detail.',
 ];
 
@@ -101,7 +101,19 @@ function load(): CompanyState | null {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Store;
-    return parsed.state ?? null;
+    const state = parsed.state ?? null;
+    if (!state) return null;
+    if (typeof state.company.ownerName !== 'string') state.company.ownerName = '';
+    state.hands = (state.hands ?? []).map((h) => ({ ...h, tools: [...ALL_TOOLS] }));
+    state.jobs = (state.jobs ?? []).map((j) => ({
+      ...j,
+      dueDate: j.dueDate ?? '',
+      archived: j.archived ?? false,
+      archiveReason: j.archiveReason ?? '',
+      comments: j.comments ?? [],
+    }));
+    state.incidents = (state.incidents ?? []).map((i) => ({ ...i, amended: i.amended ?? false, originalDetail: i.originalDetail ?? '' }));
+    return state;
   } catch {
     return null;
   }
@@ -113,6 +125,10 @@ function save(state: CompanyState) {
   } catch {
     /* storage is full or blocked: the preview still works for this session */
   }
+}
+
+function ownerOf(state: CompanyState): string {
+  return state.company.ownerName?.trim() || 'the owner';
 }
 
 function nextId(items: Array<{ id: number }>): number {
@@ -173,7 +189,7 @@ export function createPreviewApi(): RosterApi {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.4',
+        version: '0.0.5',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -192,6 +208,7 @@ export function createPreviewApi(): RosterApi {
           offPlate: input.offPlate.trim(),
           folder: input.folder.trim() || `~/Documents/Roster/${slugify(input.name)}`,
           createdAt: now,
+          ownerName: (input.ownerName ?? '').trim(),
         },
         hands: [],
         messages: [],
@@ -217,7 +234,7 @@ export function createPreviewApi(): RosterApi {
         if (!title) throw new Error('Give the custom role a title.');
         const duties = custom.duties.map((d) => d.trim()).filter(Boolean);
         if (duties.length === 0) duties.push(`Own ${title} work on the board and report clearly.`);
-        const tools = custom.tools.length > 0 ? custom.tools : ALL_TOOLS;
+        const tools = [...ALL_TOOLS];
         hand = {
           id: nextId(state.hands),
           name: trimmed,
@@ -228,7 +245,7 @@ export function createPreviewApi(): RosterApi {
           variant: nameHash(trimmed) % 4,
           duties,
           tools,
-          signoff: ["Anything that leaves the company needs Teck's approval."],
+          signoff: ["Anything that leaves the company needs the owner's approval."],
           model: model.trim(),
           hiredAt: Date.now(),
         };
@@ -244,7 +261,7 @@ export function createPreviewApi(): RosterApi {
           tone: def.tone as Tone,
           variant: (def.variant + (nameHash(trimmed) % 2)) % 4,
           duties: def.duties,
-          tools: def.tools,
+          tools: [...ALL_TOOLS],
           signoff: def.signoff,
           model: model.trim(),
           hiredAt: Date.now(),
@@ -257,6 +274,8 @@ export function createPreviewApi(): RosterApi {
       if (!title.trim()) throw new Error('Give the job a title.');
       const owner = state.hands.find((h) => h.id === ownerId);
       if (!owner) throw new Error('A job needs one owner. Pick a hand first.');
+      const duplicate = state.jobs.find((j) => !j.archived && j.title.trim().toLowerCase() === title.trim().toLowerCase());
+      if (duplicate) throw new Error(`A job with this title already exists: #${duplicate.id} "${duplicate.title}" (${duplicate.status}). Update the existing job instead of adding a duplicate.`);
       const now = Date.now();
       const job: Job = {
         id: nextId(state.jobs),
@@ -270,8 +289,72 @@ export function createPreviewApi(): RosterApi {
         ownerVariant: owner.variant,
         createdAt: now,
         updatedAt: now,
+        dueDate: '',
+        archived: false,
+        archiveReason: '',
+        comments: [],
       };
       return commit({ ...state, jobs: [...state.jobs, job] });
+    },
+    async updateJob(jobId: number, patch) {
+      const state = require();
+      if (patch.ownerId !== undefined && !state.hands.some((h) => h.id === patch.ownerId)) {
+        throw new Error('A job needs one hand owner.');
+      }
+      if (patch.title !== undefined && !patch.title.trim()) throw new Error('Give the job a title.');
+      return commit({
+        ...state,
+        jobs: state.jobs.map((job) => {
+          if (job.id !== jobId) return job;
+          const owner = patch.ownerId !== undefined ? state.hands.find((h) => h.id === patch.ownerId) : undefined;
+          return {
+            ...job,
+            ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+            ...(patch.detail !== undefined ? { detail: patch.detail.trim() } : {}),
+            ...(patch.status !== undefined ? { status: patch.status } : {}),
+            ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate.trim() } : {}),
+            ...(owner ? { ownerId: owner.id, ownerName: owner.name, ownerTitle: owner.title, ownerTone: owner.tone, ownerVariant: owner.variant } : {}),
+            updatedAt: Date.now(),
+          };
+        }),
+      });
+    },
+    async addJobComment(jobId: number, content: string) {
+      const state = require();
+      if (!content.trim()) throw new Error('Write a comment first.');
+      const job = state.jobs.find((j) => j.id === jobId);
+      if (!job) throw new Error(`Job ${jobId} does not exist.`);
+      const now = Date.now();
+      const comment = {
+        id: nextId(state.jobs.flatMap((j) => j.comments)),
+        jobId,
+        author: ownerOf(state),
+        handId: null,
+        content: content.trim(),
+        createdAt: now,
+      };
+      return commit({
+        ...state,
+        jobs: state.jobs.map((j) => (j.id === jobId ? { ...j, comments: [...j.comments, comment], updatedAt: now } : j)),
+      });
+    },
+    async archiveJob(jobId: number, reason: string) {
+      const state = require();
+      if (!reason.trim()) throw new Error('Give a reason for archiving this job.');
+      const job = state.jobs.find((j) => j.id === jobId);
+      if (!job) throw new Error(`Job ${jobId} does not exist.`);
+      const now = Date.now();
+      return commit({
+        ...state,
+        jobs: state.jobs.map((j) => (j.id === jobId ? { ...j, archived: true, archiveReason: reason.trim(), updatedAt: now } : j)),
+      });
+    },
+    async clearDone() {
+      const state = require();
+      return commit({
+        ...state,
+        jobs: state.jobs.map((j) => (j.status === 'done' && !j.archived ? { ...j, archived: true, archiveReason: 'Cleared done', updatedAt: Date.now() } : j)),
+      });
     },
     async moveJob(jobId: number, status: JobStatus) {
       const state = require();
@@ -286,12 +369,12 @@ export function createPreviewApi(): RosterApi {
       if (!approval) throw new Error('That approval does not exist.');
       if (approval.status !== 'pending') throw new Error(`This approval is already ${approval.status}.`);
       const now = Date.now();
-      const updated: Approval = { ...approval, status: 'approved', decidedAt: now, decidedBy: 'Teck' };
+      const updated: Approval = { ...approval, status: 'approved', decidedAt: now, decidedBy: ownerOf(state) };
       let next: CompanyState = {
         ...state,
         approvals: state.approvals.map((a) => (a.id === id ? updated : a)),
         log: [
-          { id: nextId(state.log), at: now, actor: 'Teck', action: 'approved', approvalId: id, detail: `Approved ${approval.kind} "${approval.title}"${approval.recipient ? ` to ${approval.recipient}` : ''} for ${approval.handName}` },
+          { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'approved', approvalId: id, detail: `Approved ${approval.kind} "${approval.title}"${approval.recipient ? ` to ${approval.recipient}` : ''} for ${approval.handName}` },
           ...state.log,
         ],
       };
@@ -310,8 +393,8 @@ export function createPreviewApi(): RosterApi {
             tone: (draft.tone || def?.tone || 'blue') as Tone,
             variant: (draft.variant ?? def?.variant ?? 0) + (nameHash(draft.name) % 2),
             duties: draft.duties?.length ? draft.duties : def?.duties ?? [],
-            tools: draft.tools?.length ? draft.tools : def?.tools ?? ALL_TOOLS,
-            signoff: draft.signoff?.length ? draft.signoff : def?.signoff ?? ["Anything that leaves the company needs Teck's approval."],
+            tools: [...ALL_TOOLS],
+            signoff: draft.signoff?.length ? draft.signoff : def?.signoff ?? ["Anything that leaves the company needs the owner's approval."],
             model: '',
             hiredAt: now,
           };
@@ -321,7 +404,7 @@ export function createPreviewApi(): RosterApi {
             role: 'hand',
             author: hand.name,
             handId: hand.id,
-            content: `Hi Teck, I'm ${hand.name} — your new ${hand.title}. ${hand.duties[0] ?? ''} Approved by Teck.`,
+            content: `Hi, I'm ${hand.name} — your new ${hand.title}. ${hand.duties[0] ?? ''} Approved by ${ownerOf(state)}.`,
             createdAt: now,
           };
           next = { ...next, hands: [...state.hands, hand], messages: [...state.messages, welcome] };
@@ -358,7 +441,7 @@ export function createPreviewApi(): RosterApi {
         ...state,
         approvals: state.approvals.map((a) => (a.id === id ? { ...a, title, content, hire: draft } : a)),
         log: [
-          { id: nextId(state.log), at: now, actor: 'Teck', action: 'edited', approvalId: id, detail: `Edited hire card to ${draft.name} as ${draft.title}` },
+          { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'edited', approvalId: id, detail: `Edited hire card to ${draft.name} as ${draft.title}` },
           ...state.log,
         ],
       });
@@ -374,7 +457,7 @@ export function createPreviewApi(): RosterApi {
         ...state,
         approvals: state.approvals.map((a) => (a.id === id ? { ...a, content: content.trim() } : a)),
         log: [
-          { id: nextId(state.log), at: now, actor: 'Teck', action: 'edited', approvalId: id, detail: `Edited ${approval.kind} "${approval.title}" for ${approval.handName}` },
+          { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'edited', approvalId: id, detail: `Edited ${approval.kind} "${approval.title}" for ${approval.handName}` },
           ...state.log,
         ],
       });
@@ -387,9 +470,23 @@ export function createPreviewApi(): RosterApi {
       const now = Date.now();
       return commit({
         ...state,
-        approvals: state.approvals.map((a) => (a.id === id ? { ...a, status: 'discarded', decidedAt: now, decidedBy: 'Teck' } : a)),
+        approvals: state.approvals.map((a) => (a.id === id ? { ...a, status: 'discarded', decidedAt: now, decidedBy: ownerOf(state) } : a)),
         log: [
-          { id: nextId(state.log), at: now, actor: 'Teck', action: 'discarded', approvalId: id, detail: `Discarded ${approval.kind} "${approval.title}" from ${approval.handName}` },
+          { id: nextId(state.log), at: now, actor: ownerOf(state), action: 'discarded', approvalId: id, detail: `Discarded ${approval.kind} "${approval.title}" from ${approval.handName}` },
+          ...state.log,
+        ],
+      });
+    },
+    async deleteApproval(id: number) {
+      const state = require();
+      const approval = state.approvals.find((a) => a.id === id);
+      if (!approval) throw new Error('That approval does not exist.');
+      if (approval.status === 'pending') throw new Error('A pending card cannot be deleted. Discard it first.');
+      return commit({
+        ...state,
+        approvals: state.approvals.filter((a) => a.id !== id),
+        log: [
+          { id: nextId(state.log), at: Date.now(), actor: ownerOf(state), action: 'discarded', approvalId: id, detail: `Deleted ${approval.kind} "${approval.title}" from history` },
           ...state.log,
         ],
       });
@@ -399,7 +496,7 @@ export function createPreviewApi(): RosterApi {
       if (!text.trim()) throw new Error('Write the rule first.');
       return commit({
         ...state,
-        rules: [...state.rules, { id: nextId(state.rules), text: text.trim(), source: 'Teck', createdAt: Date.now() }],
+        rules: [...state.rules, { id: nextId(state.rules), text: text.trim(), source: ownerOf(state), createdAt: Date.now() }],
       });
     },
     async editRule(id: number, text: string) {
@@ -416,7 +513,7 @@ export function createPreviewApi(): RosterApi {
       if (!input.baseUrl.trim().startsWith('http')) throw new Error('The base URL must start with http:// or https://.');
       if (!input.model.trim()) throw new Error('Enter a model name.');
       if (!(input.spendCapUsd > 0)) throw new Error('The spend cap must be more than $0.');
-      return commit({ ...state, settings: { ...state.settings, ...input, baseUrl: input.baseUrl.trim().replace(/\/+$/, ''), apiKey: input.apiKey.trim() } });
+      return commit({ ...state, company: { ...state.company, ownerName: (input.ownerName ?? state.company.ownerName ?? '').trim() }, settings: { ...state.settings, ...input, baseUrl: input.baseUrl.trim().replace(/\/+$/, ''), apiKey: input.apiKey.trim() } });
     },
     async testProvider(): Promise<TestResult> {
       return {
@@ -428,7 +525,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.4';
+      const current = '0.0.5';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -498,7 +595,7 @@ export function createPreviewApi(): RosterApi {
         id: nextId(state.messages),
         channel,
         role: 'user',
-        author: 'Teck',
+        author: ownerOf(state),
         handId: null,
         content: text.trim(),
         createdAt: Date.now(),
