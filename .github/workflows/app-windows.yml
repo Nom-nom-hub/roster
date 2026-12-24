@@ -74,7 +74,7 @@ jobs:
           git config user.email "ftwenty903@gmail.com"
           git add ../real-model-last.log
           git commit -m "chore: save real model pass log"
-          git push origin HEAD:refs/heads/diagnostics/real-model
+          git push --force origin HEAD:refs/heads/diagnostics/real-model
 
   windows:
     name: Type check, Rust tests, Tauri build and installers
