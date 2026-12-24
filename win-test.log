@@ -1,0 +1,500 @@
+    Updating crates.io index
+     Locking 425 packages to highest compatible versions
+      Adding reqwest v0.12.28 (available: v0.13.5)
+      Adding rusqlite v0.32.1 (available: v0.44.0)
+      Adding target-lexicon v0.13.5 (available: v0.13.6)
+      Adding windows v0.62.2 (available: v0.101.0)
+ Downloading crates ...
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded yoke-derive v0.8.4
+  Downloaded sync_wrapper v1.0.3
+  Downloaded tinystr v0.8.5
+  Downloaded tokio-macros v2.7.2
+  Downloaded tower-layer v0.3.3
+  Downloaded tower-service v0.3.3
+  Downloaded cfg_aliases v0.2.2
+  Downloaded try-lock v0.2.5
+  Downloaded utf8_iter v1.1.0
+  Downloaded version_check v0.9.5
+  Downloaded unicode-ident v1.0.27
+  Downloaded untrusted v0.9.0
+  Downloaded utf_types v1.0.0
+  Downloaded want v0.3.2
+  Downloaded synstructure v0.14.0
+  Downloaded thiserror-impl v2.0.24
+  Downloaded tokio-rustls v0.26.6
+  Downloaded thiserror v2.0.24
+  Downloaded tinyvec v1.13.3
+  Downloaded tokio-stream v0.1.19
+  Downloaded tracing v0.1.45
+  Downloaded url v2.5.9
+  Downloaded tracing-core v0.1.37
+  Downloaded tower v0.5.3
+  Downloaded tokio-util v0.7.20
+  Downloaded tower-http v0.6.11
+  Downloaded vcpkg v0.2.15
+  Downloaded tokio v1.55.0
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded futures-macro v0.3.34
+  Downloaded zerofrom v0.1.8
+  Downloaded futures-task v0.3.34
+  Downloaded lru-slab v0.1.3
+  Downloaded atomic-waker v1.1.2
+  Downloaded windows-link v0.101.0
+  Downloaded windows-link v0.2.1
+  Downloaded futures-io v0.3.34
+  Downloaded form_urlencoded v1.2.3
+  Downloaded cfg-if v1.0.5
+  Downloaded futures-core v0.3.34
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded subtle v2.6.1
+  Downloaded futures-sink v0.3.34
+  Downloaded http-body v1.1.0
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded idna_adapter v1.2.2
+  Downloaded itoa v1.0.19
+  Downloaded rand_pcg v0.10.3
+  Downloaded potential_utf v0.1.6
+  Downloaded rustc-hash v2.1.5
+  Downloaded zmij v1.0.23
+  Downloaded cpufeatures v0.3.2
+  Downloaded displaydoc v0.2.7
+  Downloaded hyper-rustls v0.27.11
+  Downloaded pkg-config v0.3.34
+  Downloaded quote v1.0.47
+  Downloaded rand_core v0.10.1
+  Downloaded http-body-util v0.1.5
+  Downloaded fallible-iterator v0.3.0
+  Downloaded writeable v0.6.4
+  Downloaded zeroize v1.9.2
+  Downloaded zerovec-derive v0.11.7
+  Downloaded shlex v2.0.1
+  Downloaded slab v0.4.12
+  Downloaded percent-encoding v2.3.2
+  Downloaded once_cell v1.21.4
+  Downloaded futures-channel v0.3.34
+  Downloaded hashlink v0.9.1
+  Downloaded ipnet v2.12.3
+  Downloaded getrandom v0.2.17
+  Downloaded litemap v0.8.3
+  Downloaded yoke v0.8.4
+  Downloaded rustls-pki-types v1.16.0
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded smallvec v1.16.7
+  Downloaded httparse v1.10.1
+  Downloaded pin-project-lite v0.2.19
+  Downloaded quinn-udp v0.5.16
+  Downloaded icu_provider v2.4.0
+  Downloaded serde_core v1.0.230
+  Downloaded bitflags v2.13.2
+  Downloaded getrandom v0.4.4
+  Downloaded log v0.4.35
+  Downloaded chacha20 v0.10.2
+  Downloaded bytes v1.12.2
+  Downloaded icu_locale_core v2.4.0
+  Downloaded ryu v1.0.23
+  Downloaded serde_derive v1.0.230
+  Downloaded socket2 v0.6.7
+  Downloaded icu_normalizer_data v2.4.0
+  Downloaded proc-macro2 v1.0.107
+  Downloaded base64 v0.23.1
+  Downloaded quinn v0.11.12
+  Downloaded zerotrie v0.2.5
+  Downloaded serde v1.0.230
+  Downloaded ahash v0.8.17
+  Downloaded rustls-webpki v0.103.17
+  Downloaded icu_collections v2.4.0
+  Downloaded mio v1.2.6
+  Downloaded base64 v0.22.1
+  Downloaded memchr v2.8.4
+  Downloaded rand v0.10.5
+  Downloaded http v1.6.0
+  Downloaded idna v1.1.0
+  Downloaded zerovec v0.11.9
+  Downloaded reqwest v0.12.28
+  Downloaded hyper-util v0.1.22
+  Downloaded icu_properties v2.4.0
+  Downloaded hashbrown v0.14.5
+  Downloaded rusqlite v0.32.1
+  Downloaded hyper v1.13.1
+  Downloaded serde_json v1.0.157
+  Downloaded webpki-roots v1.0.12
+  Downloaded cc v1.15.0
+  Downloaded futures-util v0.3.34
+  Downloaded icu_properties_data v2.4.0
+  Downloaded quinn-proto v0.11.19
+  Downloaded syn v3.0.10
+  Downloaded zerocopy v0.8.66
+  Downloaded rustls v0.23.49
+  Downloaded icu_normalizer v2.4.0
+  Downloaded libc v0.2.192
+  Downloaded ring v0.17.14
+  Downloaded windows-sys v0.61.2
+  Downloaded libsqlite3-sys v0.30.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling stable_deref_trait v1.2.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling bytes v1.12.2
+   Compiling cc v1.15.0
+   Compiling windows-link v0.2.1
+   Compiling pin-project-lite v0.2.19
+   Compiling windows-sys v0.61.2
+   Compiling futures-core v0.3.34
+   Compiling cfg-if v1.0.5
+   Compiling itoa v1.0.19
+   Compiling smallvec v1.16.7
+   Compiling windows-link v0.101.0
+   Compiling syn v3.0.10
+   Compiling utf_types v1.0.0
+   Compiling writeable v0.6.4
+   Compiling litemap v0.8.3
+   Compiling socket2 v0.6.7
+   Compiling mio v1.2.6
+   Compiling utf8_iter v1.1.0
+   Compiling ring v0.17.14
+   Compiling once_cell v1.21.4
+   Compiling icu_properties_data v2.4.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling http v1.6.0
+   Compiling zeroize v1.9.2
+   Compiling percent-encoding v2.3.2
+   Compiling rustls-pki-types v1.16.0
+   Compiling http-body v1.1.0
+   Compiling getrandom v0.2.17
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling untrusted v0.9.0
+   Compiling version_check v0.9.5
+   Compiling serde_core v1.0.230
+   Compiling zerocopy v0.8.66
+   Compiling httparse v1.10.1
+   Compiling synstructure v0.14.0
+   Compiling ahash v0.8.17
+   Compiling sync_wrapper v1.0.3
+   Compiling libc v0.2.192
+   Compiling try-lock v0.2.5
+   Compiling tower-service v0.3.3
+   Compiling rustls v0.23.49
+   Compiling want v0.3.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerofrom v0.1.8
+   Compiling zerovec-derive v0.11.7
+   Compiling displaydoc v0.2.7
+   Compiling tokio-macros v2.7.2
+   Compiling yoke v0.8.4
+   Compiling zerotrie v0.2.5
+   Compiling zerovec v0.11.9
+   Compiling futures-macro v0.3.34
+   Compiling rustls-webpki v0.103.17
+   Compiling tokio v1.55.0
+   Compiling tinystr v0.8.5
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.4.0
+   Compiling icu_provider v2.4.0
+   Compiling futures-util v0.3.34
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling form_urlencoded v1.2.3
+   Compiling zmij v1.0.23
+   Compiling idna_adapter v1.2.2
+   Compiling pkg-config v0.3.34
+   Compiling atomic-waker v1.1.2
+   Compiling tracing-core v0.1.37
+   Compiling vcpkg v0.2.15
+   Compiling serde v1.0.230
+   Compiling subtle v2.6.1
+   Compiling libsqlite3-sys v0.30.1
+   Compiling tracing v0.1.45
+   Compiling hyper v1.13.1
+   Compiling idna v1.1.0
+   Compiling serde_derive v1.0.230
+   Compiling futures-channel v0.3.34
+   Compiling base64 v0.23.1
+   Compiling bitflags v2.13.2
+   Compiling serde_json v1.0.157
+   Compiling ipnet v2.12.3
+   Compiling tower-layer v0.3.3
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.22
+   Compiling tokio-rustls v0.26.6
+   Compiling hashbrown v0.14.5
+   Compiling url v2.5.9
+   Compiling webpki-roots v1.0.12
+   Compiling memchr v2.8.4
+   Compiling futures-sink v0.3.34
+   Compiling ryu v1.0.23
+   Compiling serde_urlencoded v0.7.1
+   Compiling tokio-util v0.7.20
+   Compiling hyper-rustls v0.27.11
+   Compiling tower-http v0.6.11
+   Compiling hashlink v0.9.1
+   Compiling http-body-util v0.1.5
+   Compiling fallible-iterator v0.3.0
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling base64 v0.22.1
+   Compiling log v0.4.35
+   Compiling reqwest v0.12.28
+   Compiling tokio-stream v0.1.19
+   Compiling rusqlite v0.32.1
+   Compiling roster-core v0.0.16 (D:\a\roster\roster\app\src-tauri\crates\roster-core)
+warning: value assigned to `start_next` is never read
+    --> crates\roster-core\src\chat.rs:2256:13
+     |
+2256 |             start_next = false;
+     |             ^^^^^^^^^^^^^^^^^^ this value is reassigned later and never used
+...
+2461 |                 start_next = true;
+     |                 ----------------- `start_next` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `roster-core` (lib) generated 1 warning
+warning: `roster-core` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 21s
+     Running unittests src\lib.rs (src-tauri\target\debug\build\roster-core/f73b99cdb62fb780\out\roster_core-f73b99cdb62fb780.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\core_tests.rs (src-tauri\target\debug\build\roster-core/d34c616506cb221e\out\core_tests-d34c616506cb221e.exe)
+
+running 7 tests
+test company_creation_makes_folder_database_and_metadata ... ok
+test general_channel_routing_and_mentions ... ok
+test approvals_gate_outbound_content_and_log_who_and_when ... ok
+test board_moves_persist_and_every_job_has_one_owner ... ok
+test handbook_rules_incidents_and_tool_gating ... ok
+test hands_are_hired_with_duties_tools_signoff_and_model ... ok
+test settings_save_test_spend_cap_and_update_compare ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.45s
+
+     Running tests\hotfix_tests.rs (src-tauri\target\debug\build\roster-core/80f427b58cdf9cec\out\hotfix_tests-80f427b58cdf9cec.exe)
+
+running 3 tests
+test system_prompt_states_bot_in_roster_identity_tools_and_act_first_rules ... ok
+test hand_works_own_board_job_in_one_turn_and_gets_nudged_if_it_stalls ... ok
+test hire_flow_opens_interviews_proposes_and_approve_or_discard_or_edit ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.30s
+
+     Running tests\provider_tests.rs (src-tauri\target\debug\build\roster-core/f6223f2db1624393\out\provider_tests-f6223f2db1624393.exe)
+
+running 6 tests
+test openai_adapter_stops_when_cancelled ... ok
+test openai_adapter_streams_from_an_endpoint ... ok
+test sse_parser_reads_text_tool_calls_usage_and_done ... ok
+test openai_adapter_reports_bad_key_bad_endpoint_and_dead_host_clearly ... ok
+test chat_refuses_to_call_without_key_cap_or_hands ... ok
+test chat_streams_reply_and_runs_tool_calls_against_a_real_http_endpoint ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.77s
+
+     Running tests\real_model_pass.rs (src-tauri\target\debug\build\roster-core/a6bfe21e34fb402f\out\real_model_pass-a6bfe21e34fb402f.exe)
+
+running 1 test
+test real_model_pass ... ignored, runs only with ROSTER_TEST_KEY in the Real model job
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\v003_tests.rs (src-tauri\target\debug\build\roster-core/7ce4f67e39308d67\out\v003_tests-7ce4f67e39308d67.exe)
+
+running 7 tests
+test group_phrases_are_recognised ... ok
+test hand_naming_another_hand_starts_its_turn_with_history ... ok
+test group_message_makes_every_hand_answer_in_turn ... ok
+test chief_endorsed_hire_goes_through_team_talk_and_decline_makes_no_card ... ok
+test four_reply_cap_stops_a_ping_pong_loop ... ok
+test hire_without_a_chief_goes_straight_to_owner ... ok
+test prompt_forbids_salary_and_human_recruiting_words_and_teaches_team_talk ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.47s
+
+     Running tests\v004_tests.rs (src-tauri\target\debug\build\roster-core/67192f5dc7a7abc8\out\v004_tests-67192f5dc7a7abc8.exe)
+
+running 7 tests
+test custom_role_is_created_from_the_hire_dialog_and_shows_on_hand_and_board ... ok
+test instruction_detection_reads_commands_and_ignores_questions ... ok
+test custom_role_is_created_through_open_candidate_and_propose_hire ... ok
+test update_check_reads_latest_release_notes_and_finds_the_setup_asset ... ok
+test hire_a_hand_with_no_role_reaches_a_card ... ok
+test hanging_model_call_times_out_and_posts_the_plain_line ... ok
+test instruction_with_words_only_reply_gets_one_nudge_then_a_tool_call ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.74s
+
+     Running tests\v005_tests.rs (src-tauri\target\debug\build\roster-core/bfff2bfe6a077881\out\v005_tests-bfff2bfe6a077881.exe)
+
+running 8 tests
+test company_database_in_0001_shape_gets_live_tools_and_open_candidate_works ... ok
+test incident_approval_retract_and_amend_tools_work ... ok
+test new_tools_edit_search_comment_clear_archive_and_read_the_truth ... ok
+test decisions_and_delete_survive_reopening_the_database ... ok
+test replies_strip_tool_json_duplicate_jobs_fail_with_a_reason_and_sends_are_never_claimed ... ok
+test owner_name_appears_at_most_once_and_blank_uses_the_owner ... ok
+test prompt_is_short_live_and_has_no_closed_jobs_or_repeated_rules ... ok
+test raw_tool_json_never_reaches_chat_and_a_failed_tool_gets_reason_then_retry ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.63s
+
+     Running tests\v006_tests.rs (src-tauri\target\debug\build\roster-core/482366314ab5da13\out\v006_tests-482366314ab5da13.exe)
+
+running 9 tests
+test a_hand_can_only_ask_for_a_channel_and_the_owner_approval_creates_it ... ok
+test archived_jobs_are_listed_and_restored_and_comments_keep_author_and_time ... ok
+test a_message_sent_mid_turn_is_read_at_the_next_step_and_answered_same_turn ... ok
+test notifications_show_next_prompt_under_since_your_last_turn_and_clear_the_dot ... ok
+test old_job_table_check_migrates_so_waiting_can_be_saved ... ok
+test owner_channels_add_rename_reorder_delete_clear_and_direct_chats_work ... ok
+test recipients_mentions_everyone_and_the_four_hand_cap_work ... ok
+test several_addressed_hands_answer_in_order_in_the_same_channel ... ok
+test waiting_state_records_who_clears_on_move_and_notifies_the_owner_hand ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.34s
+
+     Running tests\v007_tests.rs (src-tauri\target\debug\build\roster-core/0145eaae003886d3\out\v007_tests-0145eaae003886d3.exe)
+
+running 9 tests
+test card_stores_raiser_kind_text_place_facts_and_refuses_missing_facts ... ok
+test a_hand_reads_its_own_cards_with_the_approved_text_and_never_repeats_a_decided_card ... ok
+test an_old_company_gains_the_new_card_columns_and_its_old_log_is_on_the_audit_page ... ok
+test audit_lists_cards_messages_jobs_rules_and_channels_newest_first ... ok
+test dry_run_shows_the_exact_card_text_and_nothing_is_listed_until_raised ... ok
+test the_prompt_says_the_card_shows_exact_words_the_owner_can_edit_and_only_an_approved_card_counts ... ok
+test owner_edit_is_the_final_text_original_kept_and_survives_closing_and_reopening ... ok
+test undo_of_an_approved_channel_or_hire_card_removes_its_side_effect ... ok
+test undo_restores_pending_with_nothing_recorded_and_locks_after_ten_seconds ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.19s
+
+     Running tests\v008_tests.rs (src-tauri\target\debug\build\roster-core/34659e4caab69e28\out\v008_tests-34659e4caab69e28.exe)
+
+running 8 tests
+test a_hand_cannot_read_or_write_another_roles_records ... ok
+test month_spend_total_adds_up_and_invoices_update_status ... ok
+test follow_up_date_past_due_shows_overdue ... ok
+test all_role_records_survive_app_restart ... ok
+test ops_records_store_suppliers_orders_schedules_and_blocker ... ok
+test older_database_gets_record_tables_on_open ... ok
+test refund_300_raises_card_and_refuses_while_40_logs_and_escalation_raises_other_card ... ok
+test sales_deal_is_created_stage_moves_and_changes_are_audited ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.78s
+
+     Running tests\v009_tests.rs (src-tauri\target\debug\build\roster-core/9973e08fe4616c04\out\v009_tests-9973e08fe4616c04.exe)
+
+running 6 tests
+test check_database_reports_a_missing_database ... ok
+test check_database_refuses_a_damaged_file_with_a_plain_message ... ok
+test update_notes_cover_every_version_since_the_installed_one ... ok
+test check_database_refuses_a_newer_schema_with_a_plain_message ... ok
+test check_database_migrates_an_old_schema_and_keeps_data ... ok
+test long_company_loads_fast_and_every_screen_has_readable_data ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.67s
+
+     Running tests\v010_tests.rs (src-tauri\target\debug\build\roster-core/666421ed25708650\out\v010_tests-666421ed25708650.exe)
+
+running 7 tests
+test playbook_steps_can_be_reordered_renamed_and_deleted ... ok
+test failing_step_stops_with_the_step_named ... ok
+test blocked_site_is_refused_and_asks_to_allow_it ... ok
+test ask_first_step_pauses_and_only_continues_on_approve ... ok
+test three_step_playbook_runs_to_the_end ... ok
+test run_records_survive_restart ... ok
+test schedule_catch_up_runs_once_and_reports_late ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.52s
+
+     Running tests\v011_tests.rs (src-tauri\target\debug\build\roster-core/af6f5e7a1f59c33a\out\v011_tests-af6f5e7a1f59c33a.exe)
+
+running 5 tests
+test blocked_host_is_refused_and_driver_blocks_local_paths ... ok
+test missing_element_click_fails_that_step_by_name ... ok
+test local_page_run_opens_fills_and_reads_end_to_end ... ok
+test run_past_the_time_cap_stops_with_a_plain_message ... ok
+test run_stops_at_once_on_discard ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.86s
+
+     Running tests\v012_tests.rs (src-tauri\target\debug\build\roster-core/41d13f8b2759beab\out\v012_tests-41d13f8b2759beab.exe)
+
+running 7 tests
+test missing_folder_shows_recreate_and_recreates_it ... ok
+test hand_that_is_off_refuses_a_run ... ok
+test org_chart_renders_real_hands_and_hire_history ... ok
+test machine_card_reads_real_folder_numbers ... ok
+test reset_clears_only_that_hand ... ok
+test steps_without_a_page_have_no_screenshot ... ok
+test screenshots_are_pruned_to_20 ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.94s
+
+     Running tests\v013_slow_tests.rs (src-tauri\target\debug\build\roster-core/1575b7acfc14deb8\out\v013_slow_tests-1575b7acfc14deb8.exe)
+
+running 1 test
+test slow_hand_shows_thinking_and_others_still_post ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.60s
+
+     Running tests\v013_tests.rs (src-tauri\target\debug\build\roster-core/a6bd3833a87d0758\out\v013_tests-a6bd3833a87d0758.exe)
+
+running 7 tests
+test handbook_has_how_hands_talk_section_in_plain_words ... ok
+test addressed_to_one_hand_only_that_hand_replies ... ok
+test hand_does_not_repeat_a_pending_ask_it_already_made ... ok
+test failing_hand_posts_its_own_line_and_the_turn_does_not_fail ... ok
+test no_board_or_record_read_on_a_message_not_about_them ... ok
+test no_two_hands_share_an_opening_sentence_or_voice ... ok
+test second_hand_that_adds_nothing_is_not_posted ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.03s
+
+     Running tests\v014_tests.rs (src-tauri\target\debug\build\roster-core/b1694688d7bb4f7f\out\v014_tests-b1694688d7bb4f7f.exe)
+
+running 6 tests
+test file_tools_stay_inside_own_folder_and_enforce_limits ... ok
+test non_allowlisted_page_asks_owner_and_does_not_open_then_allow_opens ... ok
+test chat_site_request_emits_allow_ui_and_does_not_open_until_allowed ... ok
+test chat_flow_dev_builds_website_and_files_exist_on_disk ... ok
+test start_fresh_keeps_key_and_model_settings_and_makes_backup_first ... ok
+test run_command_refuses_elevation_destruction_and_timeouts_cleanly ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.04s
+
+     Running tests\v015_model_limits.rs (src-tauri\target\debug\build\roster-core/7e60b1616ff0d660\out\v015_model_limits-7e60b1616ff0d660.exe)
+
+running 1 test
+test model_limits_cap_tokens_and_block_calls_past_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.98s
+
+     Running tests\v015_tests.rs (src-tauri\target\debug\build\roster-core/598db8213800a1fa\out\v015_tests-598db8213800a1fa.exe)
+
+running 4 tests
+test machine_view_exposes_its_latest_real_screenshot ... ok
+test invalid_site_ask_never_leaves_a_page_open_without_an_allow_card ... ok
+test start_fresh_writes_verified_zip_with_database_and_hand_folders_and_restores_a_file ... ok
+test blocked_open_posts_the_server_ask_even_with_no_model_second_reply ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.86s
+
+     Running tests\v016_tests.rs (src-tauri\target\debug\build\roster-core/8256b10ee126fde9\out\v016_tests-8256b10ee126fde9.exe)
+
+running 1 test
+test turns_never_end_on_silence_or_raw_empty_reply_and_state_real_paths ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.68s
+
+   Doc-tests roster_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
