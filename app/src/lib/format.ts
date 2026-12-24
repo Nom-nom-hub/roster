@@ -41,12 +41,16 @@ export function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-export const JOB_COLUMNS: Array<{ id: 'backlog' | 'open' | 'doing' | 'done'; label: string; hint: string }> = [
+export const JOB_COLUMNS: Array<{ id: 'backlog' | 'open' | 'doing' | 'waiting' | 'done'; label: string; hint: string }> = [
   { id: 'backlog', label: 'Backlog', hint: 'Ideas and later work' },
   { id: 'open', label: 'Open', hint: 'Ready for a hand' },
   { id: 'doing', label: 'Doing', hint: 'In progress now' },
+  { id: 'waiting', label: 'Waiting', hint: 'Blocked on someone else' },
   { id: 'done', label: 'Done', hint: 'Finished and checked' },
 ];
+
+// Columns the owner can move or edit a job into. Waiting is set by a hand's tool.
+export const MOVE_COLUMNS = JOB_COLUMNS.filter((col) => col.id !== 'waiting');
 
 export const KIND_LABEL: Record<string, string> = {
   email: 'Email',
@@ -55,6 +59,7 @@ export const KIND_LABEL: Record<string, string> = {
   post: 'Post',
   other: 'Other',
   hire: 'Hire',
+  channel: 'Channel',
 };
 
 export const TOOL_LABEL: Record<string, string> = {
@@ -82,6 +87,9 @@ export const TOOL_LABEL: Record<string, string> = {
   ask_candidate: 'Interview a candidate',
   propose_hire: 'Propose a hire',
   endorse_hire: 'Endorse a hire',
+  set_waiting: 'Mark a job waiting',
+  create_channel: 'Request a channel',
+  start_direct_chat: 'Start a hand-to-hand chat',
 };
 
 export const ALL_TOOLS = [
@@ -109,6 +117,9 @@ export const ALL_TOOLS = [
   'ask_candidate',
   'propose_hire',
   'endorse_hire',
+  'set_waiting',
+  'create_channel',
+  'start_direct_chat',
 ] as const;
 
 export const TONE_OPTIONS: Array<{ id: 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'pink'; label: string }> = [

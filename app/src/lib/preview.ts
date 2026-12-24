@@ -10,6 +10,7 @@
 import type {
   Approval,
   Bootstrap,
+  Channel,
   ChatEvent,
   CompanyState,
   CustomRoleInput,
@@ -29,7 +30,7 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 
-const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire'];
+const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat'];
 const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
 const RELEASES_PAGE = 'https://github.com/Nom-nom-hub/roster/releases';
 
@@ -110,13 +111,38 @@ function load(): CompanyState | null {
       dueDate: j.dueDate ?? '',
       archived: j.archived ?? false,
       archiveReason: j.archiveReason ?? '',
+      waitingOn: j.waitingOn ?? '',
+      hasUpdate: j.hasUpdate ?? false,
       comments: j.comments ?? [],
     }));
     state.incidents = (state.incidents ?? []).map((i) => ({ ...i, amended: i.amended ?? false, originalDetail: i.originalDetail ?? '' }));
+    state.approvals = (state.approvals ?? []).map((a) => ({ ...a, channel: a.channel ?? null, hasUpdate: a.hasUpdate ?? false }));
+    state.channels = normalizeChannels(state);
+    state.archivedJobs = state.jobs.filter((j) => j.archived);
+    state.notifications = state.notifications ?? [];
     return state;
   } catch {
     return null;
   }
+}
+
+function normalizeChannels(state: CompanyState): Channel[] {
+  const list: Channel[] = [...(state.channels ?? [])];
+  if (!list.some((c) => c.id === 'general')) {
+    list.unshift({ id: 'general', name: 'general', kind: 'channel', handIds: [], position: 0, createdAt: state.company.createdAt || Date.now() });
+  }
+  let pos = list.reduce((max, c) => Math.max(max, c.position), 0);
+  for (const hand of state.hands ?? []) {
+    const id = `hand-${hand.id}`;
+    const existing = list.find((c) => c.id === id);
+    if (!existing) {
+      pos += 1;
+      list.push({ id, name: hand.name, kind: 'direct', handIds: [hand.id], position: pos, createdAt: hand.hiredAt });
+    } else if (existing.kind === 'direct') {
+      existing.name = hand.name;
+    }
+  }
+  return [...list].sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
 function save(state: CompanyState) {
@@ -181,15 +207,21 @@ export function createPreviewApi(): RosterApi {
     return state;
   };
   const commit = (state: CompanyState): CompanyState => {
-    save(state);
-    return state;
+    const next: CompanyState = {
+      ...state,
+      channels: normalizeChannels(state),
+      archivedJobs: (state.jobs ?? []).filter((j) => j.archived),
+      notifications: state.notifications ?? [],
+    };
+    save(next);
+    return next;
   };
 
   const api: RosterApi = {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.5',
+        version: '0.0.6',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -218,6 +250,9 @@ export function createPreviewApi(): RosterApi {
         rules: STARTER_RULES.map((text, index) => ({ id: index + 1, text, source: 'Starter', createdAt: now })),
         incidents: [],
         settings: defaultSettings(),
+        channels: [],
+        archivedJobs: [],
+        notifications: [],
       };
       return commit(state);
     },
@@ -267,7 +302,15 @@ export function createPreviewApi(): RosterApi {
           hiredAt: Date.now(),
         };
       }
-      return commit({ ...state, hands: [...state.hands, hand] });
+      const channel: Channel = {
+        id: `hand-${hand.id}`,
+        name: hand.name,
+        kind: 'direct',
+        handIds: [hand.id],
+        position: Math.max(0, ...state.channels.map((c) => c.position)) + 1,
+        createdAt: hand.hiredAt,
+      };
+      return commit({ ...state, hands: [...state.hands, hand], channels: [...state.channels, channel] });
     },
     async addJob(title: string, detail: string, ownerId: number) {
       const state = require();
@@ -292,6 +335,8 @@ export function createPreviewApi(): RosterApi {
         dueDate: '',
         archived: false,
         archiveReason: '',
+        waitingOn: '',
+        hasUpdate: false,
         comments: [],
       };
       return commit({ ...state, jobs: [...state.jobs, job] });
@@ -302,6 +347,11 @@ export function createPreviewApi(): RosterApi {
         throw new Error('A job needs one hand owner.');
       }
       if (patch.title !== undefined && !patch.title.trim()) throw new Error('Give the job a title.');
+      const current = state.jobs.find((j) => j.id === jobId);
+      if (!current) throw new Error(`Job ${jobId} does not exist.`);
+      if (patch.status === 'waiting' && current.status !== 'waiting') {
+        throw new Error('Use set_waiting to move a job to waiting and say who it waits on.');
+      }
       return commit({
         ...state,
         jobs: state.jobs.map((job) => {
@@ -311,7 +361,7 @@ export function createPreviewApi(): RosterApi {
             ...job,
             ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
             ...(patch.detail !== undefined ? { detail: patch.detail.trim() } : {}),
-            ...(patch.status !== undefined ? { status: patch.status } : {}),
+            ...(patch.status !== undefined ? { status: patch.status, waitingOn: patch.status === 'waiting' ? job.waitingOn : '' } : {}),
             ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate.trim() } : {}),
             ...(owner ? { ownerId: owner.id, ownerName: owner.name, ownerTitle: owner.title, ownerTone: owner.tone, ownerVariant: owner.variant } : {}),
             updatedAt: Date.now(),
@@ -360,8 +410,82 @@ export function createPreviewApi(): RosterApi {
       const state = require();
       return commit({
         ...state,
-        jobs: state.jobs.map((job) => (job.id === jobId ? { ...job, status, updatedAt: Date.now() } : job)),
+        jobs: state.jobs.map((job) => (job.id === jobId ? { ...job, status, waitingOn: status === 'waiting' ? job.waitingOn : '', updatedAt: Date.now() } : job)),
       });
+    },
+    async restoreJob(jobId: number) {
+      const state = require();
+      const job = state.jobs.find((j) => j.id === jobId);
+      if (!job) throw new Error(`Job ${jobId} does not exist.`);
+      if (!job.archived) throw new Error('That job is already on the board.');
+      return commit({
+        ...state,
+        jobs: state.jobs.map((j) => (j.id === jobId ? { ...j, archived: false, archiveReason: '', updatedAt: Date.now() } : j)),
+      });
+    },
+    async addChannel(name: string) {
+      const state = require();
+      const clean = name.trim().replace(/^#+/, '').trim();
+      if (!clean) throw new Error('Give the channel a name.');
+      if (clean.length > 40) throw new Error('Keep the channel name to 40 characters or fewer.');
+      if (state.channels.some((c) => c.name.toLowerCase() === clean.toLowerCase())) {
+        throw new Error(`A channel named "${clean}" already exists.`);
+      }
+      const base = `ch-${slugify(clean)}`;
+      let id = base;
+      let n = 2;
+      while (state.channels.some((c) => c.id === id)) { id = `${base}-${n}`; n += 1; }
+      const channel: Channel = {
+        id,
+        name: clean,
+        kind: 'channel',
+        handIds: [],
+        position: Math.max(0, ...state.channels.map((c) => c.position)) + 1,
+        createdAt: Date.now(),
+      };
+      return commit({ ...state, channels: [...state.channels, channel] });
+    },
+    async renameChannel(id: string, name: string) {
+      const state = require();
+      const current = state.channels.find((c) => c.id === id);
+      if (!current) throw new Error(`Channel ${id} does not exist.`);
+      if (current.kind !== 'channel') throw new Error('Direct chats are named after their hands and cannot be renamed.');
+      const clean = name.trim().replace(/^#+/, '').trim();
+      if (!clean) throw new Error('Give the channel a name.');
+      if (clean.length > 40) throw new Error('Keep the channel name to 40 characters or fewer.');
+      if (state.channels.some((c) => c.id !== id && c.name.toLowerCase() === clean.toLowerCase())) {
+        throw new Error(`A channel named "${clean}" already exists.`);
+      }
+      return commit({ ...state, channels: state.channels.map((c) => (c.id === id ? { ...c, name: clean } : c)) });
+    },
+    async deleteChannel(id: string) {
+      const state = require();
+      const current = state.channels.find((c) => c.id === id);
+      if (!current) throw new Error(`Channel ${id} does not exist.`);
+      if (current.kind !== 'channel') throw new Error('Direct chats cannot be deleted.');
+      if (current.id === 'general') throw new Error('# general is the main room and cannot be deleted.');
+      return commit({
+        ...state,
+        channels: state.channels.filter((c) => c.id !== id),
+        messages: state.messages.filter((m) => m.channel !== id),
+      });
+    },
+    async reorderChannels(ids: string[]) {
+      const state = require();
+      for (const id of ids) {
+        if (!state.channels.some((c) => c.id === id)) throw new Error(`Channel ${id} does not exist.`);
+      }
+      const order = [...ids.filter((id) => state.channels.some((c) => c.id === id))];
+      for (const c of state.channels) if (!order.includes(c.id)) order.push(c.id);
+      return commit({
+        ...state,
+        channels: state.channels.map((c) => ({ ...c, position: order.indexOf(c.id) + 1 })),
+      });
+    },
+    async clearChat(channel: string) {
+      const state = require();
+      if (!state.channels.some((c) => c.id === channel)) throw new Error(`Channel ${channel} does not exist.`);
+      return commit({ ...state, messages: state.messages.filter((m) => m.channel !== channel) });
     },
     async approveApproval(id: number) {
       const state = require();
@@ -378,6 +502,25 @@ export function createPreviewApi(): RosterApi {
           ...state.log,
         ],
       };
+      // Approving a channel card creates the channel only now.
+      if (approval.kind === 'channel' && approval.channel) {
+        const clean = approval.channel.name.trim().replace(/^#+/, '').trim();
+        if (clean && !next.channels.some((c) => c.name.toLowerCase() === clean.toLowerCase())) {
+          const base = `ch-${slugify(clean)}`;
+          let cid = base;
+          let n = 2;
+          while (next.channels.some((c) => c.id === cid)) { cid = `${base}-${n}`; n += 1; }
+          const channel: Channel = {
+            id: cid,
+            name: clean,
+            kind: 'channel',
+            handIds: [],
+            position: Math.max(0, ...next.channels.map((c) => c.position)) + 1,
+            createdAt: now,
+          };
+          next = { ...next, channels: [...next.channels, channel] };
+        }
+      }
       // Approving a hire card creates the hand for real, straight away.
       if (approval.kind === 'hire' && approval.hire) {
         const draft = approval.hire;
@@ -407,7 +550,15 @@ export function createPreviewApi(): RosterApi {
             content: `Hi, I'm ${hand.name} — your new ${hand.title}. ${hand.duties[0] ?? ''} Approved by ${ownerOf(state)}.`,
             createdAt: now,
           };
-          next = { ...next, hands: [...state.hands, hand], messages: [...state.messages, welcome] };
+          const channel: Channel = {
+            id: `hand-${hand.id}`,
+            name: hand.name,
+            kind: 'direct',
+            handIds: [hand.id],
+            position: Math.max(0, ...next.channels.map((c) => c.position)) + 1,
+            createdAt: now,
+          };
+          next = { ...next, hands: [...state.hands, hand], channels: [...next.channels, channel], messages: [...state.messages, welcome] };
         }
       }
       return commit(next);
@@ -481,7 +632,6 @@ export function createPreviewApi(): RosterApi {
       const state = require();
       const approval = state.approvals.find((a) => a.id === id);
       if (!approval) throw new Error('That approval does not exist.');
-      if (approval.status === 'pending') throw new Error('A pending card cannot be deleted. Discard it first.');
       return commit({
         ...state,
         approvals: state.approvals.filter((a) => a.id !== id),
@@ -525,7 +675,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.5';
+      const current = '0.0.6';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -587,7 +737,7 @@ export function createPreviewApi(): RosterApi {
     async openExternal(url: string) {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
-    async sendMessage(requestId: string, channel: string, text: string) {
+    async sendMessage(requestId: string, channel: string, text: string, _recipients?: number[]) {
       const state = require();
       if (!text.trim()) return;
       tokens.set(requestId, false);

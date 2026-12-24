@@ -1,7 +1,7 @@
 export type Tone = 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'pink';
 export type FaceState = 'idle' | 'working' | 'thinking' | 'happy' | 'tired';
-export type JobStatus = 'backlog' | 'open' | 'doing' | 'done';
-export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire';
+export type JobStatus = 'backlog' | 'open' | 'doing' | 'waiting' | 'done';
+export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire' | 'channel';
 
 export interface Company {
   name: string;
@@ -87,6 +87,8 @@ export interface Job {
   dueDate: string;
   archived: boolean;
   archiveReason: string;
+  waitingOn: string;
+  hasUpdate: boolean;
   comments: JobComment[];
 }
 
@@ -120,6 +122,30 @@ export interface HireDraft {
   signoff?: string[];
 }
 
+export interface Channel {
+  id: string;
+  name: string;
+  kind: 'channel' | 'direct' | 'hand';
+  handIds: number[];
+  position: number;
+  createdAt: number;
+}
+
+export interface ChannelDraft {
+  name: string;
+  purpose: string;
+}
+
+export interface Notification {
+  id: number;
+  handId: number;
+  kind: string;
+  targetId: number;
+  line: string;
+  createdAt: number;
+  read: boolean;
+}
+
 export interface Approval {
   id: number;
   handId: number | null;
@@ -133,6 +159,8 @@ export interface Approval {
   decidedAt: number | null;
   decidedBy: string | null;
   hire?: HireDraft | null;
+  channel?: ChannelDraft | null;
+  hasUpdate: boolean;
 }
 
 export interface LogEntry {
@@ -192,6 +220,9 @@ export interface CompanyState {
   rules: Rule[];
   incidents: Incident[];
   settings: Settings;
+  channels: Channel[];
+  archivedJobs: Job[];
+  notifications: Notification[];
 }
 
 export interface NewCompany {

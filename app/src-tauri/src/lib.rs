@@ -217,6 +217,42 @@ fn clear_done(app: AppHandle) -> Result<core::CompanyState, String> {
 }
 
 #[tauri::command]
+fn restore_job(app: AppHandle, job_id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::restore_job(&folder, job_id)
+}
+
+#[tauri::command]
+fn add_channel(app: AppHandle, name: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::add_channel(&folder, &name)
+}
+
+#[tauri::command]
+fn rename_channel(app: AppHandle, id: String, name: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::rename_channel(&folder, &id, &name)
+}
+
+#[tauri::command]
+fn delete_channel(app: AppHandle, id: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::delete_channel(&folder, &id)
+}
+
+#[tauri::command]
+fn reorder_channels(app: AppHandle, ids: Vec<String>) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::reorder_channels(&folder, &ids)
+}
+
+#[tauri::command]
+fn clear_chat(app: AppHandle, channel: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::clear_chat(&folder, &channel)
+}
+
+#[tauri::command]
 fn delete_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
     let actor = core::owner_display_name(&folder);
@@ -354,6 +390,7 @@ fn send_message(
     request_id: String,
     channel: String,
     text: String,
+    recipients: Option<Vec<i64>>,
 ) -> Result<(), String> {
     let folder = company_dir(&app)?;
     let token = CancellationToken::new();
@@ -368,7 +405,7 @@ fn send_message(
     let cleanup = app.clone();
     let cleanup_id = request_id.clone();
     tauri::async_runtime::spawn(async move {
-        core::send_message(folder, channel, text, request_id, sink, token).await;
+        core::send_message_with_recipients(folder, channel, text, request_id, sink, token, recipients).await;
         if let Ok(mut map) = cleanup.state::<Chats>().0.lock() {
             map.remove(&cleanup_id);
         }
@@ -401,6 +438,12 @@ pub fn run() {
             add_job_comment,
             archive_job,
             clear_done,
+            restore_job,
+            add_channel,
+            rename_channel,
+            delete_channel,
+            reorder_channels,
+            clear_chat,
             approve_approval,
             edit_approval,
             edit_hire_approval,

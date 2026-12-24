@@ -26,6 +26,12 @@ export interface RosterApi {
   addJobComment(jobId: number, content: string): Promise<CompanyState>;
   archiveJob(jobId: number, reason: string): Promise<CompanyState>;
   clearDone(): Promise<CompanyState>;
+  restoreJob(jobId: number): Promise<CompanyState>;
+  addChannel(name: string): Promise<CompanyState>;
+  renameChannel(id: string, name: string): Promise<CompanyState>;
+  deleteChannel(id: string): Promise<CompanyState>;
+  reorderChannels(ids: string[]): Promise<CompanyState>;
+  clearChat(channel: string): Promise<CompanyState>;
   moveJob(jobId: number, status: JobStatus): Promise<CompanyState>;
   approveApproval(id: number): Promise<CompanyState>;
   editApproval(id: number, content: string): Promise<CompanyState>;
@@ -41,7 +47,7 @@ export interface RosterApi {
   downloadUpdate(url: string): Promise<string>;
   installUpdate(setupPath: string): Promise<void>;
   openExternal(url: string): Promise<void>;
-  sendMessage(requestId: string, channel: string, text: string): Promise<void>;
+  sendMessage(requestId: string, channel: string, text: string, recipients?: number[]): Promise<void>;
   stopChat(requestId: string): Promise<void>;
   onChatEvent(handler: (event: ChatEvent) => void): () => void;
 }
@@ -60,6 +66,12 @@ const tauriApi: RosterApi = {
   addJobComment: (jobId, content) => invoke<CompanyState>('add_job_comment', { jobId, content }),
   archiveJob: (jobId, reason) => invoke<CompanyState>('archive_job', { jobId, reason }),
   clearDone: () => invoke<CompanyState>('clear_done'),
+  restoreJob: (jobId) => invoke<CompanyState>('restore_job', { jobId }),
+  addChannel: (name) => invoke<CompanyState>('add_channel', { name }),
+  renameChannel: (id, name) => invoke<CompanyState>('rename_channel', { id, name }),
+  deleteChannel: (id) => invoke<CompanyState>('delete_channel', { id }),
+  reorderChannels: (ids) => invoke<CompanyState>('reorder_channels', { ids }),
+  clearChat: (channel) => invoke<CompanyState>('clear_chat', { channel }),
   moveJob: (jobId, status) => invoke<CompanyState>('move_job', { jobId, status }),
   approveApproval: (id) => invoke<CompanyState>('approve_approval', { id }),
   editApproval: (id, content) => invoke<CompanyState>('edit_approval', { id, content }),
@@ -81,7 +93,7 @@ const tauriApi: RosterApi = {
   downloadUpdate: (url) => invoke<string>('download_update', { url }),
   installUpdate: (setupPath) => invoke<void>('install_update', { setupPath }),
   openExternal: (url) => invoke<void>('open_external', { url }),
-  sendMessage: (requestId, channel, text) => invoke<void>('send_message', { requestId, channel, text }),
+  sendMessage: (requestId, channel, text, recipients) => invoke<void>('send_message', { requestId, channel, text, recipients: recipients ?? null }),
   stopChat: (requestId) => invoke<void>('stop_chat', { requestId }),
   onChatEvent: (handler) => {
     let disposed = false;

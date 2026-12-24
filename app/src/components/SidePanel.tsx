@@ -22,7 +22,7 @@ export function SidePanel({
   const pending = state.approvals.filter((a) => a.status === 'pending');
   const decided = state.approvals.filter((a) => a.status !== 'pending');
   const signed = state.approvals.find((a) => a.status === 'approved');
-  const activeJobs = state.jobs.filter((j) => !j.archived && (j.status === 'open' || j.status === 'doing'));
+  const activeJobs = state.jobs.filter((j) => !j.archived && (j.status === 'open' || j.status === 'doing' || j.status === 'waiting'));
   const doneJobs = state.jobs.filter((j) => !j.archived && j.status === 'done');
 
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -37,9 +37,13 @@ export function SidePanel({
     setBusyId(approval.id);
     setApprovalError(null);
     try {
+      if (approval.status === 'pending') {
+        const ok = window.confirm(`Delete the pending card "${approval.title}"? The hand is not told; the sign-off log keeps the record.`);
+        if (!ok) return;
+      }
       const next = await api.deleteApproval(approval.id);
       onState(next);
-      notify('info', 'Removed from approval history.');
+      notify('info', approval.status === 'pending' ? 'Pending card deleted.' : 'Removed from approval history.');
     } catch (err) {
       setApprovalError(String(err));
     } finally {
@@ -76,7 +80,9 @@ export function SidePanel({
       onState(next);
       if (action === 'approve') {
         setShowSigned(true);
-        if (approval.kind === 'hire' && approval.hire) {
+        if (approval.kind === 'channel' && approval.channel) {
+          notify('ok', `Channel #${approval.channel.name} created`);
+        } else if (approval.kind === 'hire' && approval.hire) {
           notify('ok', `${approval.hire.name} joined the team · ${approval.hire.title}`);
         } else {
           notify('ok', `Approved: ${approval.title}`);
@@ -191,8 +197,8 @@ export function SidePanel({
                   <strong>{job.title}</strong>
                 </div>
                 <div className="job-mini__meta">
-                  <span className={`mini-pill ${job.status === 'doing' ? 'mini-pill--orange' : ''}`}>
-                    {job.status === 'doing' ? 'Doing' : 'Open'}
+                  <span className={`mini-pill ${job.status === 'doing' || job.status === 'waiting' ? 'mini-pill--orange' : ''}`}>
+                    {job.status === 'doing' ? 'Doing' : job.status === 'waiting' ? `Waiting on ${job.waitingOn || 'someone'}` : 'Open'}
                   </span>
                   <span>{job.ownerName}</span>
                 </div>
@@ -265,6 +271,7 @@ export function SidePanel({
                 <div className="approval-card__head">
                   <span className="approval-card__label">
                     <Icon name="lock" size={13} /> Needs your sign-off
+                    {approval.hasUpdate ? <i className="update-dot" title="This card has news for its hand" aria-label="New update for the hand" /> : null}
                   </span>
                   <span className="mini-pill mini-pill--orange">{KIND_LABEL[approval.kind] ?? approval.kind}</span>
                 </div>
@@ -395,14 +402,30 @@ export function SidePanel({
                       <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={() => void decide(approval, 'discard')}>
                         Discard
                       </button>
+                      <button type="button" className="btn btn--ghost btn--small approval-card__delete" disabled={busy} onClick={() => void removeDecided(approval)}>
+                        <Icon name="trash" size={12} /> Delete
+                      </button>
                     </div>
                   </>
                 ) : (
                   <>
-                    <pre className="approval-card__content">{approval.content}</pre>
+                    {approval.kind === 'channel' && approval.channel ? (
+                      <div className="hire-card channel-card">
+                        <div className="hire-card__row">
+                          <span>Channel</span>
+                          <b>#{approval.channel.name}</b>
+                        </div>
+                        <div className="hire-card__row">
+                          <span>For</span>
+                          <b>{approval.channel.purpose || 'Team talk'}</b>
+                        </div>
+                      </div>
+                    ) : (
+                      <pre className="approval-card__content">{approval.content}</pre>
+                    )}
                     <div className="approval-card__actions">
                       <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void decide(approval, 'approve')}>
-                        {busy ? 'Saving…' : 'Approve'}
+                        {busy ? 'Saving…' : approval.kind === 'channel' ? 'Approve channel' : 'Approve'}
                       </button>
                       <button
                         type="button"
@@ -419,6 +442,9 @@ export function SidePanel({
                       <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={() => void decide(approval, 'discard')}>
                         Discard
                       </button>
+                      <button type="button" className="btn btn--ghost btn--small approval-card__delete" disabled={busy} onClick={() => void removeDecided(approval)}>
+                        <Icon name="trash" size={12} /> Delete
+                      </button>
                     </div>
                   </>
                 )}
@@ -426,7 +452,9 @@ export function SidePanel({
                   <Icon name="shield" size={12} />{' '}
                   {approval.kind === 'hire'
                     ? 'Approving creates the hand for real. Discard adds nobody.'
-                    : 'Nothing leaves Roster until you approve.'}
+                    : approval.kind === 'channel'
+                      ? 'Approving creates the channel for the team. Discard creates nothing.'
+                      : 'Nothing leaves Roster until you approve.'}
                 </p>
               </div>
             );
@@ -457,6 +485,7 @@ export function SidePanel({
                     <span className={`mini-pill ${approval.status === 'approved' ? 'mini-pill--green' : 'mini-pill--red'}`}>
                       {approval.status === 'approved' ? 'Approved' : 'Discarded'}
                     </span>
+                    {approval.hasUpdate ? <i className="update-dot" title="This card has news for its hand" aria-label="New update for the hand" /> : null}
                     <span>{formatWhen(approval.decidedAt ?? approval.createdAt)}</span>
                   </div>
                   <strong>{approval.title}</strong>

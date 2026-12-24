@@ -91,7 +91,39 @@ pub struct Message {
     pub tools: Vec<ToolAction>,
 }
 
-pub const JOB_STATUSES: [&str; 4] = ["backlog", "open", "doing", "done"];
+/// One chat room: a shared channel, a direct chat with one hand, or a direct
+/// chat between two hands.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Channel {
+    /// "general", "hand-<id>", "dm-<low>-<high>" or "ch-<slug>".
+    pub id: String,
+    pub name: String,
+    /// "channel", "direct" (owner and one hand) or "hand" (two hands).
+    pub kind: String,
+    #[serde(default)]
+    pub hand_ids: Vec<i64>,
+    pub position: i64,
+    pub created_at: i64,
+}
+
+/// One line of news for a hand, shown in its next prompt under
+/// "Since your last turn". Never posted as a chat message.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Notification {
+    pub id: i64,
+    pub hand_id: i64,
+    /// "job" or "approval".
+    pub kind: String,
+    pub target_id: i64,
+    pub line: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub read: bool,
+}
+
+pub const JOB_STATUSES: [&str; 5] = ["backlog", "open", "doing", "waiting", "done"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +148,12 @@ pub struct Job {
     pub archived: bool,
     #[serde(default)]
     pub archive_reason: String,
+    /// Who a waiting job waits on. Empty for every other status.
+    #[serde(default)]
+    pub waiting_on: String,
+    /// True while an unread hand notification points at this job.
+    #[serde(default)]
+    pub has_update: bool,
     #[serde(default)]
     pub comments: Vec<JobComment>,
 }
@@ -147,7 +185,7 @@ pub struct JobPatch {
     pub due_date: Option<String>,
 }
 
-pub const APPROVAL_KINDS: [&str; 6] = ["email", "message", "payment", "post", "other", "hire"];
+pub const APPROVAL_KINDS: [&str; 7] = ["email", "message", "payment", "post", "other", "hire", "channel"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -168,6 +206,21 @@ pub struct Approval {
     /// Extra details for a hire card: the bot, its role, why and the interview.
     #[serde(default)]
     pub hire: Option<HireDraft>,
+    /// Details for a channel card: the channel a hand asks to create.
+    #[serde(default)]
+    pub channel: Option<ChannelDraft>,
+    /// True while an unread hand notification points at this card.
+    #[serde(default)]
+    pub has_update: bool,
+}
+
+/// A channel a hand asks the owner to create. Nothing exists until approval.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelDraft {
+    pub name: String,
+    #[serde(default)]
+    pub purpose: String,
 }
 
 /// One interview exchange with a candidate bot.
@@ -317,6 +370,12 @@ pub struct CompanyState {
     pub rules: Vec<Rule>,
     pub incidents: Vec<Incident>,
     pub settings: Settings,
+    #[serde(default)]
+    pub channels: Vec<Channel>,
+    #[serde(default)]
+    pub archived_jobs: Vec<Job>,
+    #[serde(default)]
+    pub notifications: Vec<Notification>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
