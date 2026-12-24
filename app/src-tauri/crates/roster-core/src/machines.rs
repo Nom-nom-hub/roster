@@ -111,7 +111,36 @@ pub fn is_hand_off(conn: &Connection, hand_id: i64) -> bool {
     matches!(machine_row(conn, hand_id), Ok(Some(row)) if !row.enabled)
 }
 
-fn folder_from_conn(conn: &Connection) -> Option<PathBuf> {
+/// The hand's real machine folder on disk, its folder label and its on/off state.
+pub fn machine_root_info(conn: &Connection, hand_id: i64) -> Result<(PathBuf, String, bool), String> {
+    let row = machine_row(conn, hand_id)?
+        .ok_or_else(|| "This hand has no machine yet. Ask the owner to create it in Machines.".to_string())?;
+    let folder = folder_from_conn(conn).ok_or_else(|| "Could not find the company folder.".to_string())?;
+    let dir = hand_dir(&folder, &row.folder);
+    Ok((dir, row.folder, row.enabled))
+}
+
+pub fn folder_label(conn: &Connection, hand_id: i64) -> Result<String, String> {
+    Ok(machine_row(conn, hand_id)?
+        .map(|r| r.folder)
+        .unwrap_or_else(|| format!("{}/hand-{hand_id}", slugify(&company_name(conn)))))
+}
+
+pub fn list_files_public(dir: &Path, base: &Path, out: &mut Vec<MachineFile>) -> Result<(), String> {
+    list_files(dir, base, out)
+}
+
+/// Absolute path for a file inside the hand folder, refusing any escape.
+pub fn machine_file_path(conn: &Connection, hand_id: i64, rel: &str) -> Result<String, String> {
+    let (dir, _, _) = machine_root_info(conn, hand_id)?;
+    let clean = rel.trim().trim_start_matches('/');
+    if clean.split('/').any(|p| p == "..") {
+        return Err("Path refused.".to_string());
+    }
+    Ok(dir.join(clean.replace('/', std::path::MAIN_SEPARATOR_STR)).to_string_lossy().to_string())
+}
+
+pub fn folder_from_conn(conn: &Connection) -> Option<PathBuf> {
     let mut stmt = conn.prepare("PRAGMA database_list").ok()?;
     let files: Vec<String> = stmt
         .query_map([], |row| row.get::<_, String>(2))
@@ -196,6 +225,7 @@ fn view_for(conn: &Connection, folder: &Path, hand: &crate::models::Hand) -> Res
             bytes: 0,
             browser_state: "No machine yet".to_string(),
             error: None,
+            file_list: Vec::new(),
         });
     };
     let dir = hand_dir(folder, &row.folder);
@@ -211,6 +241,7 @@ fn view_for(conn: &Connection, folder: &Path, hand: &crate::models::Hand) -> Res
         bytes: 0,
         browser_state: if row.enabled { "Idle".to_string() } else { "Off".to_string() },
         error: None,
+        file_list: Vec::new(),
     };
     if dir.is_dir() {
         match folder_metrics(&dir) {
@@ -218,6 +249,12 @@ fn view_for(conn: &Connection, folder: &Path, hand: &crate::models::Hand) -> Res
                 view.exists = true;
                 view.files = files;
                 view.bytes = bytes;
+                let mut list = Vec::new();
+                if list_files(&dir, &dir, &mut list).is_ok() {
+                    list.sort_by(|a, b| a.name.cmp(&b.name));
+                    list.truncate(80);
+                    view.file_list = list;
+                }
             }
             Err(error) => {
                 view.error = Some(error);
@@ -509,6 +546,26 @@ fn prune_screenshots(dir: &Path) -> Result<(), String> {
         let _ = fs::remove_file(path);
     }
     Ok(())
+}
+
+/// Save a screenshot from a chat page read in the hand's machine folder.
+pub fn save_page_screenshot(conn: &Connection, hand_id: i64, bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() {
+        return Err("the browser returned an empty screenshot".to_string());
+    }
+    let folder = folder_from_conn(conn).ok_or_else(|| "Could not find the company folder.".to_string())?;
+    let row = machine_row(conn, hand_id)?.ok_or_else(|| "This hand has no machine yet.".to_string())?;
+    let dir = hand_dir(&folder, &row.folder).join("screenshots");
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create the screenshots folder: {e}"))?;
+    let mut name = format!("page-{}.jpg", now_ms());
+    let mut n = 1;
+    while dir.join(&name).exists() {
+        name = format!("page-{}-{n}.jpg", now_ms());
+        n += 1;
+    }
+    fs::write(dir.join(&name), bytes).map_err(|e| format!("Could not save the screenshot: {e}"))?;
+    let _ = prune_screenshots(&dir);
+    Ok(format!("screenshots/{name}"))
 }
 
 /// Save one step screenshot in the hand's machine folder and keep only the

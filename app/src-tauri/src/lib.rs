@@ -492,6 +492,34 @@ fn allow_site(app: AppHandle, site: String) -> Result<core::CompanyState, String
     core::playbooks::allow_site(&folder, &site)
 }
 
+/// The Allow button in chat: add the site to the allowlist and open the page
+/// with the real driver, then post the hand's card in that chat.
+#[tauri::command]
+async fn allow_page_site(
+    app: AppHandle,
+    hand_id: i64,
+    channel: String,
+    url: String,
+) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    let actor = core::owner_display_name(&folder);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut driver = make_driver(&app, &folder, &cancel)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        core::machine_tools::allow_page_site(&folder, hand_id, &channel, &url, &actor, &mut driver)
+    })
+    .await
+    .map_err(|e| format!("The page could not open: {e}"))?
+}
+
+/// Clear the company and keep the company name and model settings, after
+/// writing a real backup file in the company folder.
+#[tauri::command]
+fn start_fresh(app: AppHandle, confirm: String) -> Result<core::StartFreshResult, String> {
+    let folder = company_dir(&app)?;
+    core::start_fresh(&folder, &confirm)
+}
+
 #[tauri::command]
 fn remove_allowed_site(app: AppHandle, site: String) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
@@ -767,8 +795,16 @@ fn send_message(
     });
     let cleanup = app.clone();
     let cleanup_id = request_id.clone();
+    // A shared browser driver for open_page and read_page in this chat turn.
+    let page_cancel = Arc::new(AtomicBool::new(false));
+    let driver: Option<core::chat::SharedBrowser> = make_driver(&app, &folder, &page_cancel).ok().map(|d| {
+        Arc::new(Mutex::new(Box::new(d) as Box<dyn core::playbooks::BrowserDriver>))
+    });
     tauri::async_runtime::spawn(async move {
-        core::send_message_with_recipients(folder, channel, text, request_id, sink, token, recipients).await;
+        match driver {
+            Some(d) => core::send_message_with_driver(folder, channel, text, request_id, sink, token, recipients, Some(d)).await,
+            None => core::send_message_with_recipients(folder, channel, text, request_id, sink, token, recipients).await,
+        }
         if let Ok(mut map) = cleanup.state::<Chats>().0.lock() {
             map.remove(&cleanup_id);
         }
@@ -827,6 +863,7 @@ pub fn run() {
             edit_rule,
             delete_rule,
             save_settings,
+            start_fresh,
             test_provider,
             check_update,
             download_update,
@@ -840,6 +877,7 @@ pub fn run() {
             run_playbook,
             stop_run,
             allow_site,
+            allow_page_site,
             remove_allowed_site,
             save_job_schedule,
             delete_job_schedule,

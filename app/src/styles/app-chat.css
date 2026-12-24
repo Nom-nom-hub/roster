@@ -736,3 +736,96 @@ ol.md-list {
 .approval-card__delete {
   margin-left: auto;
 }
+
+/* v0.0.14: compact file/page cards and Allow cards in chat */
+.tool-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+.tool-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--mock-line);
+  border-radius: 10px;
+  background: var(--surface-3);
+}
+.tool-card__icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+}
+.tool-card__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.tool-card__text strong {
+  font-size: 11.5px;
+  font-weight: 580;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.tool-card__text code {
+  max-width: 340px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.site-request {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(201, 139, 74, 0.45);
+  border-radius: 13px;
+  background: rgba(201, 139, 74, 0.08);
+}
+.site-request__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 9px;
+  background: rgba(201, 139, 74, 0.16);
+  color: var(--accent, #c98b4a);
+}
+.site-request__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.site-request__body strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.site-request__body code {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.site-request__body p {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.site-request .btn {
+  flex: none;
+}

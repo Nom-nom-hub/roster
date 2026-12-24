@@ -486,8 +486,10 @@ pub fn system_prompt_with_since(
     board_mode: bool,
     since: &[String],
 ) -> String {
-    let (company, rules, jobs, incidents, pending_approvals, owner_asks, my_count, my_avg_words) = with_db(folder, |conn| {
+    let (company, rules, jobs, incidents, pending_approvals, owner_asks, my_count, my_avg_words, machine_folder) = with_db(folder, |conn| {
         let company = crate::db::load_state_conn(conn, folder).map(|s| s.company)?;
+        let machine_folder = crate::machines::folder_label(conn, hand.id)
+            .unwrap_or_else(|_| format!("machines/hand-{}", hand.id));
         let rules = list_rules(conn)?;
         let jobs = list_jobs(conn)?;
         let incidents = crate::db::list_incidents(conn)?;
@@ -512,7 +514,7 @@ pub fn system_prompt_with_since(
             }
         }
         let avg = if sentences > 0 { words / sentences } else { 0 };
-        Ok::<_, String>((company, rules, jobs, incidents, pending_approvals, owner_asks, count, avg))
+        Ok::<_, String>((company, rules, jobs, incidents, pending_approvals, owner_asks, count, avg, machine_folder))
     })
     .unwrap_or_else(|_| {
         (
@@ -531,6 +533,7 @@ pub fn system_prompt_with_since(
             Vec::new(),
             0,
             0,
+            format!("machines/hand-{}", hand.id),
         )
     });
 
@@ -541,10 +544,15 @@ pub fn system_prompt_with_since(
 
     // One short identity block.
     out.push_str(&format!(
-        "You are {}, the {} at {}, a bot called a hand living inside the Roster desktop app on the owner's computer. You report to the owner. You live in this app. You have no internet, no email, no phone and no ability to recruit humans. Never invent a service, recipient, number or website.\n\n",
+        "You are {}, the {} at {}, a bot called a hand living inside the Roster desktop app on the owner's computer. You report to the owner. You live in this app. You are a bot in this app, not a person. You have your own machine with a browser for pages the owner allows; you have no email, no phone and no ability to recruit humans. Never invent a service, recipient, number or website.\n\n",
         hand.name,
         hand.title,
         company_name
+    ));
+
+    // One short block about the hand's own machine and what it can really do.
+    out.push_str(&format!(
+        "Your machine: you work on your own machine, folder `{machine_folder}`. You can open pages, read and write files and run commands there. You are a bot in this app, not a person.\n\n"
     ));
 
     // Voice: built from role, tone and the hand's own past lines.
@@ -568,18 +576,15 @@ pub fn system_prompt_with_since(
         out.push_str("\n");
     }
 
-    // Tools: generated from the live list for the role, one line each.
+    // Tools: names only. Full descriptions live in the tool schema so the
+    // prompt stays short and every hand still sees its whole live tool list.
     out.push_str("Tools:\n");
-    for name in &live_tools {
-        if let Some(line) = crate::tools::tool_line(name) {
-            out.push_str(&format!("- {name}: {line}\n"));
-        }
-    }
-    out.push_str("\n");
+    out.push_str(&format!("- {}\n\n", live_tools.join(", ")));
 
     // How to act: six short bullets, no rule repeated later.
     out.push_str("How to act:\n");
     out.push_str("- A job on the board is the green light: create, move and finish jobs without approval. Act first, then report in two or three lines.\n");
+    out.push_str("- Answer about your own abilities from your live tool list. Never say you have no tools, no browser or no internet. If something is truly out of reach, say what it is and the one thing that would fix it.\n");
     out.push_str("- Read the board or your role records only when the owner's message is about them, not on every turn. Never add a job that already exists; update the existing job instead.\n");
     out.push_str("- Work your own jobs: move_job open -> doing -> done, with the real deliverable in detail. assign_job to the hand whose role owns the work.\n");
     out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that leaves the app in request_approval.\n");
@@ -1332,6 +1337,7 @@ async fn run_hand_turn(
     gate: &TurnGate,
     group: bool,
     wrap_up: bool,
+    driver: &Option<SharedBrowser>,
 ) -> TurnOutcome {
     let model = if hand.model.trim().is_empty() {
         settings.model.clone()
@@ -1617,11 +1623,46 @@ async fn run_hand_turn(
                     }
                 }
             } else {
-                let result = with_db(folder, |conn| dispatch_tool_at(conn, hand, &call.function.name, &args, channel));
+                let page_tool = matches!(call.function.name.as_str(), "open_page" | "read_page");
+                let result = if page_tool {
+                    match driver {
+                        Some(shared) => {
+                            let guard = shared.lock().map_err(|_| "The page browser is busy.".to_string());
+                            match guard {
+                                Ok(mut guard) => with_db(folder, |conn| {
+                                    crate::tools::dispatch_tool_with_driver(conn, hand, &call.function.name, &args, channel, Some(&mut **guard))
+                                }),
+                                Err(e) => Err(e),
+                            }
+                        }
+                        None => with_db(folder, |conn| dispatch_tool_at(conn, hand, &call.function.name, &args, channel)),
+                    }
+                } else {
+                    with_db(folder, |conn| dispatch_tool_at(conn, hand, &call.function.name, &args, channel))
+                };
                 match result {
                     Ok(text) => {
                         let summary = summarize_tool(&call.function.name, &args, &text);
                         (text, summary, true)
+                    }
+                    Err(error) if error.starts_with("SITE_BLOCKED:") => {
+                        let body = error.trim_start_matches("SITE_BLOCKED:");
+                        let (host, url) = body.split_once("::").unwrap_or((body, ""));
+                        sink(ChatEvent::SiteRequest {
+                            request_id: request_id.to_string(),
+                            hand_id: hand.id,
+                            hand_name: hand.name.clone(),
+                            host: host.to_string(),
+                            url: url.to_string(),
+                            channel: channel.to_string(),
+                        });
+                        (
+                            format!(
+                                "The site {host} is not on the allowed list yet, so the page did not open. The owner sees an Allow button in chat now. Ask the owner in one short line in your own voice to allow {host}, then stop. Do not claim the page opened."
+                            ),
+                            format!("asked the owner to allow {host}"),
+                            false,
+                        )
                     }
                     Err(error) => (
                         format!(
@@ -1639,7 +1680,8 @@ async fn run_hand_turn(
             if ok && (call.function.name == "move_job" || call.function.name == "add_job") {
                 worked = true;
             }
-            if !ok {
+            let site_blocked = !ok && content.contains("The owner sees an Allow button in chat now");
+            if !ok && !site_blocked {
                 let count = failed_tools.entry(call.function.name.clone()).or_insert(0);
                 *count += 1;
                 if *count >= 2 {
@@ -1649,7 +1691,11 @@ async fn run_hand_turn(
                     )));
                 }
             }
-            let chip = crate::tools::tool_chip(&call.function.name, &args, &content, ok);
+            let chip = if site_blocked {
+                ToolAction { kind: "note".to_string(), id: None, label: summary.clone() }
+            } else {
+                crate::tools::tool_chip(&call.function.name, &args, &content, ok)
+            };
             tool_actions.push(chip.clone());
             sink(ChatEvent::Tool {
                 request_id: request_id.to_string(),
@@ -1785,6 +1831,10 @@ pub async fn send_message(
     send_message_with_recipients(folder, channel, text, request_id, sink, cancel, None).await;
 }
 
+/// A browser driver shared with the chat turn so open_page and read_page use
+/// the real page surface.
+pub type SharedBrowser = std::sync::Arc<std::sync::Mutex<Box<dyn crate::playbooks::BrowserDriver>>>;
+
 /// Same as send_message, with the explicit hands picked in the composer.
 pub async fn send_message_with_recipients(
     folder: PathBuf,
@@ -1794,6 +1844,22 @@ pub async fn send_message_with_recipients(
     sink: EventSink,
     cancel: CancellationToken,
     recipients: Option<Vec<i64>>,
+) {
+    send_message_with_driver(folder, channel, text, request_id, sink, cancel, recipients, None).await;
+}
+
+/// Same as send_message_with_recipients, with an optional browser driver for
+/// the hand's own page tools.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_message_with_driver(
+    folder: PathBuf,
+    channel: String,
+    text: String,
+    request_id: String,
+    sink: EventSink,
+    cancel: CancellationToken,
+    recipients: Option<Vec<i64>>,
+    driver: Option<SharedBrowser>,
 ) {
     let text = text.trim().to_string();
     if text.is_empty() {
@@ -1984,6 +2050,7 @@ pub async fn send_message_with_recipients(
                         let spawn_tx = done_tx.clone();
                         let spawn_owner = text.clone();
                         let spawn_hand = hand.clone();
+                        let spawn_driver = driver.clone();
                         tokio::spawn(async move {
                             let _ = start_rx.await;
                             let slow_sink = spawn_sink.clone();
@@ -2016,6 +2083,7 @@ pub async fn send_message_with_recipients(
                                     &spawn_gate,
                                     group,
                                     wrap_up,
+                                    &spawn_driver,
                                 ),
                             )
                             .await
@@ -2050,6 +2118,7 @@ pub async fn send_message_with_recipients(
                                         &spawn_gate,
                                         group,
                                         wrap_up,
+                                        &spawn_driver,
                                     ),
                                 )
                                 .await

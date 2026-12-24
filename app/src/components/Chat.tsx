@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ChatError, CompanyState, Draft, Hand, Message, ToolChip } from '../types';
+import type { ChatError, CompanyState, Draft, Hand, Message, SiteRequest, ToolChip } from '../types';
 import { api } from '../lib/api';
 import { firstName, formatDay, formatTime } from '../lib/format';
 import { HandMarkdown } from '../lib/markdown';
@@ -60,9 +60,13 @@ export function Chat({
   onOpenHire,
   onOpenSettings,
   onDismissError,
+  siteRequests,
+  onSiteHandled,
 }: {
   state: CompanyState;
   channel: string;
+  siteRequests: SiteRequest[];
+  onSiteHandled: (requestId: string) => void;
   drafts: Draft[];
   errors: ChatError[];
   activeRequests: ActiveRequest[];
@@ -81,6 +85,7 @@ export function Chat({
   const [text, setText] = useState('');
   const [recipients, setRecipients] = useState<number[]>([]);
   const [clearing, setClearing] = useState(false);
+  const [allowingId, setAllowingId] = useState<string | null>(null);
   const [steerNote, setSteerNote] = useState('');
   const feedRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -95,6 +100,7 @@ export function Chat({
   const channelMessages = useMemo(() => state.messages.filter((m) => m.channel === channel), [state.messages, channel]);
   const channelDrafts = drafts.filter((d) => d.channel === channel);
   const channelErrors = errors.filter((e) => e.channel === channel);
+  const channelSites = siteRequests.filter((r) => r.channel === channel);
   const activeHere = activeRequests.filter((r) => r.channel === channel);
   const streaming = activeHere.length > 0;
   const currentDraft = channelDrafts.length > 0 ? channelDrafts[channelDrafts.length - 1] : null;
@@ -206,6 +212,21 @@ export function Chat({
   const allSelected = state.hands.length > 0 && state.hands.every((h) => recipients.includes(h.id));
   const toggleEveryone = () => {
     setRecipients(allSelected ? [] : state.hands.map((h) => h.id));
+  };
+
+  const allowSiteRequest = async (req: SiteRequest) => {
+    if (allowingId) return;
+    setAllowingId(req.requestId);
+    try {
+      const next = await api.allowPageSite(req.handId, req.channel, req.url);
+      onState(next);
+      onSiteHandled(req.requestId);
+      notify('ok', `${req.host} allowed and opened by ${req.handName}`);
+    } catch (err) {
+      notify('error', String(err));
+    } finally {
+      setAllowingId(null);
+    }
   };
 
   const clearChat = async () => {
@@ -472,6 +493,25 @@ export function Chat({
           <DraftRow key={`${draft.requestId}-${draft.handId}`} draft={draft} state={state} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
         ))}
 
+        {channelSites.map((req) => (
+          <div className="site-request msg-in" key={req.requestId} role="group" aria-label={`Allow ${req.host}`}>
+            <span className="site-request__icon" aria-hidden="true"><Icon name="shield" size={15} /></span>
+            <div className="site-request__body">
+              <strong>{req.handName} asks to open {req.host}</strong>
+              <code title={req.url}>{req.url}</code>
+              <p>The page stays closed until you allow the site. Allow adds it to your allowed sites and opens the page once.</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn--dark btn--small"
+              disabled={allowingId === req.requestId}
+              onClick={() => void allowSiteRequest(req)}
+            >
+              <Icon name="shield" size={12} /> {allowingId === req.requestId ? 'Opening…' : 'Allow'}
+            </button>
+          </div>
+        ))}
+
         {channelErrors.map((err) => (
           <div className="chat-error" key={err.id} role="alert">
             <span className="chat-error__icon">
@@ -622,49 +662,72 @@ export function Chat({
 
 function ToolChips({
   tools,
+  folderPath,
   onOpenBoard,
   onOpenApproval,
 }: {
   tools?: ToolChip[];
+  folderPath?: string;
   onOpenBoard: (jobId?: number) => void;
   onOpenApproval: (approvalId: number) => void;
 }) {
   if (!tools || tools.length === 0) return null;
+  const cards = tools.filter((tool) => tool.kind === 'file' || tool.kind === 'page');
+  const chips = tools.filter((tool) => tool.kind !== 'file' && tool.kind !== 'page');
   return (
-    <div className="tool-chips">
-      {tools.map((tool, index) => {
-        const inner = (
-          <>
-            <Icon name="check" size={11} strokeWidth={2.4} />
-            <span>{tool.label}</span>
-          </>
-        );
-        const clickable = tool.id != null && (tool.kind === 'job' || tool.kind === 'approval');
-        if (clickable) {
-          const label = tool.kind === 'job' ? `Open job #${tool.id} on the board` : `Show approval #${tool.id}`;
-          return (
-            <button
-              key={`${tool.label}-${index}`}
-              type="button"
-              className="tool-chip tool-chip--btn"
-              title={label}
-              aria-label={label}
-              onClick={() => {
-                if (tool.kind === 'job') onOpenBoard(tool.id ?? undefined);
-                else onOpenApproval(tool.id as number);
-              }}
-            >
-              {inner}
-            </button>
-          );
-        }
-        return (
-          <span className="tool-chip" key={`${tool.label}-${index}`}>
-            {inner}
-          </span>
-        );
-      })}
-    </div>
+    <>
+      {cards.length > 0 ? (
+        <div className="tool-cards">
+          {cards.map((tool, index) => (
+            <div className={`tool-card tool-card--${tool.kind}`} key={`${tool.kind}-${tool.label}-${index}`}>
+              <span className="tool-card__icon" aria-hidden="true">
+                <Icon name={tool.kind === 'page' ? 'eye' : 'folder'} size={13} />
+              </span>
+              <span className="tool-card__text">
+                <strong>{tool.label}</strong>
+                <code title={folderPath}>{folderPath || 'own machine folder'}</code>
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {chips.length > 0 ? (
+        <div className="tool-chips">
+          {chips.map((tool, index) => {
+            const inner = (
+              <>
+                <Icon name="check" size={11} strokeWidth={2.4} />
+                <span>{tool.label}</span>
+              </>
+            );
+            const clickable = tool.id != null && (tool.kind === 'job' || tool.kind === 'approval');
+            if (clickable) {
+              const label = tool.kind === 'job' ? `Open job #${tool.id} on the board` : `Show approval #${tool.id}`;
+              return (
+                <button
+                  key={`${tool.label}-${index}`}
+                  type="button"
+                  className="tool-chip tool-chip--btn"
+                  title={label}
+                  aria-label={label}
+                  onClick={() => {
+                    if (tool.kind === 'job') onOpenBoard(tool.id ?? undefined);
+                    else onOpenApproval(tool.id as number);
+                  }}
+                >
+                  {inner}
+                </button>
+              );
+            }
+            return (
+              <span className="tool-chip" key={`${tool.label}-${index}`}>
+                {inner}
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -727,7 +790,7 @@ function MessageRow({
         <div className="bubble bubble--hand">
           <HandMarkdown text={message.content} />
         </div>
-        <ToolChips tools={message.tools} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
+        <ToolChips tools={message.tools} folderPath={state.machines?.find((m) => m.handId === message.handId)?.path} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
       </div>
     </article>
   );
@@ -776,7 +839,7 @@ function DraftRow({
             <p className="bubble__muted">{draft.stillThinking ? 'Still thinking…' : 'Working on it…'}</p>
           )}
         </div>
-        <ToolChips tools={draft.tools} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
+        <ToolChips tools={draft.tools} folderPath={state.machines?.find((m) => m.handId === draft.handId)?.path} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
       </div>
     </article>
   );

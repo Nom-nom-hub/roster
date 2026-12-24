@@ -598,6 +598,16 @@ pub struct MachineView {
     /// Plain message when the disk could not be read.
     #[serde(default)]
     pub error: Option<String>,
+    /// The real files on disk, so the machine page can list them.
+    #[serde(default)]
+    pub file_list: Vec<MachineFile>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StartFreshResult {
+    pub backup_path: String,
+    pub state: CompanyState,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -985,4 +995,14 @@ pub enum ChatEvent {
     Error { request_id: String, message: String },
     #[serde(rename_all = "camelCase")]
     Done { request_id: String },
+    /// The hand wants to open a web page that is not on the allowlist yet.
+    #[serde(rename_all = "camelCase")]
+    SiteRequest {
+        request_id: String,
+        hand_id: i64,
+        hand_name: String,
+        host: String,
+        url: String,
+        channel: String,
+    },
 }

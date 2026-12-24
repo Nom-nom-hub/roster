@@ -1181,6 +1181,86 @@
   color: var(--ink);
 }
 
+/* v0.0.14: file list on each machine card and Start fresh in Settings */
+.machine-files {
+  margin-top: 9px;
+  border: 1px solid var(--mock-line);
+  border-radius: 10px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.machine-files__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--mock-line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.machine-files__empty {
+  margin: 0;
+  padding: 8px 9px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.machine-files__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 148px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.machine-files__list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 9px;
+  border-top: 1px solid var(--mock-line);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.machine-files__list li:first-child {
+  border-top: 0;
+}
+.machine-files__list code {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.machine-files__list time {
+  white-space: nowrap;
+}
+.machine-files__more {
+  display: block !important;
+  color: var(--muted);
+  font-style: italic;
+}
+.settings__fresh {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(201, 139, 74, 0.32);
+  border-radius: 12px;
+  background: rgba(201, 139, 74, 0.05);
+}
+.settings__fresh .allow-add {
+  margin-top: 8px;
+}
+.fresh-backup {
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 1180px) {
   .org-layout {
     grid-template-columns: minmax(0, 1fr) 300px;

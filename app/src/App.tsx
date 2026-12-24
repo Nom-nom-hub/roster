@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AuditEntry, Bootstrap, ChatError, ChatEvent, CompanyState, Draft, FaceState, UpdateInfo } from './types';
+import type { AuditEntry, Bootstrap, ChatError, ChatEvent, CompanyState, Draft, FaceState, SiteRequest, UpdateInfo } from './types';
 import { api, inTauri } from './lib/api';
 import { makeId } from './lib/format';
 import { Setup } from './components/Setup';
@@ -34,6 +34,7 @@ export default function App() {
   const [channel, setChannel] = useState('general');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [errors, setErrors] = useState<ChatError[]>([]);
+  const [siteRequests, setSiteRequests] = useState<SiteRequest[]>([]);
   const [activeRequests, setActiveRequests] = useState<ActiveRequest[]>([]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
@@ -146,6 +147,13 @@ export default function App() {
                   }
                 : d,
             ),
+          );
+          break;
+        case 'siteRequest':
+          setSiteRequests((list) =>
+            list.some((r) => r.requestId === event.requestId)
+              ? list
+              : [...list, { requestId: event.requestId, handId: event.handId, handName: event.handName, host: event.host, url: event.url, channel: event.channel }],
           );
           break;
         case 'stillThinking':
@@ -340,7 +348,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.13'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.14'}`;
     }
   })();
 
@@ -505,6 +513,8 @@ export default function App() {
             onOpenHire={() => setModal('hire')}
             onOpenSettings={() => setModal('settings')}
             onDismissError={(id) => setErrors((list) => list.filter((e) => e.id !== id))}
+            siteRequests={siteRequests}
+            onSiteHandled={(id) => setSiteRequests((list) => list.filter((r) => r.requestId !== id))}
           />
         ) : view === 'board' ? (
           <Board

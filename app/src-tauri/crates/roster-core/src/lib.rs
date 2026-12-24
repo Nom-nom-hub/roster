@@ -1,6 +1,7 @@
 pub mod chat;
 pub mod db;
 pub mod hire;
+pub mod machine_tools;
 pub mod machines;
 pub mod models;
 pub mod playbooks;
@@ -12,7 +13,7 @@ pub mod update;
 
 pub use chat::{
     is_local_endpoint, mentioned_hands, pick_responders, pick_responders_with, send_message,
-    send_message_with_recipients, EventSink, MAX_HAND_REPLIES,
+    send_message_with_driver, send_message_with_recipients, EventSink, SharedBrowser, MAX_HAND_REPLIES,
 };
 pub use db::*;
 pub use models::*;
