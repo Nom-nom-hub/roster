@@ -12,18 +12,20 @@ export function Sidebar({
   newHandId,
   onChat,
   onBoard,
+  onAudit,
   onSelectChannel,
   onHire,
   onState,
   notify,
 }: {
   state: CompanyState;
-  view: 'chat' | 'board';
+  view: 'chat' | 'board' | 'audit';
   channel: string;
   drafts: Draft[];
   newHandId: number | null;
   onChat: () => void;
   onBoard: () => void;
+  onAudit: () => void;
   onSelectChannel: (channel: string) => void;
   onHire: () => void;
   onState: (state: CompanyState) => void;
@@ -154,6 +156,11 @@ export function Sidebar({
           <Icon name="board" size={16} />
           <span>Job board</span>
           {activeJobs > 0 ? <i className="nav-badge">{activeJobs}</i> : null}
+        </button>
+        <button type="button" className={`rail-nav__item ${view === 'audit' ? 'is-active' : ''}`} onClick={onAudit} aria-current={view === 'audit' ? 'page' : undefined}>
+          <Icon name="shield" size={16} />
+          <span>Audit</span>
+          {(state.audit?.length ?? 0) > 0 ? <i className="nav-badge">{state.audit.length}</i> : null}
         </button>
       </nav>
 

@@ -2,23 +2,26 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::db::{
-    add_comment_conn, add_incident_conn, add_job_conn, add_rule_conn, amend_incident_conn,
-    archive_job_conn, assign_job_conn, clear_done_conn, get_approval, get_channel, get_job,
+    add_comment_conn, add_incident_conn, add_job_as_conn, add_rule_as_conn, amend_incident_conn,
+    archive_job_as_conn, assign_job_as_conn, check_card_facts, clear_done_as_conn, get_approval, get_channel, get_job,
     hand_allows_tool, insert_message, list_approvals, list_hands, list_incidents, list_jobs, list_messages,
-    list_rules, load_settings, move_job_with_detail_conn, request_approval_conn, request_channel_conn,
-    retract_approval_conn, search_jobs_conn, set_waiting_conn, start_direct_chat_conn, update_job_conn,
+    list_rules, load_settings, move_job_with_detail_as_conn, request_approval_full_conn, request_channel_conn,
+    retract_approval_conn, search_jobs_conn, set_approval_channel_conn, set_waiting_as_conn, start_direct_chat_conn,
+    update_job_as_conn, CardContext,
 };
-use crate::models::{CustomRoleInput, Hand, JobPatch, ToolAction};
+use crate::models::{CardFact, CustomRoleInput, Hand, JobPatch, ToolAction, APPROVAL_KINDS};
 
 /// One plain line for each live tool, used by the prompt and the tool specs.
-pub const TOOL_LINES: [(&str, &str); 27] = [
+pub const TOOL_LINES: [(&str, &str); 29] = [
     ("add_job", "add a new job to the board; you own it unless you name another hand with owner"),
     ("move_job", "move a job (open -> doing -> done) and write the real deliverable in its detail"),
     ("assign_job", "give a job to the hand whose role owns that work"),
     ("edit_job", "change a job's title, detail, status, owner or due date"),
     ("remove_job", "archive a job with a short reason"),
     ("clear_done", "remove all finished jobs from the board"),
-    ("request_approval", "send a card to the owner for anything that would leave the app"),
+    ("request_approval", "raise a real approval card with the exact words, the facts it uses and the job or chat it belongs to; nothing is sent"),
+    ("draft_approval", "write the exact card text as a dry run without raising it; edit it, then call request_approval"),
+    ("my_cards", "read your own approval cards with their status and the approved text"),
     ("propose_rule", "add a short rule to the company handbook"),
     ("report_incident", "log a real broken rule with consequences, in one short line"),
     ("list_board", "read every open job with id, status, owner and detail"),
@@ -159,14 +162,37 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
             ),
             "request_approval" => tool_spec(
                 name,
-                "Ask the owner to sign off on anything that would leave the app: an email draft, a message, a payment or a post. Nothing is sent by Roster; there is no email. Put the exact content in the request.",
+                "Raise a real approval card for anything that would leave the app: a message, a hire, a rule, a channel, a spend or other. The card shows the owner your exact words; the owner can edit them. List every fact the card uses (names, numbers, prices, client details). If you do not have a fact, mark it MISSING and the tool refuses the card: ask the owner first. Nothing is sent by Roster; there is no email. Only a real card the owner approved counts as a decision.",
                 json!({
-                    "kind": { "type": "string", "enum": ["email", "message", "payment", "post", "other"] },
+                    "kind": { "type": "string", "enum": ["message", "hire", "rule", "channel", "spend", "other", "email", "payment", "post"] },
                     "title": { "type": "string", "description": "Short title shown on the approval card." },
                     "recipient": { "type": "string", "description": "Who or what the content is for, if any." },
-                    "content": { "type": "string", "description": "The exact content that would be sent or done once approved." }
+                    "content": { "type": "string", "description": "The full exact text that would be sent or done once approved." },
+                    "facts": { "type": "array", "items": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" } }, "required": ["label", "value"] }, "description": "Every fact the card uses, for example {label: 'Client', value: 'Northwind'} or {label: 'Price', value: '$1,200'}. Mark a fact you do not have as MISSING." },
+                    "job": { "type": "string", "description": "Optional job id or title the card belongs to." },
+                    "channel": { "type": "string", "description": "Optional chat id the card belongs to, for example general or hand-2." }
                 }),
                 &["kind", "title", "content"],
+            ),
+            "draft_approval" => tool_spec(
+                name,
+                "Dry run only. Write the exact card text you would raise, with the same fields as request_approval, without raising anything. Nothing appears in the owner's approval list. Edit the text if you need to, then call request_approval to raise the real card.",
+                json!({
+                    "kind": { "type": "string", "enum": ["message", "hire", "rule", "channel", "spend", "other", "email", "payment", "post"] },
+                    "title": { "type": "string", "description": "Short title shown on the approval card." },
+                    "recipient": { "type": "string", "description": "Who or what the content is for, if any." },
+                    "content": { "type": "string", "description": "The full exact text that would be sent or done once approved." },
+                    "facts": { "type": "array", "items": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" } }, "required": ["label", "value"] }, "description": "Every fact the card uses. Mark a fact you do not have as MISSING." },
+                    "job": { "type": "string", "description": "Optional job id or title the card belongs to." },
+                    "channel": { "type": "string", "description": "Optional chat id the card belongs to." }
+                }),
+                &["kind", "title", "content"],
+            ),
+            "my_cards" => tool_spec(
+                name,
+                "Read your own approval cards: pending, approved, discarded and marked done. Shows the final text the owner agreed to, and the original when the owner edited it. Never raise a card again once it is decided.",
+                json!({ "status": { "type": "string", "enum": ["pending", "approved", "discarded", "done", "all"] } }),
+                &[],
             ),
             "propose_rule" => tool_spec(
                 name,
@@ -330,6 +356,81 @@ fn arg_i64(args: &Value, key: &str) -> Option<i64> {
     })
 }
 
+/// Read the facts a card uses. Each fact is {label, value}; a plain string
+/// "Label: value" is accepted too so a hand cannot lose its facts on a slip.
+fn facts_from_args(args: &Value) -> Vec<CardFact> {
+    let mut facts = Vec::new();
+    let Some(list) = args.get("facts").and_then(|v| v.as_array()) else {
+        return facts;
+    };
+    for item in list {
+        match item {
+            Value::Object(map) => {
+                let label = map.get("label").and_then(|v| v.as_str()).unwrap_or("Fact").trim().to_string();
+                let value = map
+                    .get("value")
+                    .map(|v| match v {
+                        Value::String(s) => s.trim().to_string(),
+                        Value::Null => String::new(),
+                        other => other.to_string(),
+                    })
+                    .unwrap_or_default();
+                facts.push(CardFact { label, value });
+            }
+            Value::String(s) => {
+                let (label, value) = match s.split_once(':') {
+                    Some((l, v)) => (l.trim().to_string(), v.trim().to_string()),
+                    None => (s.trim().to_string(), "MISSING".to_string()),
+                };
+                facts.push(CardFact { label, value });
+            }
+            _ => {}
+        }
+    }
+    facts
+}
+
+/// Resolve the optional job and chat a card belongs to.
+fn card_place(conn: &Connection, args: &Value, current_channel: &str) -> Result<(Option<i64>, String, String), String> {
+    let (job_id, job_title) = match job_ref(args) {
+        Some(reference) => {
+            let id = resolve_job(conn, &reference)?;
+            let job = get_job(conn, id)?.ok_or_else(|| format!("Job {reference} does not exist."))?;
+            (Some(id), job.title)
+        }
+        None => (None, String::new()),
+    };
+    let chat = arg_str(args, "channel").unwrap_or(current_channel).trim().to_string();
+    Ok((job_id, job_title, chat))
+}
+
+/// The exact card text a dry run shows the hand. It is the same text the owner
+/// sees once the real card is raised.
+fn card_preview(hand: &Hand, kind: &str, title: &str, recipient: Option<&str>, content: &str, facts: &[CardFact], job_label: &str, chat: &str) -> String {
+    let mut out = String::new();
+    out.push_str("Approval card\n");
+    out.push_str(&format!("Kind: {kind}\n"));
+    out.push_str(&format!("Raised by: {}\n", hand.name));
+    out.push_str(&format!("Title: {title}\n"));
+    if let Some(r) = recipient {
+        out.push_str(&format!("To: {r}\n"));
+    }
+    out.push_str(&format!("Job: {}\n", if job_label.is_empty() { "(none)" } else { job_label }));
+    out.push_str(&format!("Chat: {}\n", if chat.is_empty() { "(none)" } else { chat }));
+    if facts.is_empty() {
+        out.push_str("Facts: (none)\n");
+    } else {
+        out.push_str("Facts:\n");
+        for fact in facts {
+            out.push_str(&format!("- {}: {}\n", fact.label, fact.value));
+        }
+    }
+    out.push_str("Exact text:\n---\n");
+    out.push_str(content);
+    out.push_str("\n---");
+    out
+}
+
 /// Read a custom role from tool arguments when any role field is present.
 fn role_from_args(args: &Value) -> Option<CustomRoleInput> {
     let mut title = arg_str(args, "title").unwrap_or("").to_string();
@@ -441,6 +542,12 @@ fn job_ref(args: &Value) -> Option<String> {
 /// functions as the UI, so the approval gate and the board rules always hold.
 /// Permission comes from the live build tool list for the hand's role.
 pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -> Result<String, String> {
+    dispatch_tool_at(conn, hand, name, args, "")
+}
+
+/// Same as dispatch_tool, with the chat the hand is talking in so a card it
+/// raises knows which chat it belongs to.
+pub fn dispatch_tool_at(conn: &Connection, hand: &Hand, name: &str, args: &Value, current_channel: &str) -> Result<String, String> {
     if !hand_allows_tool(hand, name) {
         return Err(format!(
             "The {} tool is not part of this build for the {} role. Pick a tool from your live tool list.",
@@ -455,7 +562,7 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 Some(reference) => resolve_hand(conn, reference)?,
                 None => hand.clone(),
             };
-            let job = add_job_conn(conn, title, detail, owner.id)?;
+            let job = add_job_as_conn(conn, title, detail, owner.id, &hand.name, Some(hand.id))?;
             Ok(format!("Added job #{} \"{}\" to the board with {} as owner.", job.id, job.title, owner.name))
         }
         "assign_job" => {
@@ -463,7 +570,7 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             let owner_ref = arg_str(args, "owner").ok_or_else(|| "assign_job needs an owner hand name or role.".to_string())?;
             let job_id = resolve_job(conn, &reference)?;
             let owner = resolve_hand(conn, owner_ref)?;
-            let job = assign_job_conn(conn, job_id, owner.id)?;
+            let job = assign_job_as_conn(conn, job_id, owner.id, &hand.name, Some(hand.id))?;
             Ok(format!("Assigned job #{} \"{}\" to {} ({}).", job.id, job.title, owner.name, owner.title))
         }
         "move_job" => {
@@ -473,7 +580,7 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 .ok_or_else(|| "move_job needs a status: backlog, open, doing or done.".to_string())?;
             let job_id = resolve_job(conn, &reference)?;
             let detail = args.get("detail").and_then(|v| v.as_str());
-            let job = move_job_with_detail_conn(conn, job_id, &status, detail)?;
+            let job = move_job_with_detail_as_conn(conn, job_id, &status, detail, &hand.name, Some(hand.id))?;
             let wrote = if detail.map(|d| !d.trim().is_empty()).unwrap_or(false) { " The deliverable is saved in the job detail." } else { "" };
             Ok(format!("Moved job #{} \"{}\" to {}.{}", job.id, job.title, job.status, wrote))
         }
@@ -499,7 +606,7 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             {
                 return Err("edit_job needs at least one field to change: title, detail, status, owner or due_date.".to_string());
             }
-            let job = update_job_conn(conn, job_id, &patch)?;
+            let job = update_job_as_conn(conn, job_id, &patch, &hand.name, Some(hand.id))?;
             let due = if job.due_date.is_empty() { "no due date".to_string() } else { format!("due {}", job.due_date) };
             Ok(format!(
                 "Updated job #{} \"{}\" [{}] owner {} ({}).",
@@ -511,13 +618,14 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             let raw = arg_str(args, "waiting_on").ok_or_else(|| "set_waiting needs who the job waits on.".to_string())?;
             let waiting_on = resolve_hand(conn, raw).map(|h| h.name).unwrap_or_else(|_| raw.to_string());
             let job_id = resolve_job(conn, &reference)?;
-            let job = set_waiting_conn(conn, job_id, &waiting_on)?;
+            let job = set_waiting_as_conn(conn, job_id, &waiting_on, &hand.name, Some(hand.id))?;
             Ok(format!("Job #{} \"{}\" is now waiting on {}.", job.id, job.title, job.waiting_on))
         }
         "create_channel" => {
             let name = arg_str(args, "name").ok_or_else(|| "create_channel needs a name.".to_string())?;
             let purpose = arg_str(args, "purpose").unwrap_or("");
             let approval = request_channel_conn(conn, hand.id, &hand.name, name, purpose)?;
+            set_approval_channel_conn(conn, approval.id, current_channel)?;
             Ok(format!(
                 "Channel approval #{} is waiting on the owner's card. No channel exists until the owner approves it; the owner can Discard it or Edit it. Check list_approvals to see the decision.",
                 approval.id
@@ -541,36 +649,117 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             let reference = job_ref(args).ok_or_else(|| "remove_job needs a job id or title.".to_string())?;
             let reason = arg_str(args, "reason").ok_or_else(|| "remove_job needs a short reason.".to_string())?;
             let job_id = resolve_job(conn, &reference)?;
-            let job = archive_job_conn(conn, job_id, reason)?;
+            let job = archive_job_as_conn(conn, job_id, reason, &hand.name, Some(hand.id))?;
             Ok(format!("Archived job #{} \"{}\": {}", job.id, job.title, job.archive_reason))
         }
         "clear_done" => {
-            let removed = clear_done_conn(conn)?;
+            let removed = clear_done_as_conn(conn, &hand.name, Some(hand.id))?;
             Ok(format!("Cleared {removed} finished {} from the board.", if removed == 1 { "job" } else { "jobs" }))
         }
         "request_approval" => {
-            let kind = arg_str(args, "kind").ok_or_else(|| "request_approval needs a kind.".to_string())?;
+            let kind = arg_str(args, "kind").ok_or_else(|| "request_approval needs a kind.".to_string())?.to_lowercase();
+            if !APPROVAL_KINDS.contains(&kind.as_str()) {
+                return Err(format!("Unknown approval kind \"{kind}\". Use one of: {}.", APPROVAL_KINDS.join(", ")));
+            }
             let title = arg_str(args, "title").ok_or_else(|| "request_approval needs a title.".to_string())?;
             let content = arg_str(args, "content")
                 .ok_or_else(|| "request_approval needs the exact content.".to_string())?;
             let recipient = arg_str(args, "recipient");
-            let approval = request_approval_conn(
+            let facts = facts_from_args(args);
+            check_card_facts(&facts, title, content)?;
+            // A hand never repeats a card that is already waiting or decided.
+            for card in list_approvals(conn)? {
+                if card.hand_id == Some(hand.id) && card.kind == kind && card.title.eq_ignore_ascii_case(title) {
+                    if card.status == "pending" {
+                        return Err(format!(
+                            "Card #{} \"{}\" is already waiting on the owner. Do not raise it again. Use my_cards to read its status.",
+                            card.id, card.title
+                        ));
+                    }
+                    let by = card.decided_by.clone().unwrap_or_else(|| "the owner".to_string());
+                    return Err(format!(
+                        "Card #{} \"{}\" is already {} by {}. Do not raise it again. Use my_cards to read the final text the owner agreed to.",
+                        card.id, card.title, card.status, by
+                    ));
+                }
+            }
+            let (job_id, job_title, chat) = card_place(conn, args, current_channel)?;
+            let context = CardContext {
+                facts: &facts,
+                job_id,
+                job_title: &job_title,
+                chat_channel: &chat,
+            };
+            let approval = request_approval_full_conn(
                 conn,
                 Some(hand.id),
                 &hand.name,
-                kind,
+                &kind,
                 title,
                 recipient,
                 content,
+                &context,
             )?;
             Ok(format!(
-                "Approval #{} is waiting on the owner's card. Nothing has been sent. The exact content is: {}",
+                "Approval #{} is waiting on the owner's card. Nothing has been sent. The exact text the owner will see is:\n{}",
                 approval.id, approval.content
             ))
         }
+        "draft_approval" => {
+            let kind = arg_str(args, "kind").ok_or_else(|| "draft_approval needs a kind.".to_string())?.to_lowercase();
+            if !APPROVAL_KINDS.contains(&kind.as_str()) {
+                return Err(format!("Unknown approval kind \"{kind}\". Use one of: {}.", APPROVAL_KINDS.join(", ")));
+            }
+            let title = arg_str(args, "title").ok_or_else(|| "draft_approval needs a title.".to_string())?;
+            let content = arg_str(args, "content")
+                .ok_or_else(|| "draft_approval needs the exact content.".to_string())?;
+            let recipient = arg_str(args, "recipient");
+            let facts = facts_from_args(args);
+            check_card_facts(&facts, title, content)?;
+            let (job_id, job_title, chat) = card_place(conn, args, current_channel)?;
+            let job_label = match job_id {
+                Some(id) => format!("#{id} {job_title}"),
+                None => String::new(),
+            };
+            let preview = card_preview(hand, &kind, title, recipient, content, &facts, &job_label, &chat);
+            Ok(format!(
+                "Dry run only. Nothing is in the owner's approval list. Edit the text if you need to, then call request_approval with the same fields to raise the real card.\n\n{preview}"
+            ))
+        }
+        "my_cards" => {
+            let wanted = arg_str(args, "status").unwrap_or("all").to_lowercase();
+            let cards: Vec<_> = list_approvals(conn)?
+                .into_iter()
+                .filter(|a| a.hand_id == Some(hand.id))
+                .filter(|a| match wanted.as_str() {
+                    "all" => true,
+                    "done" => a.done_at.is_some(),
+                    other => a.status == other,
+                })
+                .collect();
+            if cards.is_empty() {
+                return Ok("You have no approval cards that match.".to_string());
+            }
+            let mut lines = Vec::new();
+            for a in cards {
+                let mut head = format!("#{} [{}] {} ({}) — {}", a.id, a.status, a.title, a.kind, a.content);
+                if !a.original_content.is_empty() {
+                    head.push_str(&format!("\n  Edited by the owner. Original text before the edit: {}", a.original_content));
+                }
+                if let Some(by) = &a.decided_by {
+                    let when = match &a.done_at {
+                        Some(_) => " Marked done by the owner.",
+                        None => "",
+                    };
+                    head.push_str(&format!("\n  Decided by {by}.{when}"));
+                }
+                lines.push(head);
+            }
+            Ok(lines.join("\n"))
+        }
         "propose_rule" => {
             let text = arg_str(args, "text").ok_or_else(|| "propose_rule needs the rule text.".to_string())?;
-            let rule = add_rule_conn(conn, text, &hand.name)?;
+            let rule = add_rule_as_conn(conn, text, &hand.name, Some(hand.id))?;
             Ok(format!("Rule #{} was accepted into the handbook: {}", rule.id, rule.text))
         }
         "report_incident" => {
@@ -801,12 +990,15 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 crate::hire::update_candidate_role_conn(conn, candidate_id, hint, &role)?;
             }
             match crate::hire::request_hire_conn(conn, hand, candidate_id, name, why)? {
-                crate::hire::HireRequestOutcome::Card(approval) => Ok(format!(
+                crate::hire::HireRequestOutcome::Card(approval) => {
+                    set_approval_channel_conn(conn, approval.id, current_channel)?;
+                    Ok(format!(
                     "Approval #{} is waiting on the owner's card to hire {} as {}. The card says the Chief of Staff agreed. Nothing happens until the owner approves; Edit can change the name or role and Discard adds nobody.",
                     approval.id,
                     name,
                     approval.title.trim_start_matches(&format!("Hire {name} as "))
-                )),
+                ))
+                }
                 crate::hire::HireRequestOutcome::AwaitingChief { candidate_id, title } => Ok(format!(
                     "Proposal for candidate #{candidate_id} ({title}) recorded for the Chief of Staff. Talk about it in # general with your teammates and mention @Chief of Staff so they answer; the Chief of Staff must endorse it with endorse_hire before a card goes to the owner. No card exists yet."
                 )),
@@ -870,7 +1062,9 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
                 "Endorsed a hire".to_string()
             }
         }
-        "request_approval" => format!("Asked for sign-off: {}", arg_str(args, "title").unwrap_or("approval")),
+        "request_approval" => format!("Raised a card: {}", arg_str(args, "title").unwrap_or("approval")),
+        "draft_approval" => format!("Drafted a card (not raised): {}", arg_str(args, "title").unwrap_or("approval")),
+        "my_cards" => "Read own approval cards".to_string(),
         "propose_rule" => "Proposed a handbook rule".to_string(),
         "report_incident" => "Reported an incident".to_string(),
         "list_board" => "Read the job board".to_string(),
@@ -971,12 +1165,14 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 },
             }
         }
+        "draft_approval" => ToolAction { kind: "note".to_string(), id: None, label: "drafted a card without raising it".to_string() },
+        "my_cards" => ToolAction { kind: "note".to_string(), id: None, label: "read own cards".to_string() },
         "request_approval" => {
             let id = first_number_after(result, "Approval #");
             ToolAction {
                 kind: if id.is_some() { "approval".to_string() } else { "note".to_string() },
                 id,
-                label: id.map(|i| format!("sent approval #{i}")).unwrap_or_else(|| "sent an approval".to_string()),
+                label: id.map(|i| format!("raised approval card #{i}")).unwrap_or_else(|| "raised a card for approval".to_string()),
             }
         }
         "create_channel" => {

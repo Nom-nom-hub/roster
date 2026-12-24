@@ -648,12 +648,52 @@ pub fn edit_hire_conn(conn: &Connection, id: i64, name: Option<&str>, position: 
     let content = hire_content(&draft);
     let raw = serde_json::to_string(&draft).map_err(|e| format!("Could not save the hire card: {e}"))?;
     conn.execute(
-        "UPDATE approvals SET title = ?1, content = ?2, hire_json = ?3 WHERE id = ?4",
+        "UPDATE approvals SET original_content = CASE WHEN original_content = '' THEN content ELSE original_content END, title = ?1, content = ?2, hire_json = ?3 WHERE id = ?4",
         params![title, content, raw, id],
     )
     .map_err(|e| format!("Could not save the edit: {e}"))?;
     log_approval_action(conn, actor, "edited", Some(id), &format!("Edited hire card to {} as {}", draft.name, draft.title))?;
+    crate::db::audit_conn(
+        conn,
+        actor,
+        None,
+        "card",
+        "edited",
+        &format!("Edited the text of hire card #{} \"{}\"", id, current.title),
+        "card",
+        &id.to_string(),
+    )?;
     get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
+}
+
+/// Undo an approved hire within the ten second undo window: remove the new
+/// hand, its channel and its welcome line, and put the candidate back.
+pub fn undo_hire_conn(conn: &Connection, hand_id: i64, candidate_id: i64, chief_agreed: bool) -> Result<(), String> {
+    if let Some(hand) = crate::db::get_hand(conn, hand_id)? {
+        let jobs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM jobs WHERE owner_id = ?1", params![hand_id], |row| row.get(0))
+            .unwrap_or(0);
+        if jobs > 0 {
+            return Err(format!(
+                "{} already has {} on the board, so the hire cannot be undone. Keep the hire.",
+                hand.name,
+                if jobs == 1 { "a job" } else { "jobs" }
+            ));
+        }
+        let channel = format!("hand-{hand_id}");
+        conn.execute("DELETE FROM messages WHERE hand_id = ?1 OR channel = ?2", params![hand_id, channel])
+            .map_err(|e| format!("Could not undo the hire messages: {e}"))?;
+        conn.execute("DELETE FROM channels WHERE id = ?1", params![channel])
+            .map_err(|e| format!("Could not undo the hire channel: {e}"))?;
+        conn.execute("DELETE FROM hands WHERE id = ?1", params![hand_id])
+            .map_err(|e| format!("Could not undo the hire: {e}"))?;
+    }
+    conn.execute(
+        "UPDATE candidates SET hired = 0, stage = ?1 WHERE id = ?2",
+        params![if chief_agreed { "endorsed" } else { "open" }, candidate_id],
+    )
+    .map_err(|e| format!("Could not undo the candidate: {e}"))?;
+    Ok(())
 }
 
 /// Called when a hire approval is approved: create the hand through the same

@@ -4,8 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    Approval, Channel, ChannelDraft, Company, CompanyState, CustomRoleInput, Hand, Incident, Job, JobComment, JobPatch,
-    LogEntry, Message, Notification, Rule, Settings, SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES, TONES,
+    Approval, AuditEntry, CardFact, Channel, ChannelDraft, Company, CompanyState, CustomRoleInput, Hand, Incident, Job,
+    JobComment, JobPatch, LogEntry, Message, Notification, Rule, Settings, SettingsInput, ToolAction, APPROVAL_KINDS,
+    JOB_STATUSES, TONES,
 };
 use crate::positions::{find_position, ALL_TOOLS};
 
@@ -170,6 +171,56 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
     if !approval_columns.iter().any(|c| c == "channel_json") {
         conn.execute("ALTER TABLE approvals ADD COLUMN channel_json TEXT NOT NULL DEFAULT ''", [])
             .map_err(|e| format!("Could not add the channel approval column: {e}"))?;
+    }
+    // v0.0.7: a card carries the job or chat it belongs to, the facts it uses,
+    // the original text before an owner edit and the undo bookkeeping.
+    let approval_columns = table_columns(conn, "approvals")?;
+    for (name, ddl) in [
+        ("job_id", "ALTER TABLE approvals ADD COLUMN job_id INTEGER"),
+        ("job_title", "ALTER TABLE approvals ADD COLUMN job_title TEXT NOT NULL DEFAULT ''"),
+        ("chat_channel", "ALTER TABLE approvals ADD COLUMN chat_channel TEXT NOT NULL DEFAULT ''"),
+        ("facts_json", "ALTER TABLE approvals ADD COLUMN facts_json TEXT NOT NULL DEFAULT '[]'"),
+        ("original_content", "ALTER TABLE approvals ADD COLUMN original_content TEXT NOT NULL DEFAULT ''"),
+        ("done_at", "ALTER TABLE approvals ADD COLUMN done_at INTEGER"),
+        ("pre_decision_log_id", "ALTER TABLE approvals ADD COLUMN pre_decision_log_id INTEGER NOT NULL DEFAULT 0"),
+        ("pre_decision_audit_id", "ALTER TABLE approvals ADD COLUMN pre_decision_audit_id INTEGER NOT NULL DEFAULT 0"),
+        ("decision_audit_to", "ALTER TABLE approvals ADD COLUMN decision_audit_to INTEGER NOT NULL DEFAULT 0"),
+        ("result_ref", "ALTER TABLE approvals ADD COLUMN result_ref TEXT NOT NULL DEFAULT ''"),
+    ] {
+        if !approval_columns.iter().any(|c| c == name) {
+            conn.execute(ddl, [])
+                .map_err(|e| format!("Could not add the approval column {name}: {e}"))?;
+        }
+    }
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            actor TEXT NOT NULL,
+            hand_id INTEGER,
+            kind TEXT NOT NULL,
+            action TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            ref_kind TEXT NOT NULL DEFAULT '',
+            ref_id TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log(at, id);
+        "#,
+    )
+    .map_err(|e| format!("Could not prepare the audit table: {e}"))?;
+    // An older company has sign-off history but no audit trail yet. Copy the
+    // old sign-off rows in once so the Audit page starts with the real past.
+    let audit_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM audit_log", [], |row| row.get(0))
+        .unwrap_or(0);
+    if audit_count == 0 {
+        conn.execute(
+            "INSERT INTO audit_log(at, actor, hand_id, kind, action, summary, ref_kind, ref_id)
+             SELECT at, actor, NULL, 'card', action, detail, 'card', COALESCE(CAST(approval_id AS TEXT), '') FROM approval_log ORDER BY id",
+            [],
+        )
+        .map_err(|e| format!("Could not copy the old sign-off history into the audit trail: {e}"))?;
     }
     conn.execute_batch(
         r#"
@@ -349,8 +400,30 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             decided_at INTEGER,
             decided_by TEXT,
             hire_json TEXT NOT NULL DEFAULT '',
-            channel_json TEXT NOT NULL DEFAULT ''
+            channel_json TEXT NOT NULL DEFAULT '',
+            job_id INTEGER,
+            job_title TEXT NOT NULL DEFAULT '',
+            chat_channel TEXT NOT NULL DEFAULT '',
+            facts_json TEXT NOT NULL DEFAULT '[]',
+            original_content TEXT NOT NULL DEFAULT '',
+            done_at INTEGER,
+            pre_decision_log_id INTEGER NOT NULL DEFAULT 0,
+            pre_decision_audit_id INTEGER NOT NULL DEFAULT 0,
+            decision_audit_to INTEGER NOT NULL DEFAULT 0,
+            result_ref TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            actor TEXT NOT NULL,
+            hand_id INTEGER,
+            kind TEXT NOT NULL,
+            action TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            ref_kind TEXT NOT NULL DEFAULT '',
+            ref_id TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log(at, id);
         CREATE TABLE IF NOT EXISTS channels (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -599,6 +672,29 @@ pub fn insert_message(
     )
     .map_err(|e| format!("Could not save the message: {e}"))?;
     let id = conn.last_insert_rowid();
+    // Every hand message that posts is on the audit trail. Owner messages are
+    // not hand work, so they stay out of it.
+    if role == "hand" {
+        let where_ = if channel == "general" {
+            "# general".to_string()
+        } else if channel.starts_with("hand-") {
+            format!("direct chat {channel}")
+        } else if channel.starts_with("dm-") {
+            format!("hand chat {channel}")
+        } else {
+            format!("#{channel}")
+        };
+        let _ = audit_conn(
+            conn,
+            author,
+            hand_id,
+            "message",
+            "posted",
+            &format!("Posted in {}: {}", where_, snippet(content, 100)),
+            "chat",
+            channel,
+        );
+    }
     Ok(Message {
         id,
         channel: channel.to_string(),
@@ -761,6 +857,12 @@ fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
     } else {
         serde_json::from_str(&channel_raw).ok()
     };
+    let facts_raw: String = row.get(16)?;
+    let facts: Vec<CardFact> = if facts_raw.trim().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(&facts_raw).unwrap_or_default()
+    };
     Ok(Approval {
         id: row.get(0)?,
         hand_id: row.get(1)?,
@@ -769,18 +871,24 @@ fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
         title: row.get(4)?,
         recipient: row.get(5)?,
         content: row.get(6)?,
+        original_content: row.get(17)?,
         status: row.get(7)?,
         created_at: row.get(8)?,
         decided_at: row.get(9)?,
         decided_by: row.get(10)?,
+        done_at: row.get(18)?,
         hire,
         channel,
+        job_id: row.get(13)?,
+        job_title: row.get(14)?,
+        chat_channel: row.get(15)?,
+        facts,
         has_update: false,
     })
 }
 
 const APPROVAL_COLS: &str =
-    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by, hire_json, channel_json";
+    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by, hire_json, channel_json, job_id, job_title, chat_channel, facts_json, original_content, done_at";
 
 pub fn list_approvals(conn: &Connection) -> Result<Vec<Approval>, String> {
     let mut stmt = conn
@@ -831,6 +939,74 @@ pub fn list_log(conn: &Connection) -> Result<Vec<LogEntry>, String> {
         .map_err(|e| format!("Could not read the sign-off log: {e}"))?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| format!("Could not read the sign-off log: {e}"))
+}
+
+/* ------------------------------------------------------------- audit trail */
+
+fn owner_actor(conn: &Connection) -> String {
+    get_meta(conn, "owner_name")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "the owner".to_string())
+}
+
+/// Write one row to the read-only audit trail. Returns the row id so a decision
+/// can be undone with nothing left behind.
+pub fn audit_conn(
+    conn: &Connection,
+    actor: &str,
+    hand_id: Option<i64>,
+    kind: &str,
+    action: &str,
+    summary: &str,
+    ref_kind: &str,
+    ref_id: &str,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO audit_log(at, actor, hand_id, kind, action, summary, ref_kind, ref_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![now_ms(), actor, hand_id, kind, action, summary, ref_kind, ref_id],
+    )
+    .map_err(|e| format!("Could not write the audit trail: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn max_table_id(conn: &Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT COALESCE(MAX(id), 0) FROM {table}"), [], |row| row.get(0))
+        .unwrap_or(0)
+}
+
+fn snippet(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        flat
+    } else {
+        format!("{}…", flat.chars().take(max).collect::<String>())
+    }
+}
+
+/// Every audit row, newest first.
+pub fn list_audit(conn: &Connection) -> Result<Vec<AuditEntry>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, at, actor, hand_id, kind, action, summary, ref_kind, ref_id FROM audit_log ORDER BY id DESC")
+        .map_err(|e| format!("Could not read the audit trail: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(AuditEntry {
+                id: row.get(0)?,
+                at: row.get(1)?,
+                actor: row.get(2)?,
+                hand_id: row.get(3)?,
+                kind: row.get(4)?,
+                action: row.get(5)?,
+                summary: row.get(6)?,
+                ref_kind: row.get(7)?,
+                ref_id: row.get(8)?,
+            })
+        })
+        .map_err(|e| format!("Could not read the audit trail: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the audit trail: {e}"))
 }
 
 pub fn list_rules(conn: &Connection) -> Result<Vec<Rule>, String> {
@@ -916,6 +1092,7 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
         channels: list_channels(conn)?,
         archived_jobs: list_archived_jobs(conn)?,
         notifications: list_notifications(conn)?,
+        audit: list_audit(conn)?,
     })
 }
 
@@ -1021,6 +1198,17 @@ fn channel_slug(name: &str) -> String {
 
 /// Add an owner channel. The id is stable and the name is unique.
 pub fn add_channel_conn(conn: &Connection, name: &str, kind: &str) -> Result<Channel, String> {
+    let actor = owner_actor(conn);
+    add_channel_as_conn(conn, name, kind, &actor, None)
+}
+
+pub fn add_channel_as_conn(
+    conn: &Connection,
+    name: &str,
+    kind: &str,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<Channel, String> {
     let clean = name.trim().trim_start_matches('#').trim();
     if clean.is_empty() {
         return Err("Give the channel a name.".to_string());
@@ -1045,6 +1233,16 @@ pub fn add_channel_conn(conn: &Connection, name: &str, kind: &str) -> Result<Cha
         params![id, clean, kind, position, now_ms()],
     )
     .map_err(|e| format!("Could not add the channel: {e}"))?;
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "channel",
+        "created",
+        &format!("Created channel #{clean}"),
+        "channel",
+        &id,
+    )?;
     get_channel(conn, &id)?.ok_or_else(|| "The new channel could not be read back.".to_string())
 }
 
@@ -1071,6 +1269,16 @@ pub fn rename_channel_conn(conn: &Connection, id: &str, name: &str) -> Result<Ch
 /// Delete an owner channel and every message in it. # general and direct
 /// chats with hands stay.
 pub fn delete_channel_conn(conn: &Connection, id: &str) -> Result<(), String> {
+    let actor = owner_actor(conn);
+    delete_channel_as_conn(conn, id, &actor, None)
+}
+
+pub fn delete_channel_as_conn(
+    conn: &Connection,
+    id: &str,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<(), String> {
     let current = get_channel(conn, id)?.ok_or_else(|| format!("Channel {id} does not exist."))?;
     if current.kind != "channel" {
         return Err("Direct chats cannot be deleted.".to_string());
@@ -1078,10 +1286,23 @@ pub fn delete_channel_conn(conn: &Connection, id: &str) -> Result<(), String> {
     if current.id == "general" {
         return Err("# general is the main room and cannot be deleted.".to_string());
     }
+    let removed_messages: i64 = conn
+        .query_row("SELECT COUNT(*) FROM messages WHERE channel = ?1", params![id], |row| row.get(0))
+        .unwrap_or(0);
     conn.execute("DELETE FROM messages WHERE channel = ?1", params![id])
         .map_err(|e| format!("Could not delete the channel messages: {e}"))?;
     conn.execute("DELETE FROM channels WHERE id = ?1", params![id])
         .map_err(|e| format!("Could not delete the channel: {e}"))?;
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "channel",
+        "deleted",
+        &format!("Deleted channel #{} with {} {}", current.name, removed_messages, if removed_messages == 1 { "message" } else { "messages" }),
+        "channel",
+        id,
+    )?;
     Ok(())
 }
 
@@ -1401,6 +1622,18 @@ pub fn hire_hand_with_role(
 /* ------------------------------------------------------------------- jobs */
 
 pub fn add_job_conn(conn: &Connection, title: &str, detail: &str, owner_id: i64) -> Result<Job, String> {
+    let actor = get_hand(conn, owner_id)?.map(|h| h.name).unwrap_or_else(|| owner_actor(conn));
+    add_job_as_conn(conn, title, detail, owner_id, &actor, None)
+}
+
+pub fn add_job_as_conn(
+    conn: &Connection,
+    title: &str,
+    detail: &str,
+    owner_id: i64,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<Job, String> {
     let title = title.trim();
     if title.is_empty() {
         return Err("Give the job a title.".to_string());
@@ -1425,10 +1658,31 @@ pub fn add_job_conn(conn: &Connection, title: &str, detail: &str, owner_id: i64)
     )
     .map_err(|e| format!("Could not add the job: {e}"))?;
     let id = conn.last_insert_rowid();
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "job",
+        "created",
+        &format!("Created job #{id} \"{}\"", title),
+        "job",
+        &id.to_string(),
+    )?;
     get_job(conn, id)?.ok_or_else(|| "The new job could not be read back.".to_string())
 }
 
 pub fn assign_job_conn(conn: &Connection, job_id: i64, owner_id: i64) -> Result<Job, String> {
+    let actor = owner_actor(conn);
+    assign_job_as_conn(conn, job_id, owner_id, &actor, None)
+}
+
+pub fn assign_job_as_conn(
+    conn: &Connection,
+    job_id: i64,
+    owner_id: i64,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<Job, String> {
     let before = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
     if get_hand(conn, owner_id)?.is_none() {
         return Err("A job needs one hand owner.".to_string());
@@ -1440,6 +1694,16 @@ pub fn assign_job_conn(conn: &Connection, job_id: i64, owner_id: i64) -> Result<
     .map_err(|e| format!("Could not assign the job: {e}"))?;
     let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
     notify_job_changes_conn(conn, &before, &after)?;
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "job",
+        "reassigned",
+        &format!("Reassigned job #{} \"{}\" from {} to {}", after.id, after.title, before.owner_name, after.owner_name),
+        "job",
+        &job_id.to_string(),
+    )?;
     Ok(after)
 }
 
@@ -1449,6 +1713,18 @@ pub fn move_job_conn(conn: &Connection, job_id: i64, status: &str) -> Result<Job
 
 /// Move a job and, when given, write the deliverable into the job's detail.
 pub fn move_job_with_detail_conn(conn: &Connection, job_id: i64, status: &str, detail: Option<&str>) -> Result<Job, String> {
+    let actor = owner_actor(conn);
+    move_job_with_detail_as_conn(conn, job_id, status, detail, &actor, None)
+}
+
+pub fn move_job_with_detail_as_conn(
+    conn: &Connection,
+    job_id: i64,
+    status: &str,
+    detail: Option<&str>,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<Job, String> {
     if !JOB_STATUSES.contains(&status) {
         return Err(format!("Unknown job status: {status}"));
     }
@@ -1477,11 +1753,32 @@ pub fn move_job_with_detail_conn(conn: &Connection, job_id: i64, status: &str, d
     .map_err(|e| format!("Could not move the job: {e}"))?;
     let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
     notify_job_changes_conn(conn, &before, &after)?;
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "job",
+        "moved",
+        &format!("Moved job #{} \"{}\" from {} to {}", after.id, after.title, before.status, after.status),
+        "job",
+        &job_id.to_string(),
+    )?;
     Ok(after)
 }
 
 /// Put a job in the real waiting state and record who it waits on.
 pub fn set_waiting_conn(conn: &Connection, job_id: i64, waiting_on: &str) -> Result<Job, String> {
+    let actor = owner_actor(conn);
+    set_waiting_as_conn(conn, job_id, waiting_on, &actor, None)
+}
+
+pub fn set_waiting_as_conn(
+    conn: &Connection,
+    job_id: i64,
+    waiting_on: &str,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<Job, String> {
     let before = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
     let who = waiting_on.trim().trim_start_matches('@');
     if who.is_empty() {
@@ -1497,6 +1794,16 @@ pub fn set_waiting_conn(conn: &Connection, job_id: i64, waiting_on: &str) -> Res
     .map_err(|e| format!("Could not set the job waiting: {e}"))?;
     let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
     notify_job_changes_conn(conn, &before, &after)?;
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "job",
+        "moved",
+        &format!("Moved job #{} \"{}\" from {} to waiting on {}", after.id, after.title, before.status, after.waiting_on),
+        "job",
+        &job_id.to_string(),
+    )?;
     Ok(after)
 }
 
@@ -1519,6 +1826,17 @@ fn validate_due_date(raw: &str) -> Result<String, String> {
 
 /// Change any of a job's fields in one call. Missing fields stay as they are.
 pub fn update_job_conn(conn: &Connection, job_id: i64, patch: &JobPatch) -> Result<Job, String> {
+    let actor = owner_actor(conn);
+    update_job_as_conn(conn, job_id, patch, &actor, None)
+}
+
+pub fn update_job_as_conn(
+    conn: &Connection,
+    job_id: i64,
+    patch: &JobPatch,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<Job, String> {
     let current = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
     let title = match &patch.title {
         Some(raw) => {
@@ -1586,6 +1904,47 @@ pub fn update_job_conn(conn: &Connection, job_id: i64, patch: &JobPatch) -> Resu
     .map_err(|e| format!("Could not update the job: {e}"))?;
     let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
     notify_job_changes_conn(conn, &current, &after)?;
+    if after.owner_id != current.owner_id {
+        audit_conn(
+            conn,
+            actor,
+            hand_id,
+            "job",
+            "reassigned",
+            &format!("Reassigned job #{} \"{}\" from {} to {}", after.id, after.title, current.owner_name, after.owner_name),
+            "job",
+            &job_id.to_string(),
+        )?;
+    }
+    if after.status != current.status || after.waiting_on != current.waiting_on {
+        let to = if after.status == "waiting" && !after.waiting_on.is_empty() {
+            format!("waiting on {}", after.waiting_on)
+        } else {
+            after.status.clone()
+        };
+        audit_conn(
+            conn,
+            actor,
+            hand_id,
+            "job",
+            "moved",
+            &format!("Moved job #{} \"{}\" from {} to {}", after.id, after.title, current.status, to),
+            "job",
+            &job_id.to_string(),
+        )?;
+    }
+    if after.title != current.title || after.detail != current.detail || after.due_date != current.due_date {
+        audit_conn(
+            conn,
+            actor,
+            hand_id,
+            "job",
+            "edited",
+            &format!("Edited job #{} \"{}\"", after.id, after.title),
+            "job",
+            &job_id.to_string(),
+        )?;
+    }
     Ok(after)
 }
 
@@ -1600,11 +1959,33 @@ pub fn restore_job_conn(conn: &Connection, job_id: i64) -> Result<Job, String> {
         params![now_ms(), job_id],
     )
     .map_err(|e| format!("Could not restore the job: {e}"))?;
+    let actor = owner_actor(conn);
+    audit_conn(
+        conn,
+        &actor,
+        None,
+        "job",
+        "restored",
+        &format!("Restored job #{} \"{}\" from the archive", before.id, before.title),
+        "job",
+        &job_id.to_string(),
+    )?;
     get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
 }
 
 /// Archive a job out of the way, with a reason kept on the record.
 pub fn archive_job_conn(conn: &Connection, job_id: i64, reason: &str) -> Result<Job, String> {
+    let actor = owner_actor(conn);
+    archive_job_as_conn(conn, job_id, reason, &actor, None)
+}
+
+pub fn archive_job_as_conn(
+    conn: &Connection,
+    job_id: i64,
+    reason: &str,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<Job, String> {
     let reason = reason.trim();
     if reason.is_empty() {
         return Err("Give a short reason before archiving a job.".to_string());
@@ -1620,17 +2001,55 @@ pub fn archive_job_conn(conn: &Connection, job_id: i64, reason: &str) -> Result<
         params![reason, now_ms(), job_id],
     )
     .map_err(|e| format!("Could not archive the job: {e}"))?;
-    get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
+    let job = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "job",
+        "archived",
+        &format!("Archived job #{} \"{}\": {}", job.id, job.title, job.archive_reason),
+        "job",
+        &job_id.to_string(),
+    )?;
+    Ok(job)
 }
 
 /// Remove every finished job from the board. Returns how many were removed.
 pub fn clear_done_conn(conn: &Connection) -> Result<usize, String> {
+    let actor = owner_actor(conn);
+    clear_done_as_conn(conn, &actor, None)
+}
+
+pub fn clear_done_as_conn(conn: &Connection, actor: &str, hand_id: Option<i64>) -> Result<usize, String> {
+    let done: Vec<(i64, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT id, title FROM jobs WHERE status = 'done' AND archived = 0 ORDER BY id")
+            .map_err(|e| format!("Could not read finished jobs: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format!("Could not read finished jobs: {e}"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| format!("Could not read finished jobs: {e}"))?
+    };
     let removed = conn
         .execute(
             "UPDATE jobs SET archived = 1, archive_reason = CASE WHEN archive_reason = '' THEN 'Cleared done' ELSE archive_reason END, updated_at = ?1 WHERE status = 'done' AND archived = 0",
             params![now_ms()],
         )
         .map_err(|e| format!("Could not clear finished jobs: {e}"))?;
+    for (id, title) in done {
+        audit_conn(
+            conn,
+            actor,
+            hand_id,
+            "job",
+            "deleted",
+            &format!("Deleted finished job #{id} \"{title}\" from the board"),
+            "job",
+            &id.to_string(),
+        )?;
+    }
     Ok(removed)
 }
 
@@ -1718,13 +2137,13 @@ fn log_approval_conn(
     action: &str,
     approval_id: Option<i64>,
     detail: &str,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     conn.execute(
         "INSERT INTO approval_log(at, actor, action, approval_id, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![now_ms(), actor, action, approval_id, detail],
     )
     .map_err(|e| format!("Could not write the sign-off log: {e}"))?;
-    Ok(())
+    Ok(conn.last_insert_rowid())
 }
 
 /// Public wrapper so the hire module can write to the same sign-off log.
@@ -1734,8 +2153,40 @@ pub fn log_approval_action(
     action: &str,
     approval_id: Option<i64>,
     detail: &str,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     log_approval_conn(conn, actor, action, approval_id, detail)
+}
+
+/// Check the facts on a card before it exists. A fact the hand does not have
+/// is marked MISSING or left blank, and the tool refuses in plain words.
+pub fn check_card_facts(facts: &[CardFact], title: &str, content: &str) -> Result<(), String> {
+    for fact in facts {
+        let label = fact.label.trim();
+        let label = if label.is_empty() { "a fact" } else { label };
+        let value = fact.value.trim();
+        if value.is_empty() || value.eq_ignore_ascii_case("missing") || value.eq_ignore_ascii_case("[missing]") {
+            return Err(format!(
+                "This card needs {label}, and you do not have it. Ask the owner for {label} first. Do not raise the card until you have it."
+            ));
+        }
+    }
+    for (where_, text) in [("title", title), ("text", content)] {
+        if text.to_lowercase().contains("[missing]") || text.split(|c: char| !c.is_alphanumeric()).any(|w| w == "MISSING") {
+            return Err(format!(
+                "The {where_} of this card still has a fact marked MISSING. Ask the owner for the missing fact first. Do not raise the card until you have it."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The extra context a real card carries: facts, the job or chat it belongs to.
+#[derive(Debug, Clone, Default)]
+pub struct CardContext<'a> {
+    pub facts: &'a [CardFact],
+    pub job_id: Option<i64>,
+    pub job_title: &'a str,
+    pub chat_channel: &'a str,
 }
 
 pub fn request_approval_conn(
@@ -1746,6 +2197,22 @@ pub fn request_approval_conn(
     title: &str,
     recipient: Option<&str>,
     content: &str,
+) -> Result<Approval, String> {
+    request_approval_full_conn(conn, hand_id, hand_name, kind, title, recipient, content, &CardContext::default())
+}
+
+/// Raise a real card. It stores who raised it, the kind, the exact text or
+/// payload, the job or chat it belongs to and the facts it uses. A card with a
+/// MISSING fact is refused before anything is stored.
+pub fn request_approval_full_conn(
+    conn: &Connection,
+    hand_id: Option<i64>,
+    hand_name: &str,
+    kind: &str,
+    title: &str,
+    recipient: Option<&str>,
+    content: &str,
+    context: &CardContext<'_>,
 ) -> Result<Approval, String> {
     let kind = kind.trim().to_lowercase();
     if !APPROVAL_KINDS.contains(&kind.as_str()) {
@@ -1762,12 +2229,16 @@ pub fn request_approval_conn(
     if content.is_empty() {
         return Err("Put the exact content in the approval request.".to_string());
     }
+    check_card_facts(context.facts, title, content)?;
     let recipient = recipient.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+    let facts_json = serde_json::to_string(context.facts).unwrap_or_else(|_| "[]".to_string());
+    let job_title = context.job_title.trim();
+    let chat_channel = context.chat_channel.trim();
     let now = now_ms();
     conn.execute(
-        "INSERT INTO approvals(hand_id, hand_name, kind, title, recipient, content, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
-        params![hand_id, hand_name, kind, title, recipient, content, now],
+        "INSERT INTO approvals(hand_id, hand_name, kind, title, recipient, content, status, created_at, job_id, job_title, chat_channel, facts_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8, ?9, ?10, ?11)",
+        params![hand_id, hand_name, kind, title, recipient, content, now, context.job_id, job_title, chat_channel, facts_json],
     )
     .map_err(|e| format!("Could not create the approval: {e}"))?;
     let id = conn.last_insert_rowid();
@@ -1782,7 +2253,28 @@ pub fn request_approval_conn(
         Some(id),
         &format!("Asked the owner to sign off {kind} \"{title}\"{target}"),
     )?;
+    audit_conn(
+        conn,
+        hand_name,
+        hand_id,
+        "card",
+        "raised",
+        &format!("Raised {kind} card #{} \"{}\"{target}", id, title),
+        "card",
+        &id.to_string(),
+    )?;
     get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
+}
+
+/// Point a card at the chat it was raised in (used by channel and hire cards).
+pub fn set_approval_channel_conn(conn: &Connection, id: i64, channel: &str) -> Result<(), String> {
+    let channel = channel.trim();
+    if channel.is_empty() {
+        return Ok(());
+    }
+    conn.execute("UPDATE approvals SET chat_channel = ?1 WHERE id = ?2", params![channel, id])
+        .map_err(|e| format!("Could not save the card chat: {e}"))?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1793,7 +2285,8 @@ pub enum Decision {
 }
 
 /// Approve, edit or discard a pending approval. Every decision is written to the log.
-/// Editing keeps the card pending so the owner can approve the new text.
+/// Editing keeps the card pending so the owner can approve the new text; the
+/// text before the first edit is kept in original_content.
 pub fn decide_approval_conn(
     conn: &Connection,
     id: i64,
@@ -1802,6 +2295,9 @@ pub fn decide_approval_conn(
     actor: &str,
 ) -> Result<Approval, String> {
     let current = get_approval(conn, id)?.ok_or_else(|| format!("Approval {id} does not exist."))?;
+    // Markers so an undo within ten seconds can erase every row this decision wrote.
+    let pre_log = max_table_id(conn, "approval_log");
+    let pre_audit = max_table_id(conn, "audit_log");
     match decision {
         Decision::Approve => {
             if current.status != "pending" {
@@ -1809,8 +2305,8 @@ pub fn decide_approval_conn(
             }
             let now = now_ms();
             conn.execute(
-                "UPDATE approvals SET status = 'approved', decided_at = ?1, decided_by = ?2 WHERE id = ?3",
-                params![now, actor, id],
+                "UPDATE approvals SET status = 'approved', decided_at = ?1, decided_by = ?2, done_at = NULL, result_ref = '', pre_decision_log_id = ?3, pre_decision_audit_id = ?4 WHERE id = ?5",
+                params![now, actor, pre_log, pre_audit, id],
             )
             .map_err(|e| format!("Could not approve: {e}"))?;
             let target = current
@@ -1819,8 +2315,10 @@ pub fn decide_approval_conn(
                 .map(|r| format!(" to {r}"))
                 .unwrap_or_default();
             // A hire card creates the hand for real, through the same path as Hire.
+            let mut result_ref = String::new();
             if current.kind == "hire" {
-                crate::hire::on_hire_approved(conn, &current, actor)?;
+                let hand = crate::hire::on_hire_approved(conn, &current, actor)?;
+                result_ref = hand.id.to_string();
             }
             // A channel card creates the channel only now, after sign-off.
             if current.kind == "channel" {
@@ -1828,7 +2326,8 @@ pub fn decide_approval_conn(
                     .channel
                     .clone()
                     .ok_or_else(|| "This channel card has no channel name. Discard it and ask the hand to request the channel again.".to_string())?;
-                add_channel_conn(conn, &draft.name, "channel")?;
+                let channel = add_channel_as_conn(conn, &draft.name, "channel", actor, None)?;
+                result_ref = channel.id;
             }
             if let Some(hand_id) = current.hand_id {
                 add_notification_conn(
@@ -1846,6 +2345,22 @@ pub fn decide_approval_conn(
                 Some(id),
                 &format!("Approved {} \"{}\"{} for {}", current.kind, current.title, target, current.hand_name),
             )?;
+            audit_conn(
+                conn,
+                actor,
+                None,
+                "card",
+                "approved",
+                &format!("Approved {}\"{}\"{}", current.kind, current.title, target),
+                "card",
+                &id.to_string(),
+            )?;
+            let audit_to = max_table_id(conn, "audit_log");
+            conn.execute(
+                "UPDATE approvals SET result_ref = ?1, decision_audit_to = ?2 WHERE id = ?3",
+                params![result_ref, audit_to, id],
+            )
+            .map_err(|e| format!("Could not save the decision: {e}"))?;
         }
         Decision::Edit => {
             if current.status != "pending" {
@@ -1858,14 +2373,28 @@ pub fn decide_approval_conn(
             if text.is_empty() {
                 return Err("The content cannot be empty. Use Discard to drop it.".to_string());
             }
-            conn.execute("UPDATE approvals SET content = ?1 WHERE id = ?2", params![text, id])
-                .map_err(|e| format!("Could not save the edit: {e}"))?;
+            // Keep the original text the hand raised, only once.
+            conn.execute(
+                "UPDATE approvals SET original_content = CASE WHEN original_content = '' THEN content ELSE original_content END, content = ?1 WHERE id = ?2",
+                params![text, id],
+            )
+            .map_err(|e| format!("Could not save the edit: {e}"))?;
             log_approval_conn(
                 conn,
                 actor,
                 "edited",
                 Some(id),
                 &format!("Edited {} \"{}\" for {}", current.kind, current.title, current.hand_name),
+            )?;
+            audit_conn(
+                conn,
+                actor,
+                None,
+                "card",
+                "edited",
+                &format!("Edited the text of {} card #{} \"{}\"", current.kind, id, current.title),
+                "card",
+                &id.to_string(),
             )?;
         }
         Decision::Discard => {
@@ -1874,8 +2403,8 @@ pub fn decide_approval_conn(
             }
             let now = now_ms();
             conn.execute(
-                "UPDATE approvals SET status = 'discarded', decided_at = ?1, decided_by = ?2 WHERE id = ?3",
-                params![now, actor, id],
+                "UPDATE approvals SET status = 'discarded', decided_at = ?1, decided_by = ?2, done_at = NULL, result_ref = '', pre_decision_log_id = ?3, pre_decision_audit_id = ?4 WHERE id = ?5",
+                params![now, actor, pre_log, pre_audit, id],
             )
             .map_err(|e| format!("Could not discard: {e}"))?;
             if let Some(hand_id) = current.hand_id {
@@ -1894,8 +2423,126 @@ pub fn decide_approval_conn(
                 Some(id),
                 &format!("Discarded {} \"{}\" from {}", current.kind, current.title, current.hand_name),
             )?;
+            audit_conn(
+                conn,
+                actor,
+                None,
+                "card",
+                "discarded",
+                &format!("Discarded {} card #{} \"{}\". Nothing was done.", current.kind, id, current.title),
+                "card",
+                &id.to_string(),
+            )?;
+            let audit_to = max_table_id(conn, "audit_log");
+            conn.execute("UPDATE approvals SET decision_audit_to = ?1 WHERE id = ?2", params![audit_to, id])
+                .map_err(|e| format!("Could not save the decision: {e}"))?;
         }
     }
+    get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
+}
+
+/// The owner presses Mark as done once they have done the approved work
+/// themselves. Roster never sends, posts or pays anything.
+pub fn mark_approval_done_conn(conn: &Connection, id: i64, actor: &str) -> Result<Approval, String> {
+    let current = get_approval(conn, id)?.ok_or_else(|| format!("Approval {id} does not exist."))?;
+    if current.status != "approved" {
+        return Err("Only an approved card can be marked as done.".to_string());
+    }
+    if current.done_at.is_some() {
+        return Ok(current);
+    }
+    let now = now_ms();
+    conn.execute("UPDATE approvals SET done_at = ?1 WHERE id = ?2", params![now, id])
+        .map_err(|e| format!("Could not mark the card as done: {e}"))?;
+    log_approval_conn(
+        conn,
+        actor,
+        "done",
+        Some(id),
+        &format!("Marked {} \"{}\" as done by the owner", current.kind, current.title),
+    )?;
+    audit_conn(
+        conn,
+        actor,
+        None,
+        "card",
+        "marked_done",
+        &format!("Marked {} card #{} \"{}\" as done by the owner", current.kind, id, current.title),
+        "card",
+        &id.to_string(),
+    )?;
+    let audit_to = max_table_id(conn, "audit_log");
+    conn.execute("UPDATE approvals SET decision_audit_to = ?1 WHERE id = ?2", params![audit_to, id])
+        .map_err(|e| format!("Could not save the card: {e}"))?;
+    get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
+}
+
+/// Ten seconds to take back an Approve or a Discard. Undo puts the card back
+/// to pending and erases the decision, its log line, its audit rows and any
+/// side effect (a channel or a hire). After ten seconds the card is locked.
+pub const UNDO_WINDOW_MS: i64 = 10_000;
+
+pub fn undo_approval_conn(conn: &Connection, id: i64, actor: &str) -> Result<Approval, String> {
+    undo_approval_conn_at(conn, id, actor, now_ms())
+}
+
+pub fn undo_approval_conn_at(conn: &Connection, id: i64, actor: &str, now: i64) -> Result<Approval, String> {
+    let current = get_approval(conn, id)?.ok_or_else(|| format!("Approval {id} does not exist."))?;
+    if current.status == "pending" {
+        return Err("This card is still pending. There is nothing to undo.".to_string());
+    }
+    let decided_at = current.decided_at.unwrap_or(0);
+    if now.saturating_sub(decided_at) > UNDO_WINDOW_MS {
+        return Err("More than ten seconds have passed since this card was decided. It is locked.".to_string());
+    }
+    let (pre_log, pre_audit, audit_to, result_ref): (i64, i64, i64, String) = conn
+        .query_row(
+            "SELECT pre_decision_log_id, pre_decision_audit_id, decision_audit_to, result_ref FROM approvals WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .map_err(|e| format!("Could not read the card: {e}"))?;
+    // Put the world back the way it was before the decision.
+    if current.status == "approved" {
+        if current.kind == "channel" && !result_ref.is_empty() {
+            conn.execute("DELETE FROM messages WHERE channel = ?1", params![result_ref])
+                .map_err(|e| format!("Could not undo the channel: {e}"))?;
+            conn.execute("DELETE FROM channels WHERE id = ?1", params![result_ref])
+                .map_err(|e| format!("Could not undo the channel: {e}"))?;
+        }
+        if current.kind == "hire" && !result_ref.is_empty() {
+            if let (Ok(hand_id), Some(draft)) = (result_ref.parse::<i64>(), current.hire.clone()) {
+                crate::hire::undo_hire_conn(conn, hand_id, draft.candidate_id, draft.chief_agreed)?;
+            }
+        }
+    }
+    conn.execute(
+        "DELETE FROM approval_log WHERE approval_id = ?1 AND id > ?2",
+        params![id, pre_log],
+    )
+    .map_err(|e| format!("Could not undo the log lines: {e}"))?;
+    conn.execute(
+        "DELETE FROM audit_log WHERE id > ?1 AND id <= ?2",
+        params![pre_audit, audit_to],
+    )
+    .map_err(|e| format!("Could not undo the audit rows: {e}"))?;
+    conn.execute("DELETE FROM notifications WHERE kind = 'approval' AND target_id = ?1", params![id])
+        .map_err(|e| format!("Could not undo the notice: {e}"))?;
+    conn.execute(
+        "UPDATE approvals SET status = 'pending', decided_at = NULL, decided_by = NULL, done_at = NULL, result_ref = '', pre_decision_log_id = 0, pre_decision_audit_id = 0, decision_audit_to = 0 WHERE id = ?1",
+        params![id],
+    )
+    .map_err(|e| format!("Could not undo the decision: {e}"))?;
+    audit_conn(
+        conn,
+        actor,
+        None,
+        "card",
+        "undone",
+        &format!("Undid the decision on {} card #{} \"{}\". It is pending again.", current.kind, id, current.title),
+        "card",
+        &id.to_string(),
+    )?;
     get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
 }
 
@@ -1911,6 +2558,16 @@ pub fn delete_approval_conn(conn: &Connection, id: i64, actor: &str) -> Result<(
         "deleted",
         None,
         &format!("Deleted {} \"{}\" from {}", current.kind, current.title, current.hand_name),
+    )?;
+    audit_conn(
+        conn,
+        actor,
+        None,
+        "card",
+        "deleted",
+        &format!("Deleted {} card #{} \"{}\" raised by {}", current.kind, id, current.title, current.hand_name),
+        "card",
+        &id.to_string(),
     )?;
     Ok(())
 }
@@ -1960,6 +2617,16 @@ pub fn request_channel_conn(
         "requested",
         Some(id),
         &format!("Asked the owner to create channel #{clean}"),
+    )?;
+    audit_conn(
+        conn,
+        hand_name,
+        Some(hand_id),
+        "card",
+        "raised",
+        &format!("Raised channel card #{} \"{}\"", id, title),
+        "card",
+        &id.to_string(),
     )?;
     get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
 }
@@ -2042,6 +2709,16 @@ pub fn retract_approval_conn(
             Some(id),
             &format!("Retracted {} \"{}\" before sign-off", current.kind, current.title),
         )?;
+        audit_conn(
+            conn,
+            &hand.name,
+            Some(hand.id),
+            "card",
+            "retracted",
+            &format!("Retracted {} card #{} \"{}\" before the owner decided", current.kind, id, current.title),
+            "card",
+            &id.to_string(),
+        )?;
         return Ok(current);
     }
     let new_title = match title {
@@ -2083,12 +2760,28 @@ pub fn retract_approval_conn(
         Some(id),
         &format!("Amended {} \"{}\" before sign-off", current.kind, new_title),
     )?;
+    audit_conn(
+        conn,
+        &hand.name,
+        Some(hand.id),
+        "card",
+        "edited",
+        &format!("Amended {} card #{} \"{}\" before the owner decided", current.kind, id, new_title),
+        "card",
+        &id.to_string(),
+    )?;
     get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
 }
 
 /* ------------------------------------------------------- handbook, incidents */
 
 pub fn add_rule_conn(conn: &Connection, text: &str, source: &str) -> Result<Rule, String> {
+    add_rule_as_conn(conn, text, source, None)
+}
+
+/// Add a rule. A rule a hand proposed is on the audit trail as proposed and
+/// accepted; an owner rule is one accepted row.
+pub fn add_rule_as_conn(conn: &Connection, text: &str, source: &str, hand_id: Option<i64>) -> Result<Rule, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("Write the rule first.".to_string());
@@ -2103,6 +2796,33 @@ pub fn add_rule_conn(conn: &Connection, text: &str, source: &str) -> Result<Rule
     )
     .map_err(|e| format!("Could not save the rule: {e}"))?;
     let id = conn.last_insert_rowid();
+    if hand_id.is_some() {
+        audit_conn(
+            conn,
+            source,
+            hand_id,
+            "rule",
+            "proposed",
+            &format!("Proposed rule #{}: {}", id, text),
+            "rule",
+            &id.to_string(),
+        )?;
+    }
+    audit_conn(
+        conn,
+        source,
+        hand_id,
+        "rule",
+        "accepted",
+        if hand_id.is_some() {
+            format!("Accepted proposed rule #{} into the handbook: {}", id, text)
+        } else {
+            format!("Accepted rule #{} into the handbook: {}", id, text)
+        }
+        .as_str(),
+        "rule",
+        &id.to_string(),
+    )?;
     Ok(Rule {
         id,
         text: text.to_string(),
@@ -2301,14 +3021,32 @@ pub fn hire_hand(folder: &Path, name: &str, position: &str, model: &str) -> Resu
 
 pub fn add_job(folder: &Path, title: &str, detail: &str, owner_id: i64) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
-        add_job_conn(conn, title, detail, owner_id)?;
+        let actor = owner_actor(conn);
+        add_job_as_conn(conn, title, detail, owner_id, &actor, None)?;
         load_state_conn(conn, folder)
     })
 }
 
 pub fn move_job(folder: &Path, job_id: i64, status: &str) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
-        move_job_conn(conn, job_id, status)?;
+        let actor = owner_actor(conn);
+        move_job_with_detail_as_conn(conn, job_id, status, None, &actor, None)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+/// Undo an Approve or Discard within ten seconds of the decision.
+pub fn undo_approval(folder: &Path, id: i64, actor: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        undo_approval_conn(conn, id, actor)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+/// The owner presses Mark as done once they have done the approved work.
+pub fn mark_approval_done(folder: &Path, id: i64, actor: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        mark_approval_done_conn(conn, id, actor)?;
         load_state_conn(conn, folder)
     })
 }
@@ -2370,7 +3108,8 @@ pub fn save_settings(folder: &Path, input: &SettingsInput) -> Result<CompanyStat
 
 pub fn update_job(folder: &Path, job_id: i64, patch: &JobPatch) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
-        update_job_conn(conn, job_id, patch)?;
+        let actor = owner_actor(conn);
+        update_job_as_conn(conn, job_id, patch, &actor, None)?;
         load_state_conn(conn, folder)
     })
 }
@@ -2384,14 +3123,16 @@ pub fn add_job_comment(folder: &Path, job_id: i64, author: &str, content: &str) 
 
 pub fn archive_job(folder: &Path, job_id: i64, reason: &str) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
-        archive_job_conn(conn, job_id, reason)?;
+        let actor = owner_actor(conn);
+        archive_job_as_conn(conn, job_id, reason, &actor, None)?;
         load_state_conn(conn, folder)
     })
 }
 
 pub fn clear_done(folder: &Path) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
-        clear_done_conn(conn)?;
+        let actor = owner_actor(conn);
+        clear_done_as_conn(conn, &actor, None)?;
         load_state_conn(conn, folder)
     })
 }

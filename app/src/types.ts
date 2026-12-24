@@ -1,7 +1,12 @@
 export type Tone = 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'pink';
 export type FaceState = 'idle' | 'working' | 'thinking' | 'happy' | 'tired';
 export type JobStatus = 'backlog' | 'open' | 'doing' | 'waiting' | 'done';
-export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire' | 'channel';
+export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire' | 'channel' | 'rule' | 'spend';
+
+export interface CardFact {
+  label: string;
+  value: string;
+}
 
 export interface Company {
   name: string;
@@ -154,20 +159,38 @@ export interface Approval {
   title: string;
   recipient: string | null;
   content: string;
+  originalContent: string;
   status: 'pending' | 'approved' | 'discarded';
   createdAt: number;
   decidedAt: number | null;
   decidedBy: string | null;
+  doneAt: number | null;
+  jobId: number | null;
+  jobTitle: string;
+  chatChannel: string;
+  facts: CardFact[];
   hire?: HireDraft | null;
   channel?: ChannelDraft | null;
   hasUpdate: boolean;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: number;
+  actor: string;
+  handId: number | null;
+  kind: 'card' | 'message' | 'job' | 'rule' | 'channel' | string;
+  action: string;
+  summary: string;
+  refKind: 'card' | 'job' | 'chat' | 'rule' | 'channel' | string;
+  refId: string;
 }
 
 export interface LogEntry {
   id: number;
   at: number;
   actor: string;
-  action: 'requested' | 'approved' | 'edited' | 'discarded';
+  action: string;
   approvalId: number | null;
   detail: string;
 }
@@ -223,6 +246,7 @@ export interface CompanyState {
   channels: Channel[];
   archivedJobs: Job[];
   notifications: Notification[];
+  audit: AuditEntry[];
 }
 
 export interface NewCompany {
