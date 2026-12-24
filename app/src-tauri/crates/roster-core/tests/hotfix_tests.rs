@@ -150,7 +150,7 @@ fn system_prompt_states_bot_in_roster_identity_tools_and_act_first_rules() {
     // How to act, without repeated walls of rules.
     assert!(prompt.contains("A job on the board is the green light"));
     assert!(prompt.contains("open -> doing -> done"));
-    assert!(prompt.contains("Read the board first"));
+    assert!(prompt.contains("Read the board or your role records only when the owner's message is about them"));
     assert!(prompt.contains("Never add a job that already exists"));
     assert!(prompt.contains("Never claim an email, message, post or payment was sent or went out"));
     assert!(prompt.contains("Custom roles are allowed"));

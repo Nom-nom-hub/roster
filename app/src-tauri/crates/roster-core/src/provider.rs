@@ -10,8 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::models::TestResult;
 
-/// Hard limit for every model call, including streaming and candidate interviews.
-pub const MODEL_TIMEOUT_DEFAULT_SECS: u64 = 30;
+/// Safety cap for one model request. Each hand turn has its own budget in chat.rs;
+/// this cap only stops a single request that never closes.
+pub const MODEL_TIMEOUT_DEFAULT_SECS: u64 = 120;
 pub const MODEL_TIMEOUT_MESSAGE: &str = "The model did not answer in time.";
 
 /// The timeout for one model call. Tests can lower it with ROSTER_MODEL_TIMEOUT_MS.

@@ -14,7 +14,7 @@ pub const DB_FILE: &str = "roster.db";
 
 /// The schema version this build expects. Older databases are migrated up on
 /// open; newer databases are refused with a plain message so data is not lost.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 pub const STARTER_RULES: [&str; 5] = [
     "Nothing leaves Roster without the owner's approval: no email, customer message, payment or post.",
@@ -22,6 +22,14 @@ pub const STARTER_RULES: [&str; 5] = [
     "Stay inside your tools.",
     "Say when you break a rule. Report it in the incident log only when it has real consequences.",
     "Ask when you are unsure. Never guess a number, a price or a client detail.",
+];
+
+/// The plain-word "How hands talk" section of the handbook.
+pub const HANDS_TALK_RULES: [&str; 4] = [
+    "One owner per topic: the hand whose job it is answers first, and everyone else stays out of the way.",
+    "Pass work by name: say \"@Name, that's yours\" when a task belongs to another hand.",
+    "No roll call: do not answer just to agree or repeat the room; speak only when you add something new.",
+    "Do not repeat what another hand said. One line is enough, and the Chief of Staff wraps up once.",
 ];
 
 /// Replace old hardcoded personal-name wording with neutral owner wording.
@@ -102,6 +110,32 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("Could not prepare the candidates table: {e}"))?;
     crate::machines::ensure_tables(conn)?;
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS owner_asks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hand_id INTEGER NOT NULL,
+            ask_key TEXT NOT NULL,
+            line TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            UNIQUE(hand_id, ask_key)
+        );
+        "#,
+    )
+    .map_err(|e| format!("Could not prepare the owner ask table: {e}"))?;
+    let talk_rules: i64 = conn
+        .query_row("SELECT COUNT(*) FROM rules WHERE source = 'How hands talk'", [], |row| row.get(0))
+        .unwrap_or(0);
+    if talk_rules == 0 {
+        let now = now_ms();
+        for rule in HANDS_TALK_RULES {
+            conn.execute(
+                "INSERT INTO rules(text, source, created_at) VALUES (?1, 'How hands talk', ?2)",
+                params![rule, now],
+            )
+            .map_err(|e| format!("Could not add the How hands talk rules: {e}"))?;
+        }
+    }
     let hand_columns = table_columns(conn, "hands")?;
     if !hand_columns.iter().any(|c| c == "dept") {
         conn.execute("ALTER TABLE hands ADD COLUMN dept TEXT NOT NULL DEFAULT ''", [])
@@ -599,6 +633,14 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             price_in_per_mtok REAL NOT NULL,
             price_out_per_mtok REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS owner_asks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hand_id INTEGER NOT NULL,
+            ask_key TEXT NOT NULL,
+            line TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            UNIQUE(hand_id, ask_key)
+        );
         "#,
     )
     .map_err(|e| format!("Could not create the company tables: {e}"))?;
@@ -683,6 +725,13 @@ pub fn create_company_with_owner(
             params![rule, now],
         )
         .map_err(|e| format!("Could not save the starter rules: {e}"))?;
+    }
+    for rule in HANDS_TALK_RULES {
+        conn.execute(
+            "INSERT INTO rules(text, source, created_at) VALUES (?1, 'How hands talk', ?2)",
+            params![rule, now],
+        )
+        .map_err(|e| format!("Could not save the How hands talk rules: {e}"))?;
     }
     ensure_default_channels_conn(&conn)?;
     load_state_conn(&conn, folder)
@@ -1125,6 +1174,29 @@ pub fn list_audit(conn: &Connection) -> Result<Vec<AuditEntry>, String> {
         .map_err(|e| format!("Could not read the audit trail: {e}"))?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| format!("Could not read the audit trail: {e}"))
+}
+
+/// Remember that a hand already told the owner about this ask, so it does not nag.
+pub fn record_owner_ask_conn(conn: &Connection, hand_id: i64, ask_key: &str, line: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO owner_asks(hand_id, ask_key, line, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(hand_id, ask_key) DO UPDATE SET line = excluded.line",
+        params![hand_id, ask_key, line, now_ms()],
+    )
+    .map_err(|e| format!("Could not save the owner ask: {e}"))?;
+    Ok(())
+}
+
+/// The asks a hand already made to the owner: (ask_key, line), newest last.
+pub fn list_owner_asks_conn(conn: &Connection, hand_id: i64) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT ask_key, line FROM owner_asks WHERE hand_id = ?1 ORDER BY id")
+        .map_err(|e| format!("Could not read the owner asks: {e}"))?;
+    let rows = stmt
+        .query_map(params![hand_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| format!("Could not read the owner asks: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the owner asks: {e}"))
 }
 
 pub fn list_rules(conn: &Connection) -> Result<Vec<Rule>, String> {

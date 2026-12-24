@@ -174,7 +174,7 @@ fn prompt_forbids_salary_and_human_recruiting_words_and_teaches_team_talk() {
     // Team talk in # general.
     assert!(prompt.contains("Name a teammate with @Name when you want them to answer or own something"));
     assert!(prompt.contains("answer when you are named"));
-    assert!(prompt.contains("Keep team talk to one or two sentences"));
+    assert!(prompt.contains("cap at 1 to 3 sentences"));
     // Hiring through the team and the chief.
     assert!(prompt.contains("endorse_hire"));
     assert!(prompt.contains("Chief of Staff agreed"));

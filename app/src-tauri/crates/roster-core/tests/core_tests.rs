@@ -37,8 +37,9 @@ fn company_creation_makes_folder_database_and_metadata() {
     assert!(state.company.created_at > 0);
     assert!(state.hands.is_empty());
     assert!(state.jobs.is_empty());
-    assert_eq!(state.rules.len(), STARTER_RULES.len());
-    assert!(state.rules.iter().all(|r| r.source == "Starter"));
+    assert_eq!(state.rules.len(), STARTER_RULES.len() + HANDS_TALK_RULES.len());
+    assert!(state.rules.iter().all(|r| r.source == "Starter" || r.source == "How hands talk"));
+    assert_eq!(state.rules.iter().filter(|r| r.source == "How hands talk").count(), HANDS_TALK_RULES.len());
     assert_eq!(state.settings.spend_cap_usd, 5.0);
     assert_eq!(state.settings.base_url, "https://api.openai.com/v1");
 

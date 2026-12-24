@@ -277,6 +277,16 @@
   flex-direction: column;
   gap: 6px;
 }
+.rule-section {
+  padding: 10px 2px 2px;
+  color: var(--ink-2);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.rule-section:first-child {
+  padding-top: 0;
+}
 .rule-row {
   display: flex;
   align-items: flex-start;

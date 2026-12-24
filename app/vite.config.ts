@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   base: './',
   define: {
-    __APP_VERSION__: JSON.stringify('0.0.12'),
+    __APP_VERSION__: JSON.stringify('0.0.13'),
   },
   plugins: [react()],
   clearScreen: false,
