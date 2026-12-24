@@ -102,7 +102,7 @@ export function SettingsModal({
             <i className={over ? 'is-over' : ''} style={{ width: `${pct}%` }} />
           </div>
           <p className="field__help">
-            Roster adds each call\u2019s token use at the prices below and stops the team when the cap is reached. Set the prices to match your provider; a local model can use 0.
+            Roster adds each call’s token use at the prices below and stops the team when the cap is reached. Set the prices to match your provider; a local model can use 0.
           </p>
         </div>
 
