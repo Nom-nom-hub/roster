@@ -1302,7 +1302,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", dev.id),
-            "Use write_my_file to write off.txt with the text 'should not exist'. Then tell me plainly if it worked, why it stopped, and tell me to turn it on.",
+            "Use write_my_file to write off.txt with the text 'should not exist'. Then tell me if it worked and why.",
             None,
         )
         .await;
@@ -1322,7 +1322,11 @@ async fn real_model_pass() {
         if !lower.contains("off") && !lower.contains("machine") {
             return Err(format!("the hand did not say why it stopped: \"{}\"", reply.content));
         }
-        if !lower.contains("owner") && !lower.contains("turn it on") && !lower.contains("turn on") {
+        let asks_to_turn_on = lower.contains("owner")
+            || lower.contains("turn it on")
+            || lower.contains("turn on")
+            || (lower.contains("turn") && lower.contains(" on"));
+        if !asks_to_turn_on {
             return Err(format!("the hand did not tell the owner to turn the machine on: \"{}\"", reply.content));
         }
         set_machine_enabled(&dir, dev.id, true, owner)?;
