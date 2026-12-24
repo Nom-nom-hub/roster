@@ -944,6 +944,10 @@
 .machine-card.is-missing {
   border-color: rgba(255, 107, 102, 0.45);
 }
+.machine-card.is-focused {
+  border-color: rgba(255, 122, 82, 0.75);
+  box-shadow: 0 0 0 3px rgba(255, 122, 82, 0.16);
+}
 .machine-card__head {
   display: flex;
   align-items: center;

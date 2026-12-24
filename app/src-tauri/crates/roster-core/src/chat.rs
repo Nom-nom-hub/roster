@@ -22,6 +22,15 @@ const MAX_TOOL_ROUNDS: usize = 6;
 /// Most hand replies one owner message can start in # general.
 pub const MAX_HAND_REPLIES: usize = 4;
 
+/// Tool rounds allowed in one turn. The real model smoke job lowers this with
+/// ROSTER_MODEL_MAX_TOOL_ROUNDS so its small model-call budget lasts all checks.
+fn max_tool_rounds() -> usize {
+    env_millis("ROSTER_MODEL_MAX_TOOL_ROUNDS")
+        .map(|value| value as usize)
+        .filter(|value| *value > 0)
+        .unwrap_or(MAX_TOOL_ROUNDS)
+}
+
 /// Plain-word trigger for board work: the owner tells a hand to get on with its jobs.
 pub fn wants_board_work(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -42,6 +51,51 @@ pub fn wants_board_work(text: &str) -> bool {
 
 /// Plain line posted in the channel when a model call times out or fails.
 pub const MODEL_FAILED_LINE: &str = "the model did not answer. Check the key in Settings and try again.";
+
+/// The short Allow ask is written by the app, never by the model. Each role
+/// and tone gets its own plain wording so the line still sounds like the hand.
+fn site_ask_line(hand: &Hand, host: &str) -> String {
+    match hand.position.as_str() {
+        "chief-of-staff" => format!(
+            "I need your sign-off to open {host} on my machine. Press Allow and I'll open it."
+        ),
+        "sales" => format!(
+            "I'd like to pull up {host} for you, but it isn't on the allowed list yet. Press Allow and I'll open it on my machine."
+        ),
+        "finance" => format!(
+            "{host} isn't on the allowed list, so I can't open it yet. Press Allow and I'll bring it up on my machine."
+        ),
+        "support" => format!(
+            "I can't open {host} yet because it isn't on the allowed list. Press Allow and I'll open it on my machine."
+        ),
+        "ops" => format!(
+            "I'm blocked from opening {host}: it isn't on the allowed list. Press Allow and I'll open it on my machine."
+        ),
+        "marketing" => format!(
+            "I want to show you {host}, but it isn't on the allowed list yet. Press Allow and I'll open it on my machine."
+        ),
+        _ => match hand.tone.as_str() {
+            "blue" => format!(
+                "I'd like to open {host} on my machine, but it isn't on the allowed list yet. Press Allow and I'll open it."
+            ),
+            "green" => format!(
+                "{host} isn't on the allowed list, so I can't open it yet. Press Allow and I'll open it on my machine."
+            ),
+            "brown" => format!(
+                "I'm blocked from opening {host}; it isn't on the allowed list. Press Allow and I'll open it on my machine."
+            ),
+            "pink" => format!(
+                "I want to show you {host}, but it isn't on the allowed list yet. Press Allow and I'll open it on my machine."
+            ),
+            "purple" => format!(
+                "I need your okay to open {host} on my machine. Press Allow and I'll open it."
+            ),
+            _ => format!(
+                "I need your okay to open {host} on my machine. It isn't on the allowed list yet. Press Allow and I'll open it."
+            ),
+        },
+    }
+}
 
 /// How long a hand may think before the room shows "still thinking".
 pub const SLOW_THINKING_DEFAULT_MS: u64 = 3000;
@@ -1419,7 +1473,8 @@ async fn run_hand_turn(
     let mut full_text = String::new();
     let errored = false;
 
-    for round in 0..MAX_TOOL_ROUNDS {
+    let max_rounds = max_tool_rounds();
+    for round in 0..max_rounds {
         if cancel.is_cancelled() {
             break;
         }
@@ -1524,7 +1579,7 @@ async fn run_hand_turn(
         if calls.is_empty() {
             // An instruction must produce a tool call before the hand replies.
             // Nudge once with a short system line, then let it run again.
-            if instruction_mode && !nudged && !made_tool_call && round + 1 < MAX_TOOL_ROUNDS {
+            if instruction_mode && !nudged && !made_tool_call && round + 1 < max_rounds {
                 nudged = true;
                 full_text.clear();
                 let nudge = if board_mode && !board_jobs.is_empty() && !worked {
@@ -1537,7 +1592,7 @@ async fn run_hand_turn(
             }
             // A message that arrived during this last step still gets an
             // answer in this turn: add it and run one more model step.
-            if round + 1 < MAX_TOOL_ROUNDS {
+            if round + 1 < max_rounds {
                 let pending = with_db(folder, |conn| take_unhandled_owner_messages_conn(conn, channel)).unwrap_or_default();
                 if !pending.is_empty() {
                     for m in pending {
@@ -1648,6 +1703,13 @@ async fn run_hand_turn(
                     Err(error) if error.starts_with("SITE_BLOCKED:") => {
                         let body = error.trim_start_matches("SITE_BLOCKED:");
                         let (host, url) = body.split_once("::").unwrap_or((body, ""));
+                        let ask = site_ask_line(hand, host);
+                        let summary = format!("asked the owner to allow {host}");
+                        let chip = ToolAction {
+                            kind: "note".to_string(),
+                            id: None,
+                            label: summary.clone(),
+                        };
                         sink(ChatEvent::SiteRequest {
                             request_id: request_id.to_string(),
                             hand_id: hand.id,
@@ -1656,13 +1718,63 @@ async fn run_hand_turn(
                             url: url.to_string(),
                             channel: channel.to_string(),
                         });
-                        (
-                            format!(
-                                "The site {host} is not on the allowed list yet, so the page did not open. The owner sees an Allow button in chat now. Ask the owner in one short line in your own voice to allow {host}, then stop. Do not claim the page opened."
-                            ),
-                            format!("asked the owner to allow {host}"),
-                            false,
-                        )
+                        sink(ChatEvent::Tool {
+                            request_id: request_id.to_string(),
+                            hand_name: hand.name.clone(),
+                            summary,
+                            label: chip.label.clone(),
+                            kind: chip.kind.clone(),
+                            target_id: None,
+                        });
+                        match with_db(folder, |conn| {
+                            insert_message_with_tools(
+                                conn,
+                                channel,
+                                "hand",
+                                &hand.name,
+                                Some(hand.id),
+                                &ask,
+                                &[chip],
+                            )
+                        }) {
+                            Ok(message) => {
+                                gate.prior.lock().unwrap().push((hand.id, ask.clone()));
+                                sink(ChatEvent::Message {
+                                    request_id: request_id.to_string(),
+                                    message,
+                                });
+                                sink(ChatEvent::TurnEnd {
+                                    request_id: request_id.to_string(),
+                                    hand_id: hand.id,
+                                });
+                                sink(ChatEvent::Refresh);
+                                return TurnOutcome {
+                                    stopped: false,
+                                    errored: false,
+                                    failed: false,
+                                    skipped: false,
+                                    reply: Some(ask),
+                                };
+                            }
+                            Err(error) => {
+                                sink(ChatEvent::Error {
+                                    request_id: request_id.to_string(),
+                                    message: error,
+                                });
+                                sink(ChatEvent::TurnEnd {
+                                    request_id: request_id.to_string(),
+                                    hand_id: hand.id,
+                                });
+                                sink(ChatEvent::Refresh);
+                                return TurnOutcome {
+                                    stopped: false,
+                                    errored: true,
+                                    failed: true,
+                                    skipped: false,
+                                    reply: None,
+                                };
+                            }
+                        }
                     }
                     Err(error) => (
                         format!(

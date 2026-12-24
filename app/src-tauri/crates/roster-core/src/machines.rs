@@ -226,6 +226,7 @@ fn view_for(conn: &Connection, folder: &Path, hand: &crate::models::Hand) -> Res
             browser_state: "No machine yet".to_string(),
             error: None,
             file_list: Vec::new(),
+            latest_screenshot: None,
         });
     };
     let dir = hand_dir(folder, &row.folder);
@@ -242,6 +243,7 @@ fn view_for(conn: &Connection, folder: &Path, hand: &crate::models::Hand) -> Res
         browser_state: if row.enabled { "Idle".to_string() } else { "Off".to_string() },
         error: None,
         file_list: Vec::new(),
+        latest_screenshot: None,
     };
     if dir.is_dir() {
         match folder_metrics(&dir) {
@@ -255,6 +257,7 @@ fn view_for(conn: &Connection, folder: &Path, hand: &crate::models::Hand) -> Res
                     list.truncate(80);
                     view.file_list = list;
                 }
+                view.latest_screenshot = latest_screenshot_path(&dir);
             }
             Err(error) => {
                 view.error = Some(error);
@@ -272,6 +275,30 @@ fn view_for(conn: &Connection, folder: &Path, hand: &crate::models::Hand) -> Res
         }
     }
     Ok(view)
+}
+
+/// Newest file in the hand's screenshots folder, relative to the machine root.
+fn latest_screenshot_path(dir: &Path) -> Option<String> {
+    let shots = dir.join("screenshots");
+    let entries = fs::read_dir(&shots).ok()?;
+    let mut best: Option<(SystemTime, String)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+        let name = entry.file_name().to_string_lossy().to_string();
+        let rel = format!("screenshots/{name}");
+        let better = match &best {
+            None => true,
+            Some((best_time, best_rel)) => modified > *best_time || (modified == *best_time && rel > *best_rel),
+        };
+        if better {
+            best = Some((modified, rel));
+        }
+    }
+    best.map(|(_, rel)| rel)
 }
 
 pub fn list_machine_views(conn: &Connection, folder: &Path) -> Result<Vec<MachineView>, String> {
