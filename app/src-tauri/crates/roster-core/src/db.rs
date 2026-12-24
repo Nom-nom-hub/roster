@@ -105,7 +105,8 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
             proposed_by TEXT NOT NULL DEFAULT '',
             proposed_name TEXT NOT NULL DEFAULT '',
             proposed_why TEXT NOT NULL DEFAULT '',
-            role_json TEXT NOT NULL DEFAULT ''
+            role_json TEXT NOT NULL DEFAULT '',
+            cost_per_day REAL NOT NULL DEFAULT 0
         );
         "#,
     )
@@ -158,6 +159,7 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         ("proposed_name", "ALTER TABLE candidates ADD COLUMN proposed_name TEXT NOT NULL DEFAULT ''"),
         ("proposed_why", "ALTER TABLE candidates ADD COLUMN proposed_why TEXT NOT NULL DEFAULT ''"),
         ("role_json", "ALTER TABLE candidates ADD COLUMN role_json TEXT NOT NULL DEFAULT ''"),
+        ("cost_per_day", "ALTER TABLE candidates ADD COLUMN cost_per_day REAL NOT NULL DEFAULT 0"),
     ] {
         if !candidate_columns.iter().any(|c| c == name) {
             conn.execute(ddl, [])
@@ -598,7 +600,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             proposed_by TEXT NOT NULL DEFAULT '',
             proposed_name TEXT NOT NULL DEFAULT '',
             proposed_why TEXT NOT NULL DEFAULT '',
-            role_json TEXT NOT NULL DEFAULT ''
+            role_json TEXT NOT NULL DEFAULT '',
+            cost_per_day REAL NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS approval_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

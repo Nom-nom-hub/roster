@@ -182,6 +182,30 @@ pub struct RunStep {
     pub screenshot: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DryRunStep {
+    pub index: i64,
+    pub title: String,
+    pub kind: String,
+    pub action: String,
+    pub ready: bool,
+    pub note: String,
+}
+
+/// The result of a playbook dry run: each step checked with no browser opened
+/// and nothing changed on disk, in the board or in the audit trail.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DryRunReport {
+    pub playbook_id: i64,
+    pub playbook_name: String,
+    pub hand_name: String,
+    pub ok: bool,
+    pub summary: String,
+    pub steps: Vec<DryRunStep>,
+}
+
 /// One real playbook run. Steps and the result are stored, so the run stays
 /// readable after a restart.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -433,6 +457,9 @@ pub struct HireDraft {
     pub tools: Vec<String>,
     #[serde(default)]
     pub signoff: Vec<String>,
+    /// What this hand costs to run per day, in dollars. Zero when not set.
+    #[serde(default)]
+    pub cost_per_day: f64,
 }
 
 /// A candidate bot opened by a hand. It is not on the roster until a hire
@@ -468,6 +495,9 @@ pub struct Candidate {
     pub tools: Vec<String>,
     #[serde(default)]
     pub signoff: Vec<String>,
+    /// What the opening costs per day, in dollars. Zero when not set.
+    #[serde(default)]
+    pub cost_per_day: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

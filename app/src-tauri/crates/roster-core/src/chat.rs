@@ -18,7 +18,7 @@ use crate::tools::{dispatch_tool_at, summarize_tool};
 
 pub type EventSink = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 
-const MAX_TOOL_ROUNDS: usize = 6;
+const MAX_TOOL_ROUNDS: usize = 20;
 /// Most hand replies one owner message can start in # general.
 pub const MAX_HAND_REPLIES: usize = 4;
 
@@ -500,6 +500,49 @@ pub fn pick_responders_with(hands: &[Hand], channel: &str, text: &str, recipient
     vec![hands[0].clone()]
 }
 
+fn resolved_written_path(folder: &Path, hand: &Hand, args: &Value) -> Option<String> {
+    let rel = args.get("path").and_then(|v| v.as_str())?;
+    with_db(folder, |conn| {
+        let (root, rel_label, _enabled) = crate::machines::machine_root_info(conn, hand.id)?;
+        let path = crate::machine_tools::safe_path(&root, rel).map_err(|e| e.to_string())?;
+        if !path.is_file() {
+            return Err(format!("The file {rel} is not on disk in {rel_label}."));
+        }
+        let real = std::fs::canonicalize(&path).unwrap_or(path);
+        Ok(real.to_string_lossy().to_string())
+    })
+    .ok()
+}
+
+/// Plain line posted when the tool-round budget runs out or a reply comes back
+/// empty. It always says where the hand got to and the real path of any file it
+/// made, so a turn never ends in silence or a raw provider error.
+fn turn_fallback_line(hand: &Hand, summaries: &[String], written_paths: &[String], hit_limit: bool) -> String {
+    let last = summaries
+        .last()
+        .map(|s| s.trim().trim_end_matches('.').to_string())
+        .filter(|s| !s.is_empty());
+    let path_part = if written_paths.is_empty() {
+        String::new()
+    } else {
+        let label = if written_paths.len() == 1 { "File" } else { "Files" };
+        format!(" {label}: {}.", written_paths.join(", "))
+    };
+    if hit_limit {
+        let progress = last
+            .map(|s| format!("I got to: {s}."))
+            .unwrap_or_else(|| "I got to the end of my steps for this turn.".to_string());
+        format!("I reached the step limit for this turn. {progress}{path_part}")
+    } else if !summaries.is_empty() {
+        let progress = last
+            .map(|s| format!("I got to: {s}."))
+            .unwrap_or_else(|| "I took steps on this turn.".to_string());
+        format!("My reply did not come through. {progress}{path_part}")
+    } else {
+        voice_failure_line(hand)
+    }
+}
+
 fn now_date() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -644,7 +687,7 @@ pub fn system_prompt_with_since(
     out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that leaves the app in request_approval.\n");
     out.push_str("- A card shows the owner your exact words, and the owner can edit them before deciding; the edited text is final. Only a real card that the owner approved counts as a decision, never a draft or a chat line.\n");
     out.push_str("- Keep real records in your role tools, never invent one or touch another role's records.\n");
-    out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n");
+    out.push_str("- Reply in plain text; never print tool arguments, JSON or code. After you write or edit a file, say its real full path in chat in one short line. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n");
     out.push_str("- How hands talk: one owner per topic answers first, no roll call, pass work by name, no restating another hand, cap at 1 to 3 sentences. A joke gets a short human reply, never a legal restatement or \"tell me what's wrong and I'll fix it\"; the Chief of Staff wraps up once.\n");
     out.push_str("- Only the Chief of Staff carries what is waiting on the owner; other hands call waiting_on_owner only when asked. Never repeat a pending ask listed under \"You already told the owner\".\n\n");
 
@@ -1413,6 +1456,9 @@ async fn run_hand_turn(
     let mut nudged = false;
     let mut made_tool_call = false;
     let mut tool_actions: Vec<ToolAction> = Vec::new();
+    let mut done_summaries: Vec<String> = Vec::new();
+    let mut written_paths: Vec<String> = Vec::new();
+    let mut hit_round_limit = false;
     let mut failed_tools: HashMap<String, usize> = HashMap::new();
     let since: Vec<String> = with_db(folder, |conn| consume_notifications_conn(conn, hand.id)).unwrap_or_default();
     let cutoff = with_db(folder, |conn| latest_message_id_conn(conn, channel)).unwrap_or(0);
@@ -1788,6 +1834,14 @@ async fn run_hand_turn(
             };
             if ok {
                 made_tool_call = true;
+                done_summaries.push(summary.clone());
+                if matches!(call.function.name.as_str(), "write_my_file" | "edit_my_file") {
+                    if let Some(path) = resolved_written_path(folder, hand, &args) {
+                        if !written_paths.contains(&path) {
+                            written_paths.push(path);
+                        }
+                    }
+                }
             }
             if ok && (call.function.name == "move_job" || call.function.name == "add_job") {
                 worked = true;
@@ -1820,6 +1874,9 @@ async fn run_hand_turn(
             messages.push(WireMessage::tool(call.id.clone(), content));
         }
         sink(ChatEvent::Refresh);
+        if round + 1 == max_rounds {
+            hit_round_limit = true;
+        }
     }
 
     if cancel.is_cancelled() {
@@ -1850,24 +1907,41 @@ async fn run_hand_turn(
         };
     }
 
-    let trimmed = full_text.trim().to_string();
-    if trimmed.is_empty() {
-        sink(ChatEvent::TurnEnd {
-            request_id: request_id.to_string(),
-            hand_id: hand.id,
-        });
-        sink(ChatEvent::Refresh);
-        if group {
-            return TurnOutcome::failure();
+    let mut trimmed = full_text.trim().to_string();
+    let mut force_post = false;
+    if hit_round_limit || trimmed.is_empty() {
+        let line = turn_fallback_line(hand, &done_summaries, &written_paths, hit_round_limit);
+        if trimmed.is_empty() {
+            trimmed = line;
+        } else {
+            trimmed = format!("{}\n{}", trimmed.trim_end(), line);
         }
-        sink(ChatEvent::Error {
-            request_id: request_id.to_string(),
-            message: "The model returned an empty reply. Try again, or check the model name in Settings."
-                .to_string(),
-        });
-        return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
+        force_post = true;
     }
-    let accepted = accept_reply(folder, hand, &trimmed, gate);
+    if !written_paths.is_empty() {
+        let normalized = trimmed.replace('\\', "/");
+        let missing: Vec<String> = written_paths
+            .iter()
+            .filter(|path| !normalized.contains(path.replace('\\', "/").as_str()))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            let label = if missing.len() == 1 { "File" } else { "Files" };
+            trimmed = format!("{}\n{label}: {}", trimmed.trim_end(), missing.join(", "));
+        }
+        // A turn that wrote files always posts, with the real path included.
+        force_post = true;
+    }
+    let mut accepted = if force_post { Some(trimmed.clone()) } else { accept_reply(folder, hand, &trimmed, gate) };
+    if accepted.is_none() && made_tool_call {
+        let line = turn_fallback_line(hand, &done_summaries, &written_paths, hit_round_limit);
+        let with_path = if written_paths.is_empty() {
+            line
+        } else {
+            format!("{line}\nFile: {}", written_paths.join(", "))
+        };
+        accepted = Some(with_path);
+    }
     let Some(final_text) = accepted else {
         sink(ChatEvent::TurnEnd {
             request_id: request_id.to_string(),

@@ -107,7 +107,8 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 json!({
                     "title": { "type": "string", "description": "Short job title, 140 characters or fewer." },
                     "detail": { "type": "string", "description": "Optional detail about what done looks like." },
-                    "owner": { "type": "string", "description": "Optional hand name or role to own the job. Leave empty to own it yourself." }
+                    "owner": { "type": "string", "description": "Optional hand name or role to own the job. Leave empty to own it yourself." },
+                    "due_date": { "type": "string", "description": "Optional due date as YYYY-MM-DD." }
                 }),
                 &["title"],
             ),
@@ -317,6 +318,7 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                     "dept": { "type": "string", "description": "Custom role department, for example Engineering." },
                     "duties": { "type": "array", "items": { "type": "string" }, "description": "A short list of 2 to 4 real duties." },
                     "tone": { "type": "string", "enum": ["brown", "orange", "red", "green", "blue", "purple", "pink"] },
+                    "cost_per_day": { "type": "number", "description": "What this opening costs to run per day, in dollars. Give a real daily cost." },
                     "tools": { "type": "array", "items": { "type": "string" }, "description": "Ignored: every role gets the full current tool set from the build." }
                 }),
                 &["reason"],
@@ -837,7 +839,14 @@ pub fn dispatch_tool_with_driver(
                 Some(reference) => resolve_hand(conn, reference)?,
                 None => hand.clone(),
             };
-            let job = add_job_as_conn(conn, title, detail, owner.id, &hand.name, Some(hand.id))?;
+            let mut job = add_job_as_conn(conn, title, detail, owner.id, &hand.name, Some(hand.id))?;
+            if let Some(due) = arg_str(args, "due_date") {
+                let due = due.trim();
+                if !due.is_empty() {
+                    let patch = JobPatch { due_date: Some(due.to_string()), ..JobPatch::default() };
+                    job = update_job_as_conn(conn, job.id, &patch, &hand.name, Some(hand.id))?;
+                }
+            }
             Ok(format!("Added job #{} \"{}\" to the board with {} as owner.", job.id, job.title, owner.name))
         }
         "assign_job" => {
@@ -1260,10 +1269,16 @@ pub fn dispatch_tool_with_driver(
             let position = arg_str(args, "position").unwrap_or("");
             let reason = arg_str(args, "reason").unwrap_or("");
             let role = role_from_args(args);
-            let candidate = crate::hire::open_candidate_with_role_conn(conn, position, reason, role.as_ref())?;
+            let cost_per_day = args.get("cost_per_day").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let candidate = crate::hire::open_candidate_with_role_and_cost_conn(conn, position, reason, role.as_ref(), cost_per_day)?;
+            let cost_line = if candidate.cost_per_day > 0.0 {
+                format!(" Cost per day: ${:.2}.", candidate.cost_per_day)
+            } else {
+                String::new()
+            };
             Ok(format!(
-                "Candidate #{} opened for {} ({}). It is not hired yet and has no channel. Profile: {} Ask it two real questions with ask_candidate, then bring the owner the pick with propose_hire.",
-                candidate.id, candidate.title, candidate.position, candidate.profile
+                "Candidate #{} opened for {} ({}). Opening posted.{} It is not hired yet and has no channel. Profile: {} Ask it two real questions with ask_candidate, then bring the owner the pick with propose_hire.",
+                candidate.id, candidate.title, candidate.position, cost_line, candidate.profile
             ))
         }
         "ask_candidate" => Err("ask_candidate runs through the chat loop. Send the candidate id and question.".to_string()),

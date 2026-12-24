@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import type { CompanyState, Job, Playbook, PlaybookRun, PlaybookStep, StepKind } from '../types';
+import type { CompanyState, DryRunReport, Job, Playbook, PlaybookRun, PlaybookStep, StepKind } from '../types';
 import { api } from '../lib/api';
 import { formatWhen } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
@@ -81,6 +81,7 @@ export function Workspace({
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [runJobId, setRunJobId] = useState<number | ''>('');
+  const [dryReport, setDryReport] = useState<DryRunReport | null>(null);
   const [shot, setShot] = useState<{ runId: number; index: number; data: string } | null>(null);
   const [shotError, setShotError] = useState<string | null>(null);
   const [shotLoading, setShotLoading] = useState<string | null>(null);
@@ -194,6 +195,20 @@ export function Workspace({
       onState(next);
       if (editingId === playbook.id) setEditingId(null);
       notify('info', `Playbook "${playbook.name}" deleted`);
+    } catch (err) {
+      notify('error', String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dryRunNow = async (playbookId: number, jobId?: number | null) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const report = await api.dryRunPlaybook(playbookId, jobId ?? null);
+      setDryReport(report);
+      notify(report.ok ? 'ok' : 'info', report.summary);
     } catch (err) {
       notify('error', String(err));
     } finally {
@@ -509,6 +524,9 @@ export function Workspace({
                         <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void runNow(pb.id, runJobId === '' ? handJobs[0]?.id ?? null : Number(runJobId))}>
                           <Icon name="spark" size={12} /> Run
                         </button>
+                        <button type="button" className="btn btn--light btn--small" disabled={busy} onClick={() => void dryRunNow(pb.id, runJobId === '' ? handJobs[0]?.id ?? null : Number(runJobId))}>
+                          Dry run
+                        </button>
                         <button type="button" className="btn btn--light btn--small" disabled={busy} onClick={() => startEdit(pb)}>Edit</button>
                         <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={() => void removePlaybook(pb)} aria-label={`Delete playbook ${pb.name}`}>
                           <Icon name="trash" size={12} />
@@ -534,6 +552,16 @@ export function Workspace({
                     ) : null}
                     {lastRun && lastRun.status !== 'done' && lastRun.result ? (
                       <p className={`ws-playbook__last ${lastRun.status === 'failed' || lastRun.status === 'refused' ? 'is-bad' : ''}`}>{lastRun.result}</p>
+                    ) : null}
+                    {dryReport && dryReport.playbookId === pb.id ? (
+                      <div className={`ws-dry-run ${dryReport.ok ? 'is-ok' : 'is-blocked'}`}>
+                        <p>{dryReport.summary}</p>
+                        <ol>
+                          {dryReport.steps.map((s) => (
+                            <li key={s.index} className={s.ready ? '' : 'is-bad'}>{s.title}: {s.note}</li>
+                          ))}
+                        </ol>
+                      </div>
                     ) : null}
                   </li>
                 );
