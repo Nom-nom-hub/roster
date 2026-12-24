@@ -2,6 +2,7 @@ pub mod chat;
 pub mod db;
 pub mod hire;
 pub mod models;
+pub mod playbooks;
 pub mod positions;
 pub mod provider;
 pub mod records;

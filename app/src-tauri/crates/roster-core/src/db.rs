@@ -14,7 +14,7 @@ pub const DB_FILE: &str = "roster.db";
 
 /// The schema version this build expects. Older databases are migrated up on
 /// open; newer databases are refused with a plain message so data is not lost.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 pub const STARTER_RULES: [&str; 5] = [
     "Nothing leaves Roster without the owner's approval: no email, customer message, payment or post.",
@@ -197,6 +197,7 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         ("pre_decision_audit_id", "ALTER TABLE approvals ADD COLUMN pre_decision_audit_id INTEGER NOT NULL DEFAULT 0"),
         ("decision_audit_to", "ALTER TABLE approvals ADD COLUMN decision_audit_to INTEGER NOT NULL DEFAULT 0"),
         ("result_ref", "ALTER TABLE approvals ADD COLUMN result_ref TEXT NOT NULL DEFAULT ''"),
+        ("playbook_run_id", "ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER"),
     ] {
         if !approval_columns.iter().any(|c| c == name) {
             conn.execute(ddl, [])
@@ -596,6 +597,7 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("Could not create the company tables: {e}"))?;
     crate::records::ensure_tables(conn)?;
+    crate::playbooks::ensure_tables(conn)?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(|e| format!("Could not set the database schema version: {e}"))?;
     Ok(())
@@ -864,6 +866,7 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         waiting_on: row.get(14)?,
         has_update: false,
         comments: Vec::new(),
+        schedule: None,
     })
 }
 
@@ -990,11 +993,12 @@ fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
         chat_channel: row.get(15)?,
         facts,
         has_update: false,
+        playbook_run_id: row.get(19)?,
     })
 }
 
 const APPROVAL_COLS: &str =
-    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by, hire_json, channel_json, job_id, job_title, chat_channel, facts_json, original_content, done_at";
+    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by, hire_json, channel_json, job_id, job_title, chat_channel, facts_json, original_content, done_at, playbook_run_id";
 
 pub fn list_approvals(conn: &Connection) -> Result<Vec<Approval>, String> {
     let mut stmt = conn
@@ -1177,7 +1181,15 @@ pub fn load_settings(conn: &Connection) -> Result<Settings, String> {
 }
 
 pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState, String> {
+    // Older company files may not have the playbook tables yet. Make sure they
+    // exist before reading, so a load never fails on a missing table.
+    crate::playbooks::ensure_tables(conn)?;
     let created_at = get_meta(conn, "created_at")?.parse::<i64>().unwrap_or(0);
+    let mut jobs = list_jobs(conn)?;
+    let schedules = crate::playbooks::schedules_by_job(conn)?;
+    for job in &mut jobs {
+        job.schedule = schedules.get(&job.id).cloned();
+    }
     Ok(CompanyState {
         company: Company {
             name: get_meta(conn, "name")?,
@@ -1189,7 +1201,7 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
         },
         hands: list_hands(conn)?,
         messages: list_messages(conn)?,
-        jobs: list_jobs(conn)?,
+        jobs,
         approvals: list_approvals(conn)?,
         log: list_log(conn)?,
         rules: list_rules(conn)?,
@@ -1203,6 +1215,9 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
         support: crate::records::list_support_records(conn)?,
         finance: crate::records::list_finance_records(conn)?,
         ops: crate::records::list_ops_records(conn)?,
+        playbooks: crate::playbooks::list_playbooks(conn)?,
+        playbook_runs: crate::playbooks::list_runs(conn)?,
+        allowed_sites: crate::playbooks::list_allowed_sites(conn)?,
     })
 }
 

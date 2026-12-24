@@ -1,10 +1,15 @@
 [package]
 name = "roster-app"
 description = "Roster: run a small company of AI hands from one desktop window."
-version = "0.0.9"
+version = "0.0.10"
 edition = "2021"
 rust-version = "1.80"
 publish = false
+
+[features]
+# Turn on the real embedded web view for a hand's workspace. Off by default:
+# browser steps fail honestly until it is switched on.
+embedded-webview = []
 
 [workspace]
 members = ["crates/roster-core"]

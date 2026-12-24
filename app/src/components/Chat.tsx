@@ -56,6 +56,7 @@ export function Chat({
   notify,
   onOpenBoard,
   onOpenApproval,
+  onOpenWorkspace,
   onOpenHire,
   onOpenSettings,
   onDismissError,
@@ -71,6 +72,7 @@ export function Chat({
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
   onOpenBoard: (jobId?: number) => void;
   onOpenApproval: (approvalId: number) => void;
+  onOpenWorkspace: (handId: number) => void;
   onOpenHire: () => void;
   onOpenSettings: () => void;
   onDismissError: (id: string) => void;
@@ -293,6 +295,16 @@ export function Chat({
               <i className="chat-progress__dot" aria-hidden="true" />
               {currentHandName ? `${firstName(currentHandName)} is answering…` : 'A hand is answering…'}
             </span>
+          ) : null}
+          {hand ? (
+            <button
+              type="button"
+              className="btn btn--light btn--small"
+              onClick={() => onOpenWorkspace(hand.id)}
+              title={`Open ${hand.name}'s workspace`}
+            >
+              <Icon name="eye" size={12} /> Workspace
+            </button>
           ) : null}
           {!isHandDm ? (
             <button

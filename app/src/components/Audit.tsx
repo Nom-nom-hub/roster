@@ -11,6 +11,7 @@ const KIND_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'rule', label: 'Rules' },
   { id: 'channel', label: 'Channels' },
   { id: 'record', label: 'Records' },
+  { id: 'playbook', label: 'Playbooks' },
 ];
 
 const RECORD_REF_LABEL: Record<string, string> = {
@@ -42,6 +43,10 @@ function refLabel(entry: AuditEntry): string {
       return `Rule #${entry.refId}`;
     case 'channel':
       return `Channel #${entry.refId}`;
+    case 'hand':
+      return `Workspace #${entry.refId}`;
+    case 'settings':
+      return 'Allowed sites';
     default: {
       if (isRecordRefKind(entry.refKind)) {
         const label = RECORD_REF_LABEL[entry.refKind];
@@ -83,7 +88,7 @@ export function Audit({ state, onOpenRef, onOpenChat }: { state: CompanyState; o
         <div>
           <h1>Audit</h1>
           <p className="audit-sub">
-            Read only. Every card, hand message, job, rule, channel and record action, newest first. Pick a row to open the item.
+            Read only. Every card, hand message, job, rule, channel, record and playbook action, newest first. Pick a row to open the item.
           </p>
         </div>
         <div className="audit-filters" role="search" aria-label="Filter the audit trail">
@@ -201,6 +206,8 @@ function kindLabel(kind: string): string {
       return 'Channel';
     case 'record':
       return 'Record';
+    case 'playbook':
+      return 'Playbook';
     default:
       return kind;
   }

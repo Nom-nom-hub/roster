@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { JOB_COLUMNS, MOVE_COLUMNS, formatShortDay, formatTime, formatWhen } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
 import { Modal } from './Modal';
+import { JobScheduleEditor } from './JobScheduleEditor';
 
 function todayLocal(): string {
   const now = new Date();
@@ -609,6 +610,8 @@ export function Board({
               </div>
             </div>
           </form>
+
+          <JobScheduleEditor state={state} job={detailJob} onState={onState} notify={notify} />
 
           <div className="job-comments">
             <div className="job-comments__head">

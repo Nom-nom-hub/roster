@@ -78,6 +78,7 @@ export const JOB_COLUMNS: Array<{ id: 'backlog' | 'open' | 'doing' | 'waiting' |
 export const MOVE_COLUMNS = JOB_COLUMNS.filter((col) => col.id !== 'waiting');
 
 export const KIND_LABEL: Record<string, string> = {
+  playbook: 'Playbook',
   email: 'Email',
   message: 'Message',
   payment: 'Payment',

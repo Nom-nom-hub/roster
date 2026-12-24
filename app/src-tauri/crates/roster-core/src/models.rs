@@ -125,6 +125,120 @@ pub struct Notification {
 
 pub const JOB_STATUSES: [&str; 5] = ["backlog", "open", "doing", "waiting", "done"];
 
+/// One plain-word step in a playbook. The hand runs it against its browser
+/// surface; `write_record` writes a real note on the linked job.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookStep {
+    #[serde(default)]
+    pub id: String,
+    pub title: String,
+    /// open_site, fill_field, click_button, read_number or write_record.
+    pub kind: String,
+    /// URL for open_site, field label for fill_field, button label for
+    /// click_button, what to read for read_number, record text for write_record.
+    #[serde(default)]
+    pub target: String,
+    /// Text typed by fill_field.
+    #[serde(default)]
+    pub value: String,
+    /// Pause the run and ask the owner before this step runs.
+    #[serde(default)]
+    pub ask_first: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Playbook {
+    pub id: i64,
+    pub hand_id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub steps: Vec<PlaybookStep>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStep {
+    pub index: i64,
+    pub title: String,
+    pub kind: String,
+    /// pending, done, failed, paused or refused.
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// One real playbook run. Steps and the result are stored, so the run stays
+/// readable after a restart.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookRun {
+    pub id: i64,
+    pub playbook_id: i64,
+    pub hand_id: i64,
+    pub job_id: Option<i64>,
+    pub playbook_name: String,
+    /// running, paused, done, failed or refused.
+    pub status: String,
+    pub current_step: i64,
+    pub total_steps: i64,
+    #[serde(default)]
+    pub current_url: String,
+    #[serde(default)]
+    pub result: String,
+    #[serde(default)]
+    pub failed_step: String,
+    #[serde(default)]
+    pub needs_allow_host: Option<String>,
+    #[serde(default)]
+    pub late: bool,
+    /// manual, schedule or catchup.
+    pub trigger: String,
+    #[serde(default)]
+    pub approval_id: Option<i64>,
+    pub started_at: i64,
+    #[serde(default)]
+    pub finished_at: Option<i64>,
+    #[serde(default)]
+    pub steps: Vec<RunStep>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AllowedSite {
+    pub host: String,
+    pub added_at: i64,
+}
+
+/// A repeating playbook on one job. Times are stored as epoch milliseconds in
+/// UTC; the local time and time zone offset come from the window.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct JobSchedule {
+    pub job_id: i64,
+    pub playbook_id: i64,
+    pub playbook_name: String,
+    /// hours or daily.
+    pub kind: String,
+    pub every_hours: i64,
+    /// Local HH:MM for a daily schedule.
+    pub at_time: String,
+    pub tz_offset_min: i64,
+    pub next_run_at: i64,
+    pub last_run_at: Option<i64>,
+    #[serde(default)]
+    pub last_status: String,
+    #[serde(default)]
+    pub last_result: String,
+    #[serde(default)]
+    pub last_step: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
@@ -156,6 +270,9 @@ pub struct Job {
     pub has_update: bool,
     #[serde(default)]
     pub comments: Vec<JobComment>,
+    /// A repeating playbook run for this job, when one is set.
+    #[serde(default)]
+    pub schedule: Option<JobSchedule>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -185,7 +302,7 @@ pub struct JobPatch {
     pub due_date: Option<String>,
 }
 
-pub const APPROVAL_KINDS: [&str; 9] = ["email", "message", "payment", "post", "other", "hire", "channel", "rule", "spend"];
+pub const APPROVAL_KINDS: [&str; 10] = ["email", "message", "payment", "post", "other", "hire", "channel", "rule", "spend", "playbook"];
 
 /// One fact an approval card relies on: a name, a number, a price, a client
 /// detail. A fact the hand does not have is refused before a card is raised.
@@ -238,6 +355,9 @@ pub struct Approval {
     /// True while an unread hand notification points at this card.
     #[serde(default)]
     pub has_update: bool,
+    /// The paused playbook run this card belongs to, when it is a playbook card.
+    #[serde(default)]
+    pub playbook_run_id: Option<i64>,
 }
 
 /// One row on the read-only Audit page: who did what, when, and the item it
@@ -432,6 +552,12 @@ pub struct CompanyState {
     pub finance: FinanceRecords,
     #[serde(default)]
     pub ops: OpsRecords,
+    #[serde(default)]
+    pub playbooks: Vec<Playbook>,
+    #[serde(default)]
+    pub playbook_runs: Vec<PlaybookRun>,
+    #[serde(default)]
+    pub allowed_sites: Vec<AllowedSite>,
 }
 
 /* ----------------------------------------------------- role work records */

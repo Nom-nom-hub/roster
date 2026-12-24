@@ -78,6 +78,18 @@ The Rust tests cover company creation, hiring hands, board moves, the approval g
 - **Spend**: each call adds estimated token use at the prices in Settings. The team stops when the cap is reached.
 - **Accessibility**: keyboard-first controls, visible focus rings, ARIA labels, `prefers-reduced-motion` respected.
 
+## Hand workspace, playbooks and schedules
+
+Each hand has a **Workspace** tab (the Workspace view in the rail, or the Workspace button in a hand's chat header).
+
+- **Machine frame**: a narrow browser frame with a URL bar shows the page a hand really opened, its current task, its last steps and its jobs. The embedded web view is behind the Cargo feature `embedded-webview` (off by default). With the feature off, the frame shows a clear "Waiting for a page" state and browser steps fail with a plain message; no page is ever faked. Turn the feature on with `cargo build --features embedded-webview` (the UI switches to a real iframe surface when the build reports `webviewEnabled`).
+- **Playbooks**: a named list of plain-word steps: open a site, fill a field, click a button, read a number, write a record. Steps can be reordered, renamed and deleted. A hand runs a playbook step by step; a failing step stops the run and names the step. A run never claims a step worked unless it did. `write_record` adds a real comment on the linked job.
+- **Ask first**: a step marked "Ask first" pauses the run and raises a real approval card with the exact page and the exact action. Nothing continues until you approve; on approve the run continues from that step. Discard stops the run.
+- **Schedules**: a job can have a schedule (every N hours or once a day at a local time). The job detail shows the next run and the last result. If Roster was closed at the run time, it catches up once on the next open, marks the run late, and writes the result on the job. A schedule runs one of the job owner's playbooks.
+- **Allowlist**: **Settings → Allowed sites for playbooks** starts empty. A step that points at a site not on the list refuses to run and asks you to allow it; the Workspace shows an **Allow** button for the host.
+- **Audit**: every playbook run, pause, approval, refusal, result, schedule run and allowlist change is written to the Audit page with who and when.
+- **Tests**: `crates/roster-core/tests/v010_tests.rs` covers a 3-step run to the end, a failing step named, ask-first pause/approve/discard, schedule catch-up once and late, a blocked site refused, and run records surviving a restart.
+
 ## Browser preview
 
 When the UI runs in a plain browser (no Tauri bridge), a small preview adapter in `src/lib/preview.ts` keeps the company in `localStorage`, performs local actions for real and refuses model calls with a clear message. It is only for design review; the desktop app always uses the Rust core.

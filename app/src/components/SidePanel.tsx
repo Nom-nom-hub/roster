@@ -110,6 +110,8 @@ export function SidePanel({
   const UNDO_MS = 10_000;
   const undoLeft = (approval: Approval): number => {
     if (approval.status === 'pending' || approval.decidedAt == null) return 0;
+    // A playbook card already moved its run on, so it cannot be undone here.
+    if (approval.kind === 'playbook') return 0;
     return Math.max(0, Math.ceil((approval.decidedAt + UNDO_MS - now) / 1000));
   };
 
@@ -226,6 +228,8 @@ export function SidePanel({
           notify('ok', `Channel #${approval.channel.name} created`);
         } else if (approval.kind === 'hire' && approval.hire) {
           notify('ok', `${approval.hire.name} joined the team · ${approval.hire.title}`);
+        } else if (approval.kind === 'playbook') {
+          notify('ok', 'Approved. The playbook run continues from that step.');
         } else {
           notify('ok', `Approved by you: ${approval.title}. Roster sends nothing itself.`);
         }
@@ -233,7 +237,8 @@ export function SidePanel({
         notify('info', 'Saved your edit. It still waits for your decision.');
       } else {
         setExpandedId(approval.id);
-        notify('info', 'Discarded. No action was taken.');
+        if (approval.kind === 'playbook') notify('info', 'Discarded. The playbook run stopped at that step.');
+        else notify('info', 'Discarded. No action was taken.');
       }
       setEditingId(null);
     } catch (err) {
@@ -566,20 +571,22 @@ export function SidePanel({
                     <ApprovalText approval={approval} />
                     <div className="approval-card__actions">
                       <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void decide(approval, 'approve')}>
-                        {busy ? 'Saving…' : approval.kind === 'channel' ? 'Approve channel' : 'Approve'}
+                        {busy ? 'Saving…' : approval.kind === 'channel' ? 'Approve channel' : approval.kind === 'playbook' ? 'Approve step' : 'Approve'}
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn--light btn--small"
-                        disabled={busy}
-                        onClick={() => {
-                          setEditingId(approval.id);
-                          setEditText(approval.content);
-                          setApprovalError(null);
-                        }}
-                      >
-                        Edit
-                      </button>
+                      {approval.kind !== 'playbook' ? (
+                        <button
+                          type="button"
+                          className="btn btn--light btn--small"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingId(approval.id);
+                            setEditText(approval.content);
+                            setApprovalError(null);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      ) : null}
                       <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={() => void decide(approval, 'discard')}>
                         Discard
                       </button>
@@ -595,7 +602,9 @@ export function SidePanel({
                     ? 'Approving creates the hand for real. Discard adds nobody. Roster sends nothing.'
                     : approval.kind === 'channel'
                       ? 'Approving creates the channel for the team. Discard creates nothing.'
-                      : 'Roster never sends, posts or pays. You approve, then do it yourself and press Mark as done.'}
+                      : approval.kind === 'playbook'
+                        ? 'Approving continues the playbook run from this exact step. Discard stops the run here.'
+                        : 'Roster never sends, posts or pays. You approve, then do it yourself and press Mark as done.'}
                 </p>
               </div>
             );
@@ -662,20 +671,23 @@ export function SidePanel({
                             ? approval.status === 'approved'
                               ? ' · The channel was created.'
                               : ' · No channel was created.'
-                            : approval.status === 'approved'
+                            : approval.kind === 'playbook'
+                              ? approval.status === 'approved'
+                                ? ' · The playbook run continued from that step.'
+                                : ' · The playbook run stopped at that step.'
+                              : approval.status === 'approved'
                               ? ' · Roster did not send, post or pay anything. You do it yourself.'
                               : ' · No action was taken.'}
                       </p>
                       {approval.doneAt ? <p className="card-done">Done by you · {formatWhen(approval.doneAt)}</p> : null}
                       <div className="approval-card__actions">
-                        {approval.status === 'approved' ? (
+                        {approval.status === 'approved' && approval.kind !== 'playbook' ? (
                           <>
                             <button type="button" className="btn btn--light btn--small" disabled={busy} onClick={() => void copyText(approval)}>
                               {copiedId === approval.id ? 'Copied' : 'Copy'}
                             </button>
                             <button
-                              type="button"
-                              className="btn btn--dark btn--small"
+                              type="button" className="btn btn--dark btn--small"
                               disabled={busy || approval.doneAt != null}
                               onClick={() => void markDone(approval)}
                             >
@@ -704,7 +716,7 @@ export function SidePanel({
                           <Icon name="trash" size={12} /> {busy ? 'Deleting…' : 'Delete'}
                         </button>
                       </div>
-                      {left === 0 ? <p className="history-row__locked">Locked after ten seconds.</p> : null}
+                      {left === 0 && approval.kind !== 'playbook' ? <p className="history-row__locked">Locked after ten seconds.</p> : null}
                     </div>
                   ) : null}
                 </li>
