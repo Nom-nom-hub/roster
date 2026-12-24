@@ -714,7 +714,19 @@ pub fn on_hire_approved(conn: &Connection, approval: &Approval, actor: &str) -> 
             tools: draft.tools.clone(),
         })
     };
-    let hand = hire_hand_with_role_conn(conn, &draft.name, &draft.position, "", role_input.as_ref())?;
+    let mut hand = hire_hand_with_role_conn(conn, &draft.name, &draft.position, "", role_input.as_ref())?;
+    // The hand that proposed the hire is the one credited on the org chart;
+    // when a Chief of Staff endorsed it, the original proposer still counts.
+    let proposer = get_candidate_conn(conn, draft.candidate_id)?
+        .map(|c| c.proposed_by.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| approval.hand_name.trim().to_string());
+    conn.execute(
+        "UPDATE hands SET hired_by = ?1 WHERE id = ?2",
+        params![proposer, hand.id],
+    )
+    .map_err(|e| format!("Could not save who hired the hand: {e}"))?;
+    hand.hired_by = proposer;
     conn.execute("UPDATE candidates SET hired = 1, stage = 'hired' WHERE id = ?1", params![draft.candidate_id])
         .map_err(|e| format!("Could not update the candidate: {e}"))?;
     let first_duty = hand.duties.first().cloned().unwrap_or_else(|| "I am ready for work.".to_string());
@@ -739,5 +751,6 @@ pub fn edit_hire_approval(
 ) -> Result<crate::models::CompanyState, String> {
     let conn = crate::db::open_db(folder)?;
     edit_hire_conn(&conn, id, name, position, actor)?;
+    crate::machines::provision_machines(&conn, folder, actor)?;
     crate::db::load_state_conn(&conn, folder)
 }

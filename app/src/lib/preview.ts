@@ -24,8 +24,13 @@ import type {
   Hand,
   Job,
   JobStatus,
+  MachineInspect,
+  MachineView,
   Message,
   NewCompany,
+  OrgChart,
+  OrgDept,
+  OrgHand,
   PositionView,
   Settings,
   SettingsInput,
@@ -36,6 +41,44 @@ import type {
 import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
+const MACHINE_KEY = 'roster-browser-preview-machines-v1';
+
+interface VirtualFile {
+  name: string;
+  size: number;
+  modifiedAt: number;
+  data?: string;
+}
+
+interface VirtualMachine {
+  handId: number;
+  folder: string;
+  enabled: boolean;
+  createdAt: number;
+  missing: boolean;
+  files: VirtualFile[];
+}
+
+function loadMachines(): Record<string, VirtualMachine> {
+  try {
+    const raw = localStorage.getItem(MACHINE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, VirtualMachine>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function storeMachines(map: Record<string, VirtualMachine>) {
+  try {
+    localStorage.setItem(MACHINE_KEY, JSON.stringify(map));
+  } catch {
+    /* storage is full or blocked */
+  }
+}
+
+function virtualFolder(companyName: string, handName: string): string {
+  return `${slugify(companyName)}/${slugify(handName)}`;
+}
 
 const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat', 'sales_records', 'save_contact', 'save_deal', 'support_records', 'save_ticket', 'add_ticket_note', 'escalate_ticket', 'log_refund', 'finance_records', 'save_spend', 'save_invoice', 'ops_records', 'save_supplier', 'save_order', 'save_schedule', 'set_blocker'];
 const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
@@ -126,6 +169,8 @@ function load(): CompanyState | null {
     state.playbooks = state.playbooks ?? [];
     state.playbookRuns = state.playbookRuns ?? [];
     state.allowedSites = state.allowedSites ?? [];
+    state.machines = state.machines ?? [];
+    state.org = state.org ?? null;
     state.incidents = (state.incidents ?? []).map((i) => ({ ...i, amended: i.amended ?? false, originalDetail: i.originalDetail ?? '' }));
     state.approvals = (state.approvals ?? []).map((a) => ({
       ...a,
@@ -258,8 +303,183 @@ export function createPreviewApi(): RosterApi {
       playbookRuns: state.playbookRuns ?? [],
       allowedSites: state.allowedSites ?? [],
     };
+    const map = ensureWorkshop(next);
+    next.machines = buildMachines(next, map);
+    next.org = buildOrg(next, next.machines);
     save(next);
     return next;
+  };
+  const ensureWorkshop = (state: CompanyState): Record<string, VirtualMachine> => {
+    const map = loadMachines();
+    let changed = false;
+    for (const hand of state.hands ?? []) {
+      const key = String(hand.id);
+      if (!map[key]) {
+        map[key] = {
+          handId: hand.id,
+          folder: virtualFolder(state.company.name, hand.name),
+          enabled: true,
+          createdAt: Date.now(),
+          missing: false,
+          files: [],
+        };
+        changed = true;
+      }
+    }
+    if (changed) storeMachines(map);
+    return map;
+  };
+  const machinePath = (state: CompanyState, folder: string) =>
+    `~/Documents/Roster/${slugify(state.company.name)}/machines/${folder}`;
+  const buildMachines = (state: CompanyState, map: Record<string, VirtualMachine>): MachineView[] =>
+    (state.hands ?? []).map((hand) => {
+      const vm = map[String(hand.id)];
+      const rel = vm?.folder ?? virtualFolder(state.company.name, hand.name);
+      const path = machinePath(state, rel);
+      const base = { handId: hand.id, handName: hand.name, folderName: rel, path };
+      if (!vm) {
+        return { ...base, hasMachine: false, exists: false, enabled: false, files: 0, bytes: 0, browserState: 'No machine yet', error: null };
+      }
+      const files = vm.files ?? [];
+      const bytes = files.reduce((sum, f) => sum + f.size, 0);
+      const active = (state.playbookRuns ?? [])
+        .filter((r) => r.handId === hand.id && (r.status === 'running' || r.status === 'paused'))
+        .sort((a, b) => b.id - a.id)[0];
+      let browserState = vm.enabled ? 'Idle' : 'Off';
+      if (vm.enabled && !vm.missing && active) {
+        const at = Math.min(active.currentStep + 1, Math.max(1, active.totalSteps));
+        browserState = active.status === 'running'
+          ? `Running step ${at} of ${active.totalSteps} in playbook "${active.playbookName}"`
+          : `Paused at step ${at} of ${active.totalSteps} in playbook "${active.playbookName}"`;
+      }
+      return {
+        ...base,
+        hasMachine: true,
+        exists: !vm.missing,
+        enabled: vm.enabled,
+        files: vm.missing ? 0 : files.length,
+        bytes: vm.missing ? 0 : bytes,
+        browserState,
+        error: vm.missing ? `The folder ${rel} was deleted outside Roster.` : null,
+      };
+    });
+  const buildOrg = (state: CompanyState, machines: MachineView[]): OrgChart => {
+    const hands: OrgHand[] = (state.hands ?? []).map((hand) => {
+      const machine = machines.find((m) => m.handId === hand.id) ?? {
+        handId: hand.id, handName: hand.name, folderName: '', path: '', hasMachine: false, exists: false,
+        enabled: false, files: 0, bytes: 0, browserState: 'No machine yet', error: null,
+      };
+      const mine = (state.jobs ?? []).filter((j) => j.ownerId === hand.id && !j.archived);
+      const active = (state.playbookRuns ?? [])
+        .filter((r) => r.handId === hand.id && (r.status === 'running' || r.status === 'paused'))
+        .sort((a, b) => b.id - a.id)[0];
+      const workingOn = [
+        ...mine.filter((j) => j.status === 'doing').map((j) => `Job #${j.id}: ${j.title}`),
+        ...(active ? [active.status === 'running' ? `Running step ${active.currentStep + 1} of ${active.totalSteps} in playbook "${active.playbookName}"` : `Paused at step ${active.currentStep + 1} of ${active.totalSteps} in playbook "${active.playbookName}"`] : []),
+      ];
+      const records = {
+        jobs: mine.length,
+        jobsDone: mine.filter((j) => j.status === 'done').length,
+        comments: (state.jobs ?? []).reduce((n, j) => n + j.comments.filter((c) => c.handId === hand.id).length, 0),
+        cards: (state.approvals ?? []).filter((a) => a.handId === hand.id).length,
+        messages: (state.messages ?? []).filter((m) => m.handId === hand.id).length,
+        playbooks: (state.playbooks ?? []).filter((p) => p.handId === hand.id).length,
+        runs: (state.playbookRuns ?? []).filter((r) => r.handId === hand.id).length,
+        audit: (state.audit ?? []).filter((a) => a.handId === hand.id).length,
+      };
+      const hiredBy = (hand.hiredBy ?? '').trim();
+      return {
+        id: hand.id,
+        name: hand.name,
+        title: hand.title,
+        dept: hand.dept,
+        tone: hand.tone,
+        variant: hand.variant,
+        position: hand.position,
+        hiredBy,
+        joinedAt: hand.hiredAt,
+        joinedLine: hiredBy ? `${hand.name} joined the team, hired by ${hiredBy}` : 'Hired by you',
+        duties: hand.duties ?? [],
+        workingOn,
+        machine,
+        records,
+        isChief: hand.position === 'chief-of-staff',
+      };
+    });
+    const chief = hands.find((h) => h.isChief) ?? null;
+    const deptNames: string[] = [];
+    for (const hand of hands) if (!hand.isChief && !deptNames.includes(hand.dept)) deptNames.push(hand.dept);
+    const order = ['Leadership', 'Revenue', 'Money', 'Customers', 'Operations', 'Growth'];
+    deptNames.sort((a, b) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    const departments: OrgDept[] = deptNames.map((name) => ({
+      name,
+      hands: hands.filter((h) => !h.isChief && h.dept === name),
+    }));
+    return {
+      ownerName: state.company.ownerName?.trim() || 'the owner',
+      companyName: state.company.name,
+      chief,
+      departments,
+      handCount: hands.length,
+      hands,
+    };
+  };
+  const previewScreenshot = (title: string, url: string): string => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 270;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      ctx.fillStyle = '#10151c';
+      ctx.fillRect(0, 0, 480, 270);
+      ctx.fillStyle = '#1c2633';
+      ctx.fillRect(0, 0, 480, 34);
+      ctx.fillStyle = '#7f8a99';
+      ctx.fillRect(12, 12, 8, 8);
+      ctx.fillRect(26, 12, 8, 8);
+      ctx.fillRect(40, 12, 8, 8);
+      ctx.fillStyle = '#26364a';
+      ctx.fillRect(64, 9, 404, 18);
+      ctx.fillStyle = '#cfd8e3';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(url.slice(0, 60), 72, 22);
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(title.slice(0, 44), 20, 78);
+      ctx.fillStyle = '#6f7d8c';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Browser preview · saved frame', 20, 104);
+      return canvas.toDataURL('image/jpeg', 0.6);
+    } catch {
+      return '';
+    }
+  };
+  const saveVirtualFile = (state: CompanyState, handId: number, name: string, data: string, size: number) => {
+    const map = loadMachines();
+    const key = String(handId);
+    const hand = state.hands.find((h) => h.id === handId);
+    if (!map[key] && hand) {
+      map[key] = {
+        handId,
+        folder: virtualFolder(state.company.name, hand.name),
+        enabled: true,
+        createdAt: Date.now(),
+        missing: false,
+        files: [],
+      };
+    }
+    if (!map[key]) return;
+    map[key].files = [...(map[key].files ?? []).filter((f) => f.name !== name), { name, size, modifiedAt: Date.now(), data }];
+    const shots = map[key].files.filter((f) => f.name.startsWith('screenshots/')).sort((a, b) => a.modifiedAt - b.modifiedAt || a.name.localeCompare(b.name));
+    if (shots.length > 20) {
+      const drop = new Set(shots.slice(0, shots.length - 20).map((f) => f.name));
+      map[key].files = map[key].files.filter((f) => !drop.has(f.name));
+    }
+    storeMachines(map);
   };
   const auditRow = (
     state: CompanyState,
@@ -365,6 +585,16 @@ export function createPreviewApi(): RosterApi {
       const draft: PlaybookRun = { ...base, steps: base.steps.map((s) => ({ ...s })) };
       const hand = state.hands.find((h) => h.id === draft.handId);
       const handName = hand?.name ?? 'A hand';
+      // A hand whose machine is off does no work until it is turned on.
+      const vm = loadMachines()[String(draft.handId)];
+      if (vm && !vm.enabled) {
+        draft.status = 'stopped';
+        draft.result = 'Stopped: the machine was turned off.';
+        draft.finishedAt = Date.now();
+        draft.steps[index] = { ...draft.steps[index], status: 'stopped', detail: 'Stopped: the machine was turned off.', at: Date.now() };
+        saveRun(draft);
+        return addAudit(handName, draft.handId, 'run_stopped', `Stopped playbook "${playbook.name}" at step ${index + 1}: the machine was turned off`);
+      }
       const job = draft.jobId != null ? state.jobs.find((j) => j.id === draft.jobId) : undefined;
       const step = playbook.steps[index];
       index = Math.max(0, draft.currentStep);
@@ -488,7 +718,15 @@ export function createPreviewApi(): RosterApi {
         return addAudit(handName, draft.handId, 'run_failed', `Playbook "${playbook.name}" stopped at step ${index + 1} (${step.title}): ${draft.result}`);
       }
       draft.result = detail;
-      draft.steps[index] = { ...draft.steps[index], status: 'done', detail, url: draft.currentUrl, at: Date.now() };
+      let shot = '';
+      if (step.kind !== 'write_record') {
+        const data = previewScreenshot(step.title, draft.currentUrl);
+        if (data) {
+          shot = `screenshots/run-${runId}-step-${index + 1}.jpg`;
+          saveVirtualFile(state, draft.handId, shot, data, data.length);
+        }
+      }
+      draft.steps[index] = { ...draft.steps[index], status: 'done', detail, url: draft.currentUrl, at: Date.now(), screenshot: shot };
       index += 1;
       draft.currentStep = index;
       saveRun(draft);
@@ -525,9 +763,17 @@ export function createPreviewApi(): RosterApi {
   const api: RosterApi = {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
+      const stored = load();
+      const state = stored
+        ? (() => {
+            const map = ensureWorkshop(stored);
+            const machines = buildMachines(stored, map);
+            return { ...stored, machines, org: buildOrg(stored, machines) };
+          })()
+        : null;
       return {
-        version: '0.0.11',
-        state: load(),
+        version: '0.0.12',
+        state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
         pointerError: null,
@@ -542,6 +788,7 @@ export function createPreviewApi(): RosterApi {
     },
     async createCompany(input: NewCompany) {
       const now = Date.now();
+      storeMachines({});
       const state: CompanyState = {
         company: {
           name: input.name.trim(),
@@ -581,6 +828,7 @@ export function createPreviewApi(): RosterApi {
       const trimmed = name.trim();
       if (!trimmed) throw new Error('Give the hand a name.');
       let hand: Hand;
+      const nextHandId = nextId(state.hands);
       if (custom) {
         const title = custom.title.trim();
         if (!title) throw new Error('Give the custom role a title.');
@@ -588,7 +836,7 @@ export function createPreviewApi(): RosterApi {
         if (duties.length === 0) duties.push(`Own ${title} work on the board and report clearly.`);
         const tools = [...ALL_TOOLS];
         hand = {
-          id: nextId(state.hands),
+          id: nextHandId,
           name: trimmed,
           position: customPositionId(title),
           title,
@@ -600,12 +848,13 @@ export function createPreviewApi(): RosterApi {
           signoff: ["Anything that leaves the company needs the owner's approval."],
           model: model.trim(),
           hiredAt: Date.now(),
+          hiredBy: '',
         };
       } else {
         const def = POSITIONS.find((p) => p.id === position);
         if (!def) throw new Error(`Unknown position: ${position}`);
         hand = {
-          id: nextId(state.hands),
+          id: nextHandId,
           name: trimmed,
           position: def.id,
           title: def.title,
@@ -617,6 +866,7 @@ export function createPreviewApi(): RosterApi {
           signoff: def.signoff,
           model: model.trim(),
           hiredAt: Date.now(),
+          hiredBy: '',
         };
       }
       const channel: Channel = {
@@ -627,7 +877,19 @@ export function createPreviewApi(): RosterApi {
         position: Math.max(0, ...state.channels.map((c) => c.position)) + 1,
         createdAt: hand.hiredAt,
       };
-      return commit({ ...state, hands: [...state.hands, hand], channels: [...state.channels, channel] });
+      const map = loadMachines();
+      const folder = virtualFolder(state.company.name, hand.name);
+      map[String(hand.id)] = { handId: hand.id, folder, enabled: true, createdAt: hand.hiredAt, missing: false, files: [] };
+      storeMachines(map);
+      return commit({
+        ...state,
+        hands: [...state.hands, hand],
+        channels: [...state.channels, channel],
+        audit: [
+          auditRow(state, hand.name, hand.id, 'machine', 'created', `Created the machine folder ${folder} for ${hand.name}`, 'hand', String(hand.id)),
+          ...(state.audit ?? []),
+        ],
+      });
     },
     async addJob(title: string, detail: string, ownerId: number) {
       const state = require();
@@ -908,7 +1170,13 @@ export function createPreviewApi(): RosterApi {
             signoff: draft.signoff?.length ? draft.signoff : def?.signoff ?? ["Anything that leaves the company needs the owner's approval."],
             model: '',
             hiredAt: now,
+            hiredBy: approval.handName,
           };
+          const map = loadMachines();
+          const folder = virtualFolder(state.company.name, hand.name);
+          map[String(hand.id)] = { handId: hand.id, folder, enabled: true, createdAt: now, missing: false, files: [] };
+          storeMachines(map);
+          next = { ...next, audit: [auditRow(next, hand.name, hand.id, 'machine', 'created', `Created the machine folder ${folder} for ${hand.name}`, 'hand', String(hand.id)), ...next.audit] };
           const welcome: Message = {
             id: nextId(state.messages),
             channel: 'general',
@@ -1180,9 +1448,13 @@ export function createPreviewApi(): RosterApi {
       const playbook = state.playbooks?.find((p) => p.id === playbookId);
       if (!playbook) throw new Error('That playbook does not exist.');
       const hand = state.hands.find((h) => h.id === playbook.handId);
+      const vm = loadMachines()[String(playbook.handId)];
+      if (vm && !vm.enabled) {
+        throw new Error(`The machine for ${hand?.name ?? 'this hand'} is off. Turn it on in Machines to run a playbook.`);
+      }
       const job = jobId != null ? state.jobs.find((j) => j.id === jobId) : undefined;
       const now = Date.now();
-      const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', url: '', at: 0 }));
+      const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', url: '', at: 0, screenshot: '' }));
       const run: PlaybookRun = {
         id: nextId(state.playbookRuns ?? []),
         playbookId,
@@ -1314,7 +1586,7 @@ export function createPreviewApi(): RosterApi {
           continue;
         }
         const actor = ownerOf(state);
-        const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', url: '', at: 0 }));
+        const steps: RunStep[] = playbook.steps.map((s, i) => ({ index: i, title: s.title, kind: s.kind, status: 'pending', detail: '', url: '', at: 0, screenshot: '' }));
         const run: PlaybookRun = {
           id: nextId(next.playbookRuns ?? []), playbookId: playbook.id, handId: playbook.handId, jobId: job.id,
           playbookName: playbook.name, status: 'running', currentStep: 0, totalSteps: steps.length, currentUrl: '',
@@ -1341,6 +1613,131 @@ export function createPreviewApi(): RosterApi {
       }
       return commit(next);
     },
+    async createMachine(handId: number) {
+      const state = require();
+      const hand = state.hands.find((h) => h.id === handId);
+      if (!hand) throw new Error('That hand is not on the team.');
+      const map = ensureWorkshop(state);
+      const key = String(handId);
+      let action = '';
+      let summary = '';
+      if (!map[key]) {
+        const folder = virtualFolder(state.company.name, hand.name);
+        map[key] = { handId, folder, enabled: true, createdAt: Date.now(), missing: false, files: [] };
+        action = 'created';
+        summary = `Created the machine folder ${folder} for ${hand.name}`;
+      } else if (map[key].missing) {
+        map[key].missing = false;
+        action = 'recreated';
+        summary = `Recreated the machine folder ${map[key].folder} for ${hand.name}`;
+      } else {
+        return state;
+      }
+      storeMachines(map);
+      return commit({
+        ...state,
+        audit: [auditRow(state, ownerOf(state), handId, 'machine', action, summary, 'hand', String(handId)), ...(state.audit ?? [])],
+      });
+    },
+    async openMachineFolder(handId: number) {
+      const state = require();
+      const view = (state.machines ?? []).find((m) => m.handId === handId);
+      if (!view || !view.hasMachine) throw new Error('This hand has no machine yet. Create it first.');
+      if (!view.exists) throw new Error(`The machine folder ${view.folderName} is missing. Recreate it first.`);
+      return view.path;
+    },
+    async inspectMachine(handId: number): Promise<MachineInspect> {
+      const state = require();
+      const hand = state.hands.find((h) => h.id === handId);
+      if (!hand) throw new Error('That hand is not on the team.');
+      const map = loadMachines();
+      const machines = buildMachines(state, map);
+      const machine = machines.find((m) => m.handId === handId);
+      if (!machine) throw new Error('That hand is not on the team.');
+      const vm = map[String(handId)];
+      const files = vm && !vm.missing
+        ? (vm.files ?? []).map((f) => ({ name: f.name, size: f.size, modifiedAt: f.modifiedAt })).sort((a, b) => a.name.localeCompare(b.name))
+        : [];
+      const runs = (state.playbookRuns ?? []).filter((r) => r.handId === handId).sort((a, b) => b.id - a.id).slice(0, 10);
+      return { machine, files, runs };
+    },
+    async resetMachine(handId: number) {
+      const state = require();
+      const hand = state.hands.find((h) => h.id === handId);
+      if (!hand) throw new Error('That hand is not on the team.');
+      const map = loadMachines();
+      const vm = map[String(handId)];
+      const label = vm?.folder ?? virtualFolder(state.company.name, hand.name);
+      if (vm) {
+        vm.files = [];
+        vm.missing = false;
+        if (!vm.folder) vm.folder = label;
+        storeMachines(map);
+      }
+      return commit({
+        ...state,
+        playbookRuns: (state.playbookRuns ?? []).filter((r) => r.handId !== handId),
+        approvals: (state.approvals ?? []).map((a) =>
+          a.kind === 'playbook' && a.handId === handId && a.status === 'pending'
+            ? { ...a, status: 'discarded' as const, decidedAt: Date.now(), decidedBy: ownerOf(state), doneAt: null }
+            : a,
+        ),
+        audit: [
+          auditRow(state, ownerOf(state), handId, 'machine', 'reset', `Reset the machine ${label}: cleared its folder and run history for ${hand.name}`, 'hand', String(handId)),
+          ...(state.audit ?? []),
+        ],
+      });
+    },
+    async setMachineEnabled(handId: number, enabled: boolean) {
+      const state = require();
+      const hand = state.hands.find((h) => h.id === handId);
+      if (!hand) throw new Error('That hand is not on the team.');
+      const map = ensureWorkshop(state);
+      const key = String(handId);
+      if (!map[key]) {
+        map[key] = { handId, folder: virtualFolder(state.company.name, hand.name), enabled, createdAt: Date.now(), missing: false, files: [] };
+      } else {
+        map[key].enabled = enabled;
+      }
+      storeMachines(map);
+      const now = Date.now();
+      const stoppedRuns = enabled
+        ? state.playbookRuns ?? []
+        : (state.playbookRuns ?? []).map((run) => {
+            if (run.handId !== handId || (run.status !== 'running' && run.status !== 'paused')) return run;
+            const at = Math.max(0, run.currentStep);
+            return {
+              ...run,
+              status: 'stopped' as const,
+              approvalId: null,
+              finishedAt: now,
+              result: 'Stopped: the machine was turned off.',
+              steps: run.steps.map((s, i) => (i === at ? { ...s, status: 'stopped' as const, detail: `Stopped: the machine for ${hand.name} was turned off.`, at: now } : s)),
+            };
+          });
+      const approvals = enabled
+        ? state.approvals
+        : (state.approvals ?? []).map((a) =>
+            a.kind === 'playbook' && a.handId === handId && a.status === 'pending'
+              ? { ...a, status: 'discarded' as const, decidedAt: now, decidedBy: ownerOf(state), doneAt: null }
+              : a,
+          );
+      return commit({
+        ...state,
+        playbookRuns: stoppedRuns,
+        approvals,
+        audit: [
+          auditRow(state, ownerOf(state), handId, 'machine', enabled ? 'switched_on' : 'switched_off', `Turned ${enabled ? 'on' : 'off'} the machine ${map[key].folder} for ${hand.name}`, 'hand', String(handId)),
+          ...(state.audit ?? []),
+        ],
+      });
+    },
+    async readScreenshot(handId: number, path: string) {
+      const map = loadMachines();
+      const file = (map[String(handId)]?.files ?? []).find((f) => f.name === path);
+      if (!file || !file.data) throw new Error('That screenshot is no longer in the machine folder.');
+      return file.data;
+    },
     async saveSettings(input: SettingsInput) {
       const state = require();
       if (!input.baseUrl.trim().startsWith('http')) throw new Error('The base URL must start with http:// or https://.');
@@ -1360,7 +1757,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.11';
+      const current = '0.0.12';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {

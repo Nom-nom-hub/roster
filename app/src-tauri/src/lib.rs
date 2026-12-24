@@ -243,6 +243,89 @@ fn hire_hand(
     core::hire_hand_with_role(&folder, &name, &position, &model, custom.as_ref())
 }
 
+fn open_path_in_explorer(folder: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(folder)
+            .spawn()
+            .map_err(|e| format!("Could not open the folder: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(folder)
+            .spawn()
+            .map_err(|e| format!("Could not open the folder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(folder)
+            .spawn()
+            .map_err(|e| format!("Could not open the folder: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn create_machine(app: AppHandle, hand_id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    let actor = core::owner_display_name(&folder);
+    core::machines::ensure_machine(&folder, hand_id, &actor)
+}
+
+#[tauri::command]
+fn open_machine_folder(app: AppHandle, hand_id: i64) -> Result<String, String> {
+    let folder = company_dir(&app)?;
+    let views = core::machines::list_machine_views(&core::db::open_db(&folder)?, &folder)?;
+    let view = views
+        .into_iter()
+        .find(|m| m.hand_id == hand_id)
+        .ok_or_else(|| "That hand is not on the team.".to_string())?;
+    if !view.exists {
+        return Err(format!(
+            "The machine folder {} is missing. Recreate it first.",
+            view.folder_name
+        ));
+    }
+    open_path_in_explorer(std::path::Path::new(&view.path))?;
+    Ok(view.path)
+}
+
+#[tauri::command]
+fn inspect_machine(app: AppHandle, hand_id: i64) -> Result<core::MachineInspect, String> {
+    let folder = company_dir(&app)?;
+    core::machines::inspect_machine(&folder, hand_id)
+}
+
+#[tauri::command]
+fn reset_machine(app: AppHandle, hand_id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    let actor = core::owner_display_name(&folder);
+    core::machines::reset_machine(&folder, hand_id, &actor)
+}
+
+#[tauri::command]
+fn set_machine_enabled(app: AppHandle, hand_id: i64, enabled: bool) -> Result<core::CompanyState, String> {
+    if !enabled {
+        if let Ok(map) = app.state::<Runs>().0.lock() {
+            for flag in map.values() {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+    let folder = company_dir(&app)?;
+    let actor = core::owner_display_name(&folder);
+    core::machines::set_machine_enabled(&folder, hand_id, enabled, &actor)
+}
+
+#[tauri::command]
+fn read_screenshot(app: AppHandle, hand_id: i64, path: String) -> Result<String, String> {
+    let folder = company_dir(&app)?;
+    core::machines::read_screenshot(&folder, hand_id, &path)
+}
+
 #[tauri::command]
 fn add_job(app: AppHandle, title: String, detail: String, owner_id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
@@ -714,6 +797,12 @@ pub fn run() {
             create_company,
             load_state,
             hire_hand,
+            create_machine,
+            open_machine_folder,
+            inspect_machine,
+            reset_machine,
+            set_machine_enabled,
+            read_screenshot,
             add_job,
             move_job,
             update_job,

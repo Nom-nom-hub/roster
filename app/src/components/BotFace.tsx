@@ -138,6 +138,21 @@ const ICON_PATHS: Record<string, ReactNode> = {
     </>
   ),
   refresh: <path d="M19 12a7 7 0 1 1-2.1-5M19 4.5V9h-4.5" />,
+  tree: (
+    <>
+      <rect x="9" y="3" width="6" height="4.5" rx="1.2" />
+      <rect x="3" y="16.5" width="6" height="4.5" rx="1.2" />
+      <rect x="15" y="16.5" width="6" height="4.5" rx="1.2" />
+      <path d="M12 7.5V12M6 16.5V12h12v4.5" />
+    </>
+  ),
+  server: (
+    <>
+      <rect x="4" y="4" width="16" height="6.5" rx="1.6" />
+      <rect x="4" y="13.5" width="16" height="6.5" rx="1.6" />
+      <path d="M7.5 7.2h.01M7.5 16.8h.01M11 7.2h5M11 16.8h5" />
+    </>
+  ),
   book: (
     <>
       <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v16H7.5A2.5 2.5 0 0 0 5 21.5v-16Z" />

@@ -48,6 +48,9 @@ pub struct Hand {
     /// Empty string means "use the company default model".
     pub model: String,
     pub hired_at: i64,
+    /// The hand that proposed and hired this hand. Empty means the owner hired it.
+    #[serde(default)]
+    pub hired_by: String,
 }
 
 /// One of the six positions a hand can be hired into.
@@ -174,6 +177,9 @@ pub struct RunStep {
     pub url: String,
     #[serde(default)]
     pub at: i64,
+    /// Relative path of the step screenshot in the hand's machine folder.
+    #[serde(default)]
+    pub screenshot: String,
 }
 
 /// One real playbook run. Steps and the result are stored, so the run stays
@@ -561,6 +567,106 @@ pub struct CompanyState {
     pub playbook_runs: Vec<PlaybookRun>,
     #[serde(default)]
     pub allowed_sites: Vec<AllowedSite>,
+    /// The org chart built from real hands and real hire history.
+    #[serde(default)]
+    pub org: Option<OrgChart>,
+    /// One machine card per hand, read from disk.
+    #[serde(default)]
+    pub machines: Vec<MachineView>,
+}
+
+/* --------------------------------------------------------------- machines */
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineView {
+    pub hand_id: i64,
+    pub hand_name: String,
+    /// Folder name like `acme/theo` under `<company folder>/machines`.
+    pub folder_name: String,
+    pub path: String,
+    /// False when the hand has no machine yet.
+    #[serde(default)]
+    pub has_machine: bool,
+    /// False when the folder is missing on disk.
+    pub exists: bool,
+    pub enabled: bool,
+    pub files: i64,
+    pub bytes: i64,
+    /// Plain words for the browser state: Off, Idle, Running step X of Y…
+    pub browser_state: String,
+    /// Plain message when the disk could not be read.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineFile {
+    pub name: String,
+    pub size: i64,
+    pub modified_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineInspect {
+    pub machine: MachineView,
+    pub files: Vec<MachineFile>,
+    pub runs: Vec<PlaybookRun>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgRecords {
+    pub jobs: i64,
+    pub jobs_done: i64,
+    pub comments: i64,
+    pub cards: i64,
+    pub messages: i64,
+    pub playbooks: i64,
+    pub runs: i64,
+    pub audit: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgHand {
+    pub id: i64,
+    pub name: String,
+    pub title: String,
+    pub dept: String,
+    pub tone: String,
+    pub variant: i64,
+    pub position: String,
+    #[serde(default)]
+    pub hired_by: String,
+    pub joined_at: i64,
+    /// "Nova joined the team, hired by Ada" or "Hired by you".
+    pub joined_line: String,
+    pub duties: Vec<String>,
+    pub working_on: Vec<String>,
+    pub machine: MachineView,
+    pub records: OrgRecords,
+    pub is_chief: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgDept {
+    pub name: String,
+    pub hands: Vec<OrgHand>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgChart {
+    pub owner_name: String,
+    pub company_name: String,
+    pub chief: Option<OrgHand>,
+    pub departments: Vec<OrgDept>,
+    pub hand_count: i64,
+    pub hands: Vec<OrgHand>,
 }
 
 /* ----------------------------------------------------- role work records */

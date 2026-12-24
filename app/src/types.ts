@@ -30,6 +30,7 @@ export interface RunStep {
   detail: string;
   url?: string;
   at: number;
+  screenshot?: string;
 }
 
 export interface PlaybookRun {
@@ -108,6 +109,76 @@ export interface Hand {
   signoff: string[];
   model: string;
   hiredAt: number;
+  hiredBy?: string;
+}
+
+export interface MachineView {
+  handId: number;
+  handName: string;
+  folderName: string;
+  path: string;
+  hasMachine: boolean;
+  exists: boolean;
+  enabled: boolean;
+  files: number;
+  bytes: number;
+  browserState: string;
+  error?: string | null;
+}
+
+export interface MachineFile {
+  name: string;
+  size: number;
+  modifiedAt: number;
+}
+
+export interface MachineInspect {
+  machine: MachineView;
+  files: MachineFile[];
+  runs: PlaybookRun[];
+}
+
+export interface OrgRecords {
+  jobs: number;
+  jobsDone: number;
+  comments: number;
+  cards: number;
+  messages: number;
+  playbooks: number;
+  runs: number;
+  audit: number;
+}
+
+export interface OrgHand {
+  id: number;
+  name: string;
+  title: string;
+  dept: string;
+  tone: Tone;
+  variant: number;
+  position: string;
+  hiredBy: string;
+  joinedAt: number;
+  joinedLine: string;
+  duties: string[];
+  workingOn: string[];
+  machine: MachineView;
+  records: OrgRecords;
+  isChief: boolean;
+}
+
+export interface OrgDept {
+  name: string;
+  hands: OrgHand[];
+}
+
+export interface OrgChart {
+  ownerName: string;
+  companyName: string;
+  chief: OrgHand | null;
+  departments: OrgDept[];
+  handCount: number;
+  hands: OrgHand[];
 }
 
 export interface PositionView {
@@ -473,6 +544,8 @@ export interface CompanyState {
   playbooks?: Playbook[];
   playbookRuns?: PlaybookRun[];
   allowedSites?: AllowedSite[];
+  org?: OrgChart | null;
+  machines?: MachineView[];
 }
 
 export interface NewCompany {

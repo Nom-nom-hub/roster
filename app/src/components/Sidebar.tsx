@@ -13,6 +13,8 @@ export function Sidebar({
   onChat,
   onBoard,
   onWorkspace,
+  onOrg,
+  onMachines,
   onRecords,
   onAudit,
   onSelectChannel,
@@ -21,13 +23,15 @@ export function Sidebar({
   notify,
 }: {
   state: CompanyState;
-  view: 'chat' | 'board' | 'audit' | 'records' | 'workspace';
+  view: 'chat' | 'board' | 'audit' | 'records' | 'workspace' | 'org' | 'machines';
   channel: string;
   drafts: Draft[];
   newHandId: number | null;
   onChat: () => void;
   onBoard: () => void;
   onWorkspace: () => void;
+  onOrg: () => void;
+  onMachines: () => void;
   onRecords: () => void;
   onAudit: () => void;
   onSelectChannel: (channel: string) => void;
@@ -189,6 +193,15 @@ export function Sidebar({
           <Icon name="eye" size={16} />
           <span>Workspace</span>
           {(state.playbooks?.length ?? 0) > 0 ? <i className="nav-badge">{state.playbooks!.length}</i> : null}
+        </button>
+        <button type="button" className={`rail-nav__item ${view === 'org' ? 'is-active' : ''}`} onClick={onOrg} aria-current={view === 'org' ? 'page' : undefined}>
+          <Icon name="tree" size={16} />
+          <span>Org chart</span>
+        </button>
+        <button type="button" className={`rail-nav__item ${view === 'machines' ? 'is-active' : ''}`} onClick={onMachines} aria-current={view === 'machines' ? 'page' : undefined}>
+          <Icon name="server" size={16} />
+          <span>Machines</span>
+          {state.hands.length > 0 ? <i className="nav-badge">{state.hands.length}</i> : null}
         </button>
         <button type="button" className={`rail-nav__item ${view === 'records' ? 'is-active' : ''}`} onClick={onRecords} aria-current={view === 'records' ? 'page' : undefined}>
           <Icon name="folder" size={16} />
