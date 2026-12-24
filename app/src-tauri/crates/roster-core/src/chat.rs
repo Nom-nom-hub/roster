@@ -518,10 +518,24 @@ fn resolved_written_path(folder: &Path, hand: &Hand, args: &Value) -> Option<Str
 /// empty. It always says where the hand got to and the real path of any file it
 /// made, so a turn never ends in silence or a raw provider error.
 fn turn_fallback_line(hand: &Hand, summaries: &[String], written_paths: &[String], hit_limit: bool) -> String {
-    let last = summaries
-        .last()
-        .map(|s| s.trim().trim_end_matches('.').chars().take(200).collect::<String>())
-        .filter(|s| !s.is_empty());
+    let mut parts: Vec<String> = Vec::new();
+    for summary in summaries {
+        let text: String = summary
+            .trim()
+            .trim_end_matches('.')
+            .chars()
+            .take(160)
+            .collect();
+        if !text.is_empty() && parts.last().map(|p| p != &text).unwrap_or(true) {
+            parts.push(text);
+        }
+    }
+    let last = if parts.is_empty() {
+        None
+    } else {
+        let start = parts.len().saturating_sub(2);
+        Some(parts[start..].join("; "))
+    };
     let path_part = if written_paths.is_empty() {
         String::new()
     } else {
@@ -1459,6 +1473,7 @@ async fn run_hand_turn(
     let mut done_summaries: Vec<String> = Vec::new();
     let mut written_paths: Vec<String> = Vec::new();
     let mut hit_round_limit = false;
+    let mut provider_retries = 0usize;
     let mut failed_tools: HashMap<String, usize> = HashMap::new();
     let since: Vec<String> = with_db(folder, |conn| consume_notifications_conn(conn, hand.id)).unwrap_or_default();
     let cutoff = with_db(folder, |conn| latest_message_id_conn(conn, channel)).unwrap_or(0);
@@ -1604,6 +1619,17 @@ async fn run_hand_turn(
                 });
                 sink(ChatEvent::Refresh);
                 return TurnOutcome::failure();
+            }
+            // A brief provider hiccup before any tool call gets one quiet retry.
+            if provider_retries == 0
+                && !made_tool_call
+                && done_summaries.is_empty()
+                && written_paths.is_empty()
+                && round + 1 < max_rounds
+            {
+                provider_retries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                continue;
             }
             // If this turn already made tool progress, post that progress in a
             // plain line instead of a generic failure line. This keeps the real

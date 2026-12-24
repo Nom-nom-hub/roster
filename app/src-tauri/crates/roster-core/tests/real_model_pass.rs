@@ -924,7 +924,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", sales.id),
-            "Open a hiring opening with open_candidate for a QA Bot in Engineering. Use position 'QA Bot', title 'QA Bot', dept 'Engineering', duties ['Check every release', 'Report bugs clearly'], tone 'green', reason 'Checks every release', cost_per_day 12. Do not call ask_candidate or propose_hire; I will handle the rest. Then tell me the candidate id and cost per day.",
+            "Call open_candidate exactly once for a QA Bot in Engineering. Use position 'QA Bot', title 'QA Bot', dept 'Engineering', duties ['Check every release', 'Report bugs clearly'], tone 'green', reason 'Checks every release', cost_per_day 12. Do not call ask_candidate, propose_hire, or any other tool. Then stop and reply with the candidate id and cost per day.",
             None,
         )
         .await;
