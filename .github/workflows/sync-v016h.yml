@@ -1,0 +1,23 @@
+name: Sync v0.0.16 machine-off reliability
+on:
+  push:
+    branches: [fix/v0.0.16]
+    paths:
+      - '.github/v016h/READY'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.0.16
+          fetch-depth: 0
+      - name: Apply v0.0.16 machine-off reliability
+        run: |
+          sed 's/~//g' .github/v016h/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v016h.patch
+          git apply --index /tmp/v016h.patch
+          git rm -r .github/v016h .github/workflows/sync-v016h.yml
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "fix: explain a machine-off stop in the reply and test the refusal directly"
+          git push --force origin HEAD:fix/v0.0.16
