@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
     Approval, Company, CompanyState, Hand, Incident, Job, LogEntry, Message, Rule, Settings,
-    SettingsInput, APPROVAL_KINDS, JOB_STATUSES,
+    SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES,
 };
 use crate::positions::{find_position, ALL_TOOLS};
 
@@ -66,25 +66,50 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
             profile TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL,
             interview TEXT NOT NULL DEFAULT '[]',
-            hired INTEGER NOT NULL DEFAULT 0
+            hired INTEGER NOT NULL DEFAULT 0,
+            stage TEXT NOT NULL DEFAULT 'open',
+            proposed_by TEXT NOT NULL DEFAULT '',
+            proposed_name TEXT NOT NULL DEFAULT '',
+            proposed_why TEXT NOT NULL DEFAULT ''
         );
         "#,
     )
     .map_err(|e| format!("Could not prepare the candidates table: {e}"))?;
-    let mut stmt = conn
-        .prepare("PRAGMA table_info(approvals)")
-        .map_err(|e| format!("Could not read the approvals table: {e}"))?;
-    let columns: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|e| format!("Could not read the approvals table: {e}"))?
-        .filter_map(|r| r.ok())
-        .collect();
-    drop(stmt);
+    let columns = table_columns(conn, "approvals")?;
     if !columns.iter().any(|c| c == "hire_json") {
         conn.execute("ALTER TABLE approvals ADD COLUMN hire_json TEXT NOT NULL DEFAULT ''", [])
             .map_err(|e| format!("Could not add the hire column: {e}"))?;
     }
+    let candidate_columns = table_columns(conn, "candidates")?;
+    for (name, ddl) in [
+        ("stage", "ALTER TABLE candidates ADD COLUMN stage TEXT NOT NULL DEFAULT 'open'"),
+        ("proposed_by", "ALTER TABLE candidates ADD COLUMN proposed_by TEXT NOT NULL DEFAULT ''"),
+        ("proposed_name", "ALTER TABLE candidates ADD COLUMN proposed_name TEXT NOT NULL DEFAULT ''"),
+        ("proposed_why", "ALTER TABLE candidates ADD COLUMN proposed_why TEXT NOT NULL DEFAULT ''"),
+    ] {
+        if !candidate_columns.iter().any(|c| c == name) {
+            conn.execute(ddl, [])
+                .map_err(|e| format!("Could not add the candidate column {name}: {e}"))?;
+        }
+    }
+    let message_columns = table_columns(conn, "messages")?;
+    if !message_columns.iter().any(|c| c == "tools_json") {
+        conn.execute("ALTER TABLE messages ADD COLUMN tools_json TEXT NOT NULL DEFAULT ''", [])
+            .map_err(|e| format!("Could not add the message tools column: {e}"))?;
+    }
     Ok(())
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| format!("Could not read the {table} table: {e}"))?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| format!("Could not read the {table} table: {e}"))?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(columns)
 }
 
 fn init_schema(conn: &Connection) -> Result<(), String> {
@@ -114,7 +139,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             author TEXT NOT NULL,
             hand_id INTEGER,
             content TEXT NOT NULL,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            tools_json TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel, id);
         CREATE TABLE IF NOT EXISTS jobs (
@@ -147,7 +173,11 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             profile TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL,
             interview TEXT NOT NULL DEFAULT '[]',
-            hired INTEGER NOT NULL DEFAULT 0
+            hired INTEGER NOT NULL DEFAULT 0,
+            stage TEXT NOT NULL DEFAULT 'open',
+            proposed_by TEXT NOT NULL DEFAULT '',
+            proposed_name TEXT NOT NULL DEFAULT '',
+            proposed_why TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS approval_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -296,6 +326,12 @@ pub fn get_hand(conn: &Connection, id: i64) -> Result<Option<Hand>, String> {
 }
 
 fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
+    let tools_raw: String = row.get(7)?;
+    let tools: Vec<ToolAction> = if tools_raw.trim().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(&tools_raw).unwrap_or_default()
+    };
     Ok(Message {
         id: row.get(0)?,
         channel: row.get(1)?,
@@ -304,12 +340,13 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
         hand_id: row.get(4)?,
         content: row.get(5)?,
         created_at: row.get(6)?,
+        tools,
     })
 }
 
 pub fn list_messages(conn: &Connection) -> Result<Vec<Message>, String> {
     let mut stmt = conn
-        .prepare("SELECT id, channel, role, author, hand_id, content, created_at FROM messages ORDER BY id")
+        .prepare("SELECT id, channel, role, author, hand_id, content, created_at, tools_json FROM messages ORDER BY id")
         .map_err(|e| format!("Could not read the messages: {e}"))?;
     let rows = stmt
         .query_map([], message_from_row)
@@ -341,7 +378,39 @@ pub fn insert_message(
         hand_id,
         content: content.to_string(),
         created_at: now,
+        tools: Vec::new(),
     })
+}
+
+/// Save a hand message together with the tool chips it earned.
+pub fn insert_message_with_tools(
+    conn: &Connection,
+    channel: &str,
+    role: &str,
+    author: &str,
+    hand_id: Option<i64>,
+    content: &str,
+    tools: &[ToolAction],
+) -> Result<Message, String> {
+    let mut message = insert_message(conn, channel, role, author, hand_id, content)?;
+    if !tools.is_empty() {
+        let raw = serde_json::to_string(tools).map_err(|e| format!("Could not save the tool notes: {e}"))?;
+        conn.execute("UPDATE messages SET tools_json = ?1 WHERE id = ?2", params![raw, message.id])
+            .map_err(|e| format!("Could not save the tool notes: {e}"))?;
+        message.tools = tools.to_vec();
+    }
+    Ok(message)
+}
+
+/// Largest id of a Teck message in a channel, used to stop auto replies
+/// when Teck sends something new.
+pub fn latest_user_message_id(conn: &Connection, channel: &str) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel = ?1 AND role = 'user'",
+        params![channel],
+        |row| row.get(0),
+    )
+    .map_err(|e| format!("Could not read the messages: {e}"))
 }
 
 fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {

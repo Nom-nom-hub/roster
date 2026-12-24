@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { Approval, CompanyState, PositionView, Rule } from '../types';
 import { api } from '../lib/api';
 import { KIND_LABEL, formatTime, formatWhen } from '../lib/format';
@@ -10,12 +10,14 @@ export function SidePanel({
   onState,
   onOpenBoard,
   notify,
+  focusApprovalId,
 }: {
   state: CompanyState;
   positions: PositionView[];
   onState: (state: CompanyState) => void;
   onOpenBoard: () => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
+  focusApprovalId?: number | null;
 }) {
   const pending = state.approvals.filter((a) => a.status === 'pending');
   const signed = state.approvals.find((a) => a.status === 'approved');
@@ -29,6 +31,16 @@ export function SidePanel({
   const [busyId, setBusyId] = useState<number | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [showSigned, setShowSigned] = useState(true);
+
+  useEffect(() => {
+    if (focusApprovalId == null) return;
+    const el = document.getElementById(`approval-card-${focusApprovalId}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('approval-card--focus');
+    const timer = window.setTimeout(() => el.classList.remove('approval-card--focus'), 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusApprovalId]);
 
   const [newRule, setNewRule] = useState('');
   const [ruleError, setRuleError] = useState<string | null>(null);
@@ -234,7 +246,7 @@ export function SidePanel({
             const editing = editingId === approval.id;
             const busy = busyId === approval.id;
             return (
-              <div className="approval-card" key={approval.id}>
+              <div className="approval-card" key={approval.id} id={`approval-card-${approval.id}`}>
                 <div className="approval-card__head">
                   <span className="approval-card__label">
                     <Icon name="lock" size={13} /> Needs your sign-off
@@ -317,6 +329,12 @@ export function SidePanel({
                         <span>Role</span>
                         <b>{approval.hire.title}</b>
                       </div>
+                      {approval.hire.chiefAgreed ? (
+                        <div className="hire-card__chief">
+                          <Icon name="check" size={12} strokeWidth={2.4} />
+                          <span>Chief of Staff agreed</span>
+                        </div>
+                      ) : null}
                       <p className="hire-card__why">{approval.hire.why}</p>
                       {approval.hire.interview.length > 0 ? (
                         <div className="hire-card__qa">

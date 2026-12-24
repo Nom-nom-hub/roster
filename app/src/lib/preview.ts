@@ -28,12 +28,12 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 
-const ALL_TOOLS = ['add_job', 'move_job', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'open_candidate', 'ask_candidate', 'propose_hire'];
+const ALL_TOOLS = ['add_job', 'move_job', 'request_approval', 'propose_rule', 'report_incident', 'list_board', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire'];
 
 const POSITIONS: PositionView[] = [
   {
     id: 'chief-of-staff', title: 'Chief of Staff', dept: 'Leadership', tone: 'purple', variant: 0,
-    duties: ['Run the morning brief and keep Teck on the two things that matter.', 'Keep the job board moving and hand work to the right hand.', 'Turn what the team agrees on into jobs with one owner.'],
+    duties: ['Run the morning brief and keep Teck on the two things that matter.', 'Keep the job board moving and hand work to the right hand.', 'Turn what the team agrees on into jobs with one owner.', 'Hear hire proposals in # general and endorse or turn them down before a hire card goes to Teck.'],
     tools: ALL_TOOLS,
     signoff: ["Any message that leaves the company needs Teck's approval.", 'Never change a rule without saying why in # general.'],
   },
@@ -146,7 +146,7 @@ export function createPreviewApi(): RosterApi {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.2',
+        version: '0.0.3',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -296,6 +296,7 @@ export function createPreviewApi(): RosterApi {
         `Hire: ${draft.name}`,
         `Role: ${draft.title} (${draft.position})`,
         `Why: ${draft.why}`,
+        ...(draft.chiefAgreed ? ['Chief of Staff agreed.'] : []),
         ...(draft.interview.length ? ['', 'Interview:', ...draft.interview.flatMap((qa) => [`Q: ${qa.question}`, `A: ${qa.answer}`])] : []),
       ].join('\n');
       const now = Date.now();
@@ -375,7 +376,7 @@ export function createPreviewApi(): RosterApi {
     async checkUpdate(): Promise<UpdateInfo> {
       return {
         status: 'error',
-        currentVersion: '0.0.2',
+        currentVersion: '0.0.3',
         latestVersion: null,
         url: null,
         message: 'Update check runs in the desktop app.',

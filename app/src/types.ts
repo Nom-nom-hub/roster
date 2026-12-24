@@ -36,6 +36,12 @@ export interface PositionView {
   signoff: string[];
 }
 
+export interface ToolChip {
+  kind: 'job' | 'approval' | 'note' | string;
+  id: number | null;
+  label: string;
+}
+
 export interface Message {
   id: number;
   channel: string;
@@ -44,6 +50,7 @@ export interface Message {
   handId: number | null;
   content: string;
   createdAt: number;
+  tools?: ToolChip[];
 }
 
 export interface Job {
@@ -72,6 +79,7 @@ export interface HireDraft {
   why: string;
   profile: string;
   interview: InterviewQa[];
+  chiefAgreed?: boolean;
 }
 
 export interface Approval {
@@ -181,7 +189,7 @@ export type ChatEvent =
   | { type: 'turnStart'; requestId: string; handId: number; handName: string }
   | { type: 'delta'; requestId: string; handId: number; text: string }
   | { type: 'turnEnd'; requestId: string; handId: number }
-  | { type: 'tool'; requestId: string; handName: string; summary: string }
+  | { type: 'tool'; requestId: string; handName: string; summary: string; label: string; kind: string; targetId: number | null }
   | { type: 'refresh' }
   | { type: 'stopped'; requestId: string }
   | { type: 'error'; requestId: string; message: string }
@@ -193,7 +201,7 @@ export interface Draft {
   handName: string;
   channel: string;
   text: string;
-  tools: string[];
+  tools: ToolChip[];
 }
 
 export interface ChatError {

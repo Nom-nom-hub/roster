@@ -9,11 +9,13 @@ export function Board({
   onState,
   onOpenHire,
   notify,
+  focusJobId,
 }: {
   state: CompanyState;
   onState: (state: CompanyState) => void;
   onOpenHire: () => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
+  focusJobId?: number | null;
 }) {
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
@@ -23,6 +25,16 @@ export function Board({
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState<number | null>(null);
   const [overColumn, setOverColumn] = useState<JobStatus | null>(null);
+
+  useEffect(() => {
+    if (focusJobId == null) return;
+    const el = document.getElementById(`job-card-${focusJobId}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('is-focus');
+    const timer = window.setTimeout(() => el.classList.remove('is-focus'), 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusJobId]);
 
   useEffect(() => {
     if (ownerId === '' && state.hands.length > 0) setOwnerId(state.hands[0].id);
@@ -199,6 +211,7 @@ export function Board({
                       jobs.map((job) => (
                         <article
                           key={job.id}
+                          id={`job-card-${job.id}`}
                           className={`job-card ${dragging === job.id ? 'is-dragging' : ''} ${job.status === 'done' ? 'job-card--done' : ''}`}
                           draggable
                           onDragStart={(e) => onDragStart(e, job)}

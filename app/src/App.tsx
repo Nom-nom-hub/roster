@@ -30,6 +30,8 @@ export default function App() {
   const [modal, setModal] = useState<null | 'hire' | 'settings'>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [newHandId, setNewHandId] = useState<number | null>(null);
+  const [focusJobId, setFocusJobId] = useState<number | null>(null);
+  const [focusApprovalId, setFocusApprovalId] = useState<number | null>(null);
 
   const channelRef = useRef(channel);
   channelRef.current = channel;
@@ -104,7 +106,7 @@ export default function App() {
           const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
           setDrafts((list) => [
             ...list.filter((d) => !(d.requestId === event.requestId && d.handId === event.handId)),
-            { requestId: event.requestId, handId: event.handId, handName: event.handName, channel: ch, text: '', tools: [] },
+            { requestId: event.requestId, handId: event.handId, handName: event.handName, channel: ch, text: '', tools: [] as Draft['tools'] },
           ]);
           break;
         }
@@ -118,7 +120,15 @@ export default function App() {
         case 'tool':
           setDrafts((list) =>
             list.map((d) =>
-              d.requestId === event.requestId && d.handName === event.handName ? { ...d, tools: [...d.tools, event.summary] } : d,
+              d.requestId === event.requestId && d.handName === event.handName
+                ? {
+                    ...d,
+                    tools: [
+                      ...d.tools,
+                      { kind: event.kind, id: event.targetId, label: event.label || event.summary },
+                    ],
+                  }
+                : d,
             ),
           );
           break;
@@ -211,7 +221,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.2'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.3'}`;
     }
   })();
 
@@ -309,13 +319,23 @@ export default function App() {
             activeRequest={activeRequest}
             onSend={sendMessage}
             onStop={stop}
-            onOpenBoard={() => setView('board')}
+            onOpenBoard={(jobId) => {
+              setFocusJobId(jobId ?? null);
+              setView('board');
+            }}
+            onOpenApproval={(approvalId) => setFocusApprovalId(approvalId)}
             onOpenHire={() => setModal('hire')}
             onOpenSettings={() => setModal('settings')}
             onDismissError={(id) => setErrors((list) => list.filter((e) => e.id !== id))}
           />
         ) : (
-          <Board state={state} onState={setState} onOpenHire={() => setModal('hire')} notify={notify} />
+          <Board
+            state={state}
+            onState={setState}
+            onOpenHire={() => setModal('hire')}
+            notify={notify}
+            focusJobId={focusJobId}
+          />
         )}
 
         <SidePanel
@@ -324,6 +344,7 @@ export default function App() {
           onState={setState}
           onOpenBoard={() => setView('board')}
           notify={notify}
+          focusApprovalId={focusApprovalId}
         />
       </div>
 
