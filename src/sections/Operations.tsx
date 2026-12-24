@@ -20,7 +20,7 @@ export function PayrollSection() {
               Payroll <em>you can see.</em>
             </h2>
             <p className="lead">
-              Every department shows what it costs per day. You set the cap. When a desk reaches it, the bot
+              Every department shows what it costs per day. You set the cap. When a desk reaches it, the hand
               stops and asks instead of spending more.
             </p>
             <ul className="check-list">
@@ -73,7 +73,7 @@ export function PayrollSection() {
             <div className="payroll-tabs">
               <span className="is-active">Daily</span>
               <span>Weekly</span>
-              <span>By bot</span>
+              <span>By hand</span>
             </div>
             <div className="payroll-rows">
               {PAY_ROWS.map(({ dept, bot, amount, width }) => (
@@ -126,7 +126,7 @@ export function PayrollSection() {
               </div>
             </div>
             <div className="payroll-foot">
-              <Icon name="shield" size={13} /> At the cap, bots pause and ask. They never spend past it.
+              <Icon name="shield" size={13} /> At the cap, hands pause and ask. They never spend past it.
             </div>
           </div>
         </div>
@@ -240,7 +240,7 @@ export function DryRunSection() {
           <div className="section-side">
             <p>
               Before the company touches a real account, watch a full day run at 10x speed on fake data. See
-              what each bot picks up, what it drafts and where it stops for you.
+              what each hand picks up, what it drafts and where it stops for you.
             </p>
             <p>When the day looks right, flip the company live. Nothing before that point leaves the room.</p>
           </div>

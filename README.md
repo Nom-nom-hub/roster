@@ -1,6 +1,6 @@
 # Roster
 
-**Your company of AI bots.** Roster is a free, open-source desktop app that gives one person or a small company a team of AI bots with real positions, tools, sign-off rules and shared memory.
+**Your company of AI hands.** Roster is a free, open-source desktop app that gives one person or a small company a team of AI hands with real positions, tools, sign-off rules and shared memory.
 
 This repository holds the public landing page for Roster, plus the GitHub Pages workflow that publishes it.
 
@@ -11,27 +11,27 @@ This repository holds the public landing page for Roster, plus the GitHub Pages 
 
 The page is one long, static landing page with fourteen sections:
 
-1. **Hero** — "Your company of AI bots." with a download button, a demo jump link and a live-looking Roster window: bot sidebar, company channel, morning briefing, job board and an approval card.
-2. **Work with bots like teammates** — the one-window home base, a group chat where `@finance` gets answered by the right bots, live desks, and a row of pastel bot faces.
+1. **Hero** — "Your company of AI hands." with a download button, a demo jump link and a live-looking Roster window: hand sidebar, company channel, morning briefing, job board and an approval card.
+2. **Work with hands like teammates** — the one-window home base, a group chat where `@finance` gets answered by the right hands, live desks, and a row of pastel hand faces.
 3. **Everything you'd want in a teammate** — nine feature cards, each with a built mockup: own computer, teach once, memory, approval gate, schedules, any brain, shadow training, job reviews and clean firing.
-4. **A real company, with real positions** — the org chart with six departments, a chief of staff bot, and a full position card.
+4. **A real company, with real positions** — the org chart with six departments, a chief of staff hand, and a full position card.
 5. **The team works together, and never oversteps** — a shared work board with claimed jobs, a handoff thread, shared memory and an activity log.
-6. **The company grows itself** — a job opening written by a bot in chat, a Hire button, a new bot in the sidebar and auto-hire limits.
-7. **It gets sharper every week** — the handbook a bot writes, with a new rule highlighted, an incident entry and observed patterns.
+6. **The company grows itself** — a job opening written by a hand in chat, a Hire button, a new hand in the sidebar and auto-hire limits.
+7. **It gets sharper every week** — the handbook a hand writes, with a new rule highlighted, an incident entry and observed patterns.
 8. **Payroll you can see** — daily cost by department, a total and a cap slider.
 9. **Dry run day** — an interactive timeline scrubber that plays a full fake day at 10x speed before going live.
 10. **The company can serve your customers** — an inbox item, the Support desk picking it up, a drafted reply and a send approval.
 11. **Ready-made companies** — three starter companies and five department packs, shown as templates to install and edit.
 12. **Clear control** — four trust cards and an open-source banner showing the company folder.
 13. **Your day** — a morning brief on the page and on a phone mockup.
-14. **Closing CTA** — "Hire your first bot." with download and GitHub links, then the footer.
+14. **Closing CTA** — "Hire your first hand." with download and GitHub links, then the footer.
 
 ## Tech
 
 - [Vite](https://vite.dev/) + [React](https://react.dev/) + TypeScript
 - Plain CSS with custom properties. No CSS framework.
 - Fonts are bundled locally with Fontsource: **Geist**, **Geist Mono** and **Instrument Serif** (all SIL Open Font License). The site makes no font requests to third parties.
-- All product art, icons, bot faces and mockups are hand-built HTML, CSS and inline SVG. There are no stock images.
+- All product art, icons, hand faces and mockups are hand-built HTML, CSS and inline SVG. There are no stock images.
 - No backend, no accounts, no cookies, no analytics and no tracking. The only outbound links are to GitHub.
 
 ## Run it locally
@@ -79,7 +79,7 @@ When the first desktop build is ready, publish it as a GitHub Release with the W
 | Payroll, dry run, customer email flow | `src/sections/Operations.tsx` |
 | Template catalog | `src/sections/Catalog.tsx` |
 | Control, open source banner, your day, CTA, footer | `src/sections/Close.tsx` |
-| Bot faces, icons, shared constants | `src/components/art.tsx` |
+| Hand faces, icons, shared constants | `src/components/art.tsx` |
 | Design tokens, type, buttons, top bar, hero, home base | `src/styles.css` |
 | Feature card styles | `src/styles/features.css` |
 | Company section styles | `src/styles/company.css` |
@@ -89,8 +89,8 @@ When the first desktop build is ready, publish it as a GitHub Release with the W
 
 ### Design notes
 
-- Ground `#fdfdfc`, cards `#f2f1ee`, ink `#181715`, one warm accent `#e4603a`.
-- Seven pastel bot tones: brown, orange, red, green, blue, purple, pink.
+- Dark ground `#0B0B0D`, cards `#131317`, raised cards `#1A1A1F`, soft `#2A2A31` borders, warm off-white ink `#F4F2EE`, one soft coral accent `#FF7A52`.
+- Seven bright pastel hand tones: brown, orange, red, green, blue, purple, pink.
 - Cards use a 28px radius; content is capped at 1240px and centered at 1440 and 1920 widths.
 - The type scale uses tight tracking on Geist, with Instrument Serif italic for the accent phrase in each heading.
 - Every product mockup is decorative and exposes a full `aria-label` as `role="img"`, so screen readers get the point without reading hundreds of fake UI words.

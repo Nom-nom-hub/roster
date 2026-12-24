@@ -24,7 +24,7 @@ export function TrustSection() {
           </div>
           <div className="section-side">
             <p>
-              Every bot works inside the limits you set, on a machine you can open. You can see what it did,
+              Every hand works inside the limits you set, on a machine you can open. You can see what it did,
               what it can reach and what it is waiting to do.
             </p>
             <p>No mystery. No shared passwords. No action that leaves your machine without a trace.</p>
@@ -68,15 +68,15 @@ export function TrustSection() {
                 </div>
               </div>
             </div>
-            <h3>One machine per bot.</h3>
-            <p>Each bot lives in its own folder and sandbox, with its own files. Open it, inspect it, reset it.</p>
+            <h3>One machine per hand.</h3>
+            <p>Each hand lives in its own folder and sandbox, with its own files. Open it, inspect it, reset it.</p>
           </article>
 
           <article className="trust-card reveal reveal--delay-1">
             <div
               className="trust-art"
               role="img"
-              aria-label="A vault on your computer with masked keys for Stripe, Gmail and the ledger. Each key is owned by you. Bots ask for access but never see the key."
+              aria-label="A vault on your computer with masked keys for Stripe, Gmail and the ledger. Each key is owned by you. Hands ask for access but never see the key."
             >
               <div className="vault-win" aria-hidden="true">
                 <div className="vault-head">
@@ -99,12 +99,12 @@ export function TrustSection() {
                     <i>You</i>
                   </div>
                 ))}
-                <div className="vault-foot">Bots ask. They never see the key.</div>
+                <div className="vault-foot">Hands ask. They never see the key.</div>
               </div>
             </div>
             <h3>Credentials stay with you.</h3>
             <p>
-              Keys and logins live in your vault, not in a bot&rsquo;s memory. Each bot gets a narrow,
+              Keys and logins live in your vault, not in a hand&rsquo;s memory. Each hand gets a narrow,
               logged permission for one tool.
             </p>
           </article>
@@ -198,7 +198,7 @@ export function TrustSection() {
             </div>
             <h3>Every action has a receipt.</h3>
             <p>
-              Each click, file and send is logged with a screenshot, so you can see exactly what a bot did and
+              Each click, file and send is logged with a screenshot, so you can see exactly what a hand did and
               when.
             </p>
           </article>
@@ -224,7 +224,7 @@ export function TrustSection() {
           <div
             className="tree-card"
             role="img"
-            aria-label="Example company folder named acme-roster, containing roster.json for the team, handbook.md for the rules, a jobs folder, an approvals folder, a bots folder with a separate folder for Theo and June, and a logs folder with every action and screenshot."
+            aria-label="Example company folder named acme-roster, containing roster.json for the team, handbook.md for the rules, a jobs folder, an approvals folder, a hands folder with a separate folder for Theo and June, and a logs folder with every action and screenshot."
           >
             <div className="tree-head" aria-hidden="true">
               <WindowDots />
@@ -248,7 +248,7 @@ export function TrustSection() {
                 <i>├─</i> <span className="t-strong">approvals/</span> <em>waiting on you</em>
               </div>
               <div>
-                <i>├─</i> <span className="t-strong">bots/</span>
+                <i>├─</i> <span className="t-strong">hands/</span>
               </div>
               <div className="t-indent">
                 <i>├─</i> <span className="t-strong">theo/</span> <em>machine + memory</em>
@@ -408,7 +408,7 @@ export function DaySection() {
                         <BotFace bot={BOTS.theo} size={20} />
                         <BotFace bot={BOTS.milo} size={20} />
                         <BotFace bot={BOTS.sana} size={20} />
-                        <small>and 3 more bots worked</small>
+                        <small>and 3 more hands worked</small>
                       </div>
                     </div>
                     <div className="pb-section">
@@ -512,10 +512,10 @@ export function CtaSection() {
           <span className="cta-spark cta-spark--two" aria-hidden="true" />
           <span className="eyebrow">Free · open source · yours</span>
           <h2>
-            Hire your <em>first bot.</em>
+            Hire your <em>first hand.</em>
           </h2>
           <p>
-            Install Roster, pick a template and give your first bot a real job. It takes minutes. No card, no
+            Install Roster, pick a template and give your first hand a real job. It takes minutes. No card, no
             cloud account, no seat fee.
           </p>
           <div className="cta-actions">
@@ -559,7 +559,7 @@ export function Footer() {
         <div className="footer__top">
           <div className="footer__brand">
             <Logo />
-            <p>Your company of AI bots. Free and open source, on your own computer.</p>
+            <p>Your company of AI hands. Free and open source, on your own computer.</p>
             <a className="footer__repo" href={GITHUB_URL} target="_blank" rel="noreferrer">
               github.com/Nom-nom-hub/roster <Icon name="arrowUpRight" size={14} />
             </a>

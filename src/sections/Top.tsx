@@ -109,7 +109,7 @@ function HeroWindow() {
       className="hero-window reveal"
       id="demo"
       role="img"
-      aria-label="Roster app window for Acme Studio. The sidebar lists six bots with names, titles and pastel faces. In the company channel, Mara posts the morning briefing and the team talks about the day's work. A job board shows active jobs, and an approval request asks Teck to approve, edit or discard 14 invoices."
+      aria-label="Roster app window for Acme Studio. The sidebar lists six hands with names, titles and pastel faces. In the company channel, Mara posts the morning briefing and the hands talk about the day's work. A job board shows active jobs, and an approval request asks Teck to approve, edit or discard 14 invoices."
     >
       <div className="window-frame hero-frame" aria-hidden="true">
         <div className="app-window">
@@ -126,7 +126,7 @@ function HeroWindow() {
                 <span className="workspace-switch__mark">A</span>
                 <span>
                   <strong>Acme Studio</strong>
-                  <small>6 bots · 7 jobs</small>
+                  <small>6 hands · 7 jobs</small>
                 </span>
                 <Icon name="chevron" size={14} />
               </div>
@@ -147,7 +147,7 @@ function HeroWindow() {
                 ))}
               </ul>
               <div className="rail-add">
-                <Icon name="plus" size={14} /> Add a bot
+                <Icon name="plus" size={14} /> Add a hand
               </div>
               <div className="rail-owner">
                 <HumanFace size={28} />
@@ -341,13 +341,13 @@ export function Hero() {
             <h1>
               <span>Your company</span>
               <span>
-                of <em>AI bots.</em>
+                of <em>AI hands.</em>
               </span>
             </h1>
           </div>
           <div className="hero-side reveal reveal--delay-1">
             <p className="hero-side__copy">
-              Every bot has a real job, its own computer, and a place on the team. Install Roster and your
+              Every hand has a real job, its own computer, and a place on the team. Install Roster and your
               company starts working. You stay in charge.
             </p>
             <div className="hero-actions">
@@ -378,7 +378,7 @@ export function Hero() {
         <div className="hero-caption reveal">
           <span>Acme Studio runs on Roster</span>
           <span className="hero-caption__dot" />
-          <span>6 bots, 6 real jobs</span>
+          <span>6 hands, 6 real jobs</span>
           <span className="hero-caption__dot" />
           <span>One window</span>
         </div>
@@ -403,7 +403,7 @@ function TeamWindow() {
     <div
       className="team-window-wrap reveal"
       role="img"
-      aria-label="Roster company window. A rail lists the company channels and direct chats with each bot. In the general channel, Teck asks finance what the company spent this week. Theo from Finance answers with the total, $1,284.60, and a small breakdown. June from Sales adds that a renewal can cover the gap, and Mara says she will hold the ad top-up for approval. A panel on the right shows live screens for four bots, their current jobs and one waiting approval."
+      aria-label="Roster company window. A rail lists the company channels and direct chats with each hand. In the general channel, Teck asks finance what the company spent this week. Theo from Finance answers with the total, $1,284.60, and a small breakdown. June from Sales adds that a renewal can cover the gap, and Mara says she will hold the ad top-up for approval. A panel on the right shows live screens for four hands, their current jobs and one waiting approval."
     >
       <div className="window-frame" aria-hidden="true">
         <div className="app-window">
@@ -700,26 +700,26 @@ export function TeamSection() {
           <div>
             <span className="eyebrow">Home base</span>
             <h2>
-              Work with bots <em>like teammates.</em>
+              Work with hands <em>like teammates.</em>
             </h2>
           </div>
           <div className="section-side">
             <p>
-              Roster is the one window where your whole team lives. Every bot has its own chat, its own live
+              Roster is the one window where your whole team lives. Every hand has its own chat, its own live
               screen, its own jobs and its own approvals.
             </p>
             <p>
-              Need the whole company? Ask in one channel. The right bots pick it up and answer together.
+              Need the whole company? Ask in one channel. The right hands pick it up and answer together.
             </p>
             <p>
-              Roster is home base. When you are ready, the same bots can also be added to Discord or Slack.
+              Roster is home base. When you are ready, the same hands can also be added to Discord or Slack.
             </p>
           </div>
         </div>
 
         <TeamWindow />
 
-        <div className="parade reveal" role="img" aria-label="Eight Roster bots in a row: Sana in brown, June in orange, Nova in red, Theo in green, Milo in blue, Mara in purple, Rae in pink and Ada in purple.">
+        <div className="parade reveal" role="img" aria-label="Eight Roster hands in a row: Sana in brown, June in orange, Nova in red, Theo in green, Milo in blue, Mara in purple, Rae in pink and Ada in purple.">
           <div className="parade__row" aria-hidden="true">
             {PARADE.map(({ bot, tilt }) => (
               <div className="parade__item" key={`${bot.name}-parade`} style={{ '--tilt': `${tilt}deg` } as CSSProperties}>

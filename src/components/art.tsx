@@ -62,13 +62,13 @@ export function HumanFace({ size = 30, label = 'Teck', tone = 'sand' }: { size?:
 export function RosterMark({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-      <rect width="64" height="64" rx="19" fill="#171614" />
-      <circle cx="24" cy="27" r="11.5" fill="#f28c4b" />
-      <circle cx="42" cy="37" r="11.5" fill="#8b6fe8" />
-      <circle cx="27" cy="29" r="2.1" fill="#171614" />
-      <circle cx="20.5" cy="29" r="2.1" fill="#171614" />
-      <circle cx="44.5" cy="39" r="2.1" fill="#171614" />
-      <circle cx="38" cy="39" r="2.1" fill="#171614" />
+      <rect width="64" height="64" rx="19" fill="#f4f2ee" />
+      <circle cx="24" cy="27" r="11.5" fill="#ff7a52" />
+      <circle cx="42" cy="37" r="11.5" fill="#a78cf2" />
+      <circle cx="27" cy="29" r="2.1" fill="#0b0b0d" />
+      <circle cx="20.5" cy="29" r="2.1" fill="#0b0b0d" />
+      <circle cx="44.5" cy="39" r="2.1" fill="#0b0b0d" />
+      <circle cx="38" cy="39" r="2.1" fill="#0b0b0d" />
     </svg>
   );
 }

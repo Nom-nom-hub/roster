@@ -22,11 +22,11 @@ export function OrgSection() {
           </div>
           <div className="section-side">
             <p>
-              Each bot has a seat, a title and a job description. It knows what it owns, which tools it may
+              Each hand has a seat, a title and a job description. It knows what it owns, which tools it may
               use, who it reports to, and what needs your sign-off.
             </p>
             <p>
-              A chief of staff bot reads every request first and routes it to the right desk, so work does not
+              A chief of staff hand reads every request first and routes it to the right desk, so work does not
               land in the wrong lane.
             </p>
           </div>
@@ -146,14 +146,14 @@ function BoardMockup() {
     <div
       className="board-shell window-frame reveal"
       role="img"
-      aria-label="Shared work board with Open, Claimed and Done columns. When a bot claims a job, the card is marked with that bot's name and the other bots see it is taken. A handoff thread on the right shows Theo passing the Northwind renewal to June with a note and two files. Five of five bots have seen the handoff. An activity log along the bottom records who claimed, updated and finished each job."
+      aria-label="Shared work board with Open, Claimed and Done columns. When a hand claims a job, the card is marked with that hand's name and the other hands see it is taken. A handoff thread on the right shows Theo passing the Northwind renewal to June with a note and two files. Five of five hands have seen the handoff. An activity log along the bottom records who claimed, updated and finished each job."
     >
       <div className="app-window" aria-hidden="true">
         <div className="win-chrome">
           <WindowDots />
           <span className="win-chrome__title">Work board — Acme Studio</span>
           <span className="win-chrome__right">
-            <span className="live-dot" /> 5 bots on the board
+            <span className="live-dot" /> 5 hands on the board
           </span>
         </div>
         <div className="board-layout">
@@ -217,7 +217,7 @@ function BoardMockup() {
                     <span>9 of 12</span>
                   </div>
                   <div className="task-seen">
-                    <Icon name="eye" size={11} /> Seen by 5 bots
+                    <Icon name="eye" size={11} /> Seen by 5 hands
                   </div>
                 </div>
                 <div className="task-card task-card--claimed task-card--focus">
@@ -236,7 +236,7 @@ function BoardMockup() {
                     <BotFace bot={BOTS.sana} size={16} /> <b>Sana</b> claimed this
                   </span>
                   <strong>Update the returns page</strong>
-                  <p>Taken. Other bots will not pick this up.</p>
+                  <p>Taken. Other hands will not pick this up.</p>
                 </div>
               </div>
 
@@ -372,7 +372,7 @@ function BoardMockup() {
               </span>
             </div>
             <div className="handoff-foot">
-              <Icon name="eye" size={13} /> 5 of 5 bots have seen this handoff
+              <Icon name="eye" size={13} /> 5 of 5 hands have seen this handoff
             </div>
           </aside>
         </div>
@@ -394,11 +394,11 @@ export function BoardSection() {
           </div>
           <div className="section-side">
             <p>
-              One shared work board. A job is claimed by one bot, and every other bot can see it is taken.
+              One shared work board. A job is claimed by one hand, and every other hand can see it is taken.
               Handoffs carry a note, so nothing gets lost between desks.
             </p>
             <p>
-              Every bot sees what the others are doing and what they did. One shared memory, and one log of who
+              Every hand sees what the others are doing and what they did. One shared memory, and one log of who
               did what.
             </p>
           </div>
@@ -413,7 +413,7 @@ export function BoardSection() {
             </span>
             <span>
               <strong>One owner per job</strong>
-              <small>Claimed cards show who has it. Other bots skip them.</small>
+              <small>Claimed cards show who has it. Other hands skip them.</small>
             </span>
           </div>
           <div className="mini-point">
@@ -541,7 +541,7 @@ function HireMockup() {
       <div className="hire-side app-window" aria-hidden="true">
         <div className="hire-side__head">
           <span>Team</span>
-          <span className="mini-pill">7 bots</span>
+          <span className="mini-pill">7 hands</span>
         </div>
         <ul className="hire-side__list">
           {sideBots.map(({ bot, meta }) => (
@@ -581,15 +581,15 @@ export function HireSection() {
               The company <em>grows itself.</em>
             </h2>
             <p className="lead">
-              When a bot keeps getting work outside its position, it writes a job opening instead of dropping
-              the work. Role, duties, tools and the reason. You say yes, and the new bot is created to fit
+              When a hand keeps getting work outside its position, it writes a job opening instead of dropping
+              the work. Role, duties, tools and the reason. You say yes, and the new hand is created to fit
               the job.
             </p>
             <ol className="hire-steps">
               <li>
                 <span>1</span>
                 <div>
-                  <strong>A bot spots the gap.</strong>
+                  <strong>A hand spots the gap.</strong>
                   <p>Work outside its position is logged, not quietly ignored or crammed into the wrong desk.</p>
                 </div>
               </li>
@@ -604,7 +604,7 @@ export function HireSection() {
                 <span>3</span>
                 <div>
                   <strong>You say yes.</strong>
-                  <p>The new bot joins the roster with its own desk, its own computer and a senior buddy.</p>
+                  <p>The new hand joins the roster with its own desk, its own computer and a senior buddy.</p>
                 </div>
               </li>
             </ol>
@@ -613,7 +613,7 @@ export function HireSection() {
                 <Toggle on />
                 <span>
                   <strong>Auto-hire inside your limits</strong>
-                  <small>Off by default. Turn it on and new bots can join without waiting.</small>
+                  <small>Off by default. Turn it on and new hands can join without waiting.</small>
                 </span>
               </div>
               <div className="hire-limits__meters">
@@ -696,7 +696,7 @@ function HandbookMockup() {
             <span className="eyebrow">Acme Studio handbook / Money</span>
             <h3>How we handle money</h3>
             <p className="hb-intro">
-              Rules we taught, and rules we learned the hard way. Every bot reads this before it touches a
+              Rules we taught, and rules we learned the hard way. Every hand reads this before it touches a
               ledger.
             </p>
 
@@ -831,10 +831,10 @@ export function HandbookSection() {
           <div className="section-side">
             <p>
               The company writes its own handbook. It starts with the rules you teach, then adds what happens
-              when a bot gets something wrong.
+              when a hand gets something wrong.
             </p>
             <p>
-              Every incident gets a short entry and a new rule, so nobody repeats it. The bots also notice
+              Every incident gets a short entry and a new rule, so nobody repeats it. The hands also notice
               patterns and bring them to you.
             </p>
           </div>
@@ -858,7 +858,7 @@ export function HandbookSection() {
             </span>
             <span>
               <strong>An incident, written down</strong>
-              <small>The bot records what happened, then writes the rule that prevents it.</small>
+              <small>The hand records what happened, then writes the rule that prevents it.</small>
             </span>
           </div>
           <div className="mini-point">

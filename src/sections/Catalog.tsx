@@ -294,7 +294,7 @@ export function CatalogSection() {
               department pack to the team you have.
             </p>
             <p>
-              Every one is a template. Install it, then rename a bot, change a rule, add a tool or remove a
+              Every one is a template. Install it, then rename a hand, change a rule, add a tool or remove a
               desk.
             </p>
           </div>
@@ -320,7 +320,7 @@ export function CatalogSection() {
                 </div>
               </div>
               <div className="catalog-meta">
-                <span>5 bots · 4 desks</span>
+                <span>5 hands · 4 desks</span>
                 <span className="mini-pill">Install &amp; edit</span>
               </div>
             </div>
@@ -341,7 +341,7 @@ export function CatalogSection() {
                 </div>
               </div>
               <div className="catalog-meta">
-                <span>6 bots · 4 desks</span>
+                <span>6 hands · 4 desks</span>
                 <span className="mini-pill">Install &amp; edit</span>
               </div>
             </div>
@@ -362,7 +362,7 @@ export function CatalogSection() {
                 </div>
               </div>
               <div className="catalog-meta">
-                <span>5 bots · 4 desks</span>
+                <span>5 hands · 4 desks</span>
                 <span className="mini-pill">Install &amp; edit</span>
               </div>
             </div>

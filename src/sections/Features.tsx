@@ -251,7 +251,7 @@ function MemoryArt() {
       </div>
       <div className="mem-foot">
         <span>
-          <i className="dot dot--green" /> Shared by every bot
+                      <i className="dot dot--green" /> Shared by every hand
         </span>
         <span>Last updated 2 min ago</span>
       </div>
@@ -356,7 +356,7 @@ function BrainArt() {
       <div className="brain-head">
         <span>
           <strong>Model</strong>
-          <small>For every bot in Acme Studio</small>
+          <small>For every hand in Acme Studio</small>
         </span>
         <span className="mini-pill mini-pill--green">
           <Icon name="shield" size={11} /> Local-first
@@ -387,7 +387,7 @@ function BrainArt() {
       <div className="brain-foot">
         <Icon name="lock" size={13} />
         <span>
-          <strong>Keys live in your vault.</strong> Bots ask for access; they never see the key.
+          <strong>Keys live in your vault.</strong> Hands ask for access; they never see the key.
         </span>
       </div>
     </div>
@@ -622,11 +622,11 @@ export function Features() {
           </div>
           <div className="section-side">
             <p>
-              A real position, a computer of its own, and a memory that grows on the job. Each bot can plan,
+              A real position, a computer of its own, and a memory that grows on the job. Each hand can plan,
               act, ask for help and hand work over.
             </p>
             <p>
-              Every bot works the same way: pick up a job, use its tools, ask when it matters, write down what
+              Every hand works the same way: pick up a job, use its tools, ask when it matters, write down what
               it learned.
             </p>
           </div>
@@ -636,8 +636,8 @@ export function Features() {
           <FeatureCard
             index="01"
             kicker="Own computer"
-            title="Every bot has its own computer."
-            body="A browser, a shell, and a sandbox folder for each bot. Open it, watch it work, and inspect every file it touches."
+            title="Every hand has its own computer."
+            body="A browser, a shell, and a sandbox folder for each hand. Open it, watch it work, and inspect every file it touches."
             artLabel="A sandbox folder for Theo with a mini browser showing March invoices and a shell that matched 14 payments and flagged one."
           >
             <ComputerArt />
@@ -667,7 +667,7 @@ export function Features() {
             index="04"
             kicker="Approval gate"
             title="Nothing ships without your yes."
-            body="If a job sends, spends, deletes or publishes, the bot asks in chat first. Approve, edit or discard in one click."
+            body="If a job sends, spends, deletes or publishes, the hand asks in chat first. Approve, edit or discard in one click."
             artLabel="An approval request from Theo at Finance to send 14 invoices worth $18,240, with Approve, Edit and Discard choices."
           >
             <ApprovalArt />
@@ -677,7 +677,7 @@ export function Features() {
             index="05"
             kicker="Schedules"
             title="It shows up without being asked."
-            body="Run a job nightly or weekly and have the bot report back when it's done. Mornings start with the work already finished."
+            body="Run a job nightly or weekly and have the hand report back when it's done. Mornings start with the work already finished."
             artLabel="A schedules page with a nightly close at 02:00, an overdue chase on Mondays and a Friday digest. All are switched on, and tonight's close reports into the finance channel."
           >
             <ScheduleArt />
@@ -696,8 +696,8 @@ export function Features() {
           <FeatureCard
             index="07"
             kicker="Shadow training"
-            title="New bots learn beside a senior."
-            body="A new bot watches a senior bot's screen, then has its first jobs reviewed before it works alone. It earns its desk."
+            title="New hands learn beside a senior."
+            body="A new hand watches a senior hand's screen, then has its first jobs reviewed before it works alone. It earns its desk."
             artLabel="A shadow training screen. Nova watches Sana's live screen. Nova has watched 6 jobs, had 2 reviewed by Sana, and is one step from a first solo job."
           >
             <ShadowArt />
@@ -707,7 +707,7 @@ export function Features() {
             index="08"
             kicker="Job reviews"
             title="Missed work gets fixed, not ignored."
-            body="When a bot keeps missing the ask, the team calls a review. Retrain it or replace it, and the whole team votes on the fix."
+            body="When a hand keeps missing the ask, the team calls a review. Retrain it or replace it, and the whole team votes on the fix."
             artLabel="A job review for Theo's weekly invoice run. Three asks were missed. Three of four teammates vote to retrain, with a two-job shadow plan."
           >
             <ReviewArt />
@@ -716,8 +716,8 @@ export function Features() {
           <FeatureCard
             index="09"
             kicker="Clean firing"
-            title="Letting a bot go leaves nothing behind."
-            body="Fire a bot and it writes an exit handover first: what it learned, who it served, and which open jobs need a new owner."
+            title="Letting a hand go leaves nothing behind."
+            body="Fire a hand and it writes an exit handover first: what it learned, who it served, and which open jobs need a new owner."
             artLabel="An exit handover for Milo at Support. His folder is packed with 18 client notes, 7 rules, 5 playbooks and 2 open jobs reassigned to Sana."
             wide
           >
