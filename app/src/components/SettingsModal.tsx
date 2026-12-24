@@ -1,0 +1,209 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import type { CompanyState, TestResult } from '../types';
+import { api } from '../lib/api';
+import { formatMoney } from '../lib/format';
+import { useCountUp } from '../hooks';
+import { Icon } from './BotFace';
+import { Modal } from './Modal';
+
+export function SettingsModal({
+  state,
+  onState,
+  onClose,
+  notify,
+}: {
+  state: CompanyState;
+  onState: (state: CompanyState) => void;
+  onClose: () => void;
+  notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
+}) {
+  const s = state.settings;
+  const [baseUrl, setBaseUrl] = useState(s.baseUrl);
+  const [model, setModel] = useState(s.model);
+  const [apiKey, setApiKey] = useState(s.apiKey);
+  const [showKey, setShowKey] = useState(false);
+  const [cap, setCap] = useState(String(s.spendCapUsd));
+  const [priceIn, setPriceIn] = useState(String(s.priceInPerMtok));
+  const [priceOut, setPriceOut] = useState(String(s.priceOutPerMtok));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<TestResult | null>(null);
+
+  const spent = useCountUp(s.spentUsd);
+  const capValue = Number(cap) || 0;
+  const pct = capValue > 0 ? Math.min(100, (s.spentUsd / capValue) * 100) : 0;
+  const over = s.spentUsd >= s.spendCapUsd;
+
+  useEffect(() => {
+    setTest(null);
+  }, [baseUrl, model, apiKey]);
+
+  const input = () => ({
+    baseUrl: baseUrl.trim(),
+    model: model.trim(),
+    apiKey: apiKey.trim(),
+    spendCapUsd: Number(cap),
+    priceInPerMtok: Number(priceIn),
+    priceOutPerMtok: Number(priceOut),
+  });
+
+  const local = /localhost|127\.0\.0\.1|0\.0\.0\.0/.test(baseUrl);
+
+  const runTest = async () => {
+    if (testing) return;
+    setTesting(true);
+    setTest(null);
+    try {
+      const result = await api.testProvider(input());
+      setTest(result);
+    } catch (err) {
+      setTest({ ok: false, message: String(err), reply: '', model: model.trim(), latencyMs: 0 });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.saveSettings(input());
+      onState(next);
+      notify('ok', 'Settings saved');
+      onClose();
+    } catch (err) {
+      setError(String(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Settings"
+      subtitle="Your key, your model, your spend cap. Everything is stored in your company folder."
+      onClose={onClose}
+      wide
+    >
+      <form className="settings" onSubmit={save}>
+        <div className="settings__spend">
+          <div className="settings__spend-top">
+            <div>
+              <span className="field__label">Spent so far</span>
+              <strong className="settings__spend-total">{formatMoney(spent)}</strong>
+            </div>
+            <span className={`mini-pill ${over ? 'mini-pill--red' : pct > 80 ? 'mini-pill--orange' : 'mini-pill--green'}`}>
+              {over ? 'Cap reached' : `of ${formatMoney(s.spendCapUsd)} cap`}
+            </span>
+          </div>
+          <div className="spend-bar" role="progressbar" aria-valuemin={0} aria-valuemax={s.spendCapUsd} aria-valuenow={Math.min(s.spentUsd, s.spendCapUsd)} aria-label="Spend against the cap">
+            <i className={over ? 'is-over' : ''} style={{ width: `${pct}%` }} />
+          </div>
+          <p className="field__help">
+            Roster adds each call\u2019s token use at the prices below and stops the team when the cap is reached. Set the prices to match your provider; a local model can use 0.
+          </p>
+        </div>
+
+        <div className="settings__grid">
+          <label className="field">
+            <span className="field__label">Provider base URL</span>
+            <input
+              className="field__input field__input--mono"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://api.openai.com/v1"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <span className="field__help">
+              Any OpenAI-compatible endpoint: OpenAI, OpenRouter, Together, Groq, or a local model such as <code>http://localhost:11434/v1</code> (Ollama) or llama.cpp.
+            </span>
+          </label>
+
+          <label className="field">
+            <span className="field__label">Model</span>
+            <input
+              className="field__input field__input--mono"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="gpt-4o-mini"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <span className="field__help">Hands can override this on their own record when you hire them.</span>
+          </label>
+
+          <label className="field settings__key">
+            <span className="field__label">API key {local ? '(not needed for a local endpoint)' : ''}</span>
+            <div className="key-row">
+              <input
+                className="field__input field__input--mono"
+                type={showKey ? 'text' : 'password'}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={local ? 'Leave empty for a local model' : 'sk-…'}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="btn btn--light btn--small key-row__btn"
+                onClick={() => setShowKey((v) => !v)}
+                aria-label={showKey ? 'Hide API key' : 'Show API key'}
+              >
+                <Icon name="eye" size={14} /> {showKey ? 'Hide' : 'Show'}
+              </button>
+            </div>
+            <span className="field__help">The key stays in roster.db inside your company folder. It is sent only to the base URL above.</span>
+          </label>
+        </div>
+
+        <div className="settings__grid settings__grid--three">
+          <label className="field">
+            <span className="field__label">Spend cap (USD)</span>
+            <input className="field__input" inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} placeholder="5.00" />
+          </label>
+          <label className="field">
+            <span className="field__label">Input $ / 1M tokens</span>
+            <input className="field__input" inputMode="decimal" value={priceIn} onChange={(e) => setPriceIn(e.target.value)} placeholder="0.15" />
+          </label>
+          <label className="field">
+            <span className="field__label">Output $ / 1M tokens</span>
+            <input className="field__input" inputMode="decimal" value={priceOut} onChange={(e) => setPriceOut(e.target.value)} placeholder="0.60" />
+          </label>
+        </div>
+
+        {test ? (
+          <p className={`test-result ${test.ok ? 'test-result--ok' : 'test-result--fail'}`} role="status">
+            <Icon name={test.ok ? 'check' : 'alert'} size={15} strokeWidth={2.2} />
+            <span>
+              {test.message}
+              {test.ok && test.reply ? <> Reply: “{test.reply}”</> : null}
+            </span>
+          </p>
+        ) : null}
+        {error ? (
+          <p className="form-note form-note--error" role="alert">
+            <Icon name="alert" size={14} /> {error}
+          </p>
+        ) : null}
+
+        <div className="modal__actions modal__actions--split">
+          <button type="button" className="btn btn--light" onClick={() => void runTest()} disabled={testing || busy}>
+            {testing ? 'Testing…' : 'Test connection'}
+          </button>
+          <div className="modal__actions-right">
+            <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn--dark" disabled={busy}>
+              {busy ? 'Saving…' : 'Save settings'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}
