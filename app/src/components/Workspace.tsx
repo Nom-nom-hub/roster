@@ -72,6 +72,8 @@ export function Workspace({
   );
   const latest = handRuns[0] ?? null;
   const activeRun = handRuns.find((r) => r.status === 'running' || r.status === 'paused') ?? latest;
+  const machine = (state.machines ?? []).find((m) => m.handId === activeHandId);
+  const handOff = machine ? machine.hasMachine && !machine.enabled : false;
 
   const [editingId, setEditingId] = useState<number | 'new' | null>(null);
   const [name, setName] = useState('');
@@ -79,6 +81,9 @@ export function Workspace({
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [runJobId, setRunJobId] = useState<number | ''>('');
+  const [shot, setShot] = useState<{ runId: number; index: number; data: string } | null>(null);
+  const [shotError, setShotError] = useState<string | null>(null);
+  const [shotLoading, setShotLoading] = useState<string | null>(null);
 
   if (!hand) {
     return (
@@ -243,6 +248,36 @@ export function Workspace({
 
   const url = activeRun?.currentUrl?.trim() ?? '';
   const latestCard = state.approvals.find((a) => a.kind === 'playbook' && a.status === 'pending' && a.playbookRunId === activeRun?.id);
+  const viewingShot = activeRun && shot && shot.runId === activeRun.id ? shot : null;
+
+  const openShot = async (run: PlaybookRun, rel: string, index: number) => {
+    if (!rel) return;
+    setShotError(null);
+    setShotLoading(`${run.id}-${index}`);
+    try {
+      const data = await api.readScreenshot(hand.id, rel);
+      setShot({ runId: run.id, index, data });
+    } catch (err) {
+      setShot(null);
+      setShotError(String(err));
+    } finally {
+      setShotLoading(null);
+    }
+  };
+
+  const turnMachineOn = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const next = await api.setMachineEnabled(hand.id, true);
+      onState(next);
+      notify('ok', `${hand.name}'s machine is on`);
+    } catch (err) {
+      notify('error', String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <main className="main-pane workspace-page" aria-label="Workspace">
@@ -287,10 +322,29 @@ export function Workspace({
                 {url ? <Icon name="lock" size={11} /> : null}
                 <span>{url || 'about:blank'}</span>
               </div>
-              <span className={`mini-pill ${url ? 'mini-pill--green' : ''}`}>{url ? 'Live' : 'Idle'}</span>
+              <span className={`mini-pill ${handOff ? '' : url || viewingShot ? 'mini-pill--green' : ''}`}>
+                {handOff ? 'Off' : viewingShot ? 'Screenshot' : url ? 'Live' : 'Idle'}
+              </span>
             </div>
             <div className="ws-frame__view">
-              {webviewEnabled && !webviewError && url ? (
+              {handOff ? (
+                <div className="ws-frame__waiting ws-frame__waiting--off" role="status">
+                  <Icon name="server" size={22} />
+                  <strong>{hand.name}'s machine is off</strong>
+                  <p>Turn the machine on in Machines to run playbooks and open pages for {hand.name}.</p>
+                  <button type="button" className="btn btn--dark btn--small" disabled={busy} onClick={() => void turnMachineOn()}>
+                    Turn machine on
+                  </button>
+                </div>
+              ) : viewingShot ? (
+                <div className="ws-shot">
+                  <img src={viewingShot.data} alt={`Screenshot of step ${viewingShot.index + 1}`} className="ws-shot__img" />
+                  <div className="ws-shot__bar">
+                    <span>Step {viewingShot.index + 1} screenshot</span>
+                    <button type="button" className="btn btn--ghost btn--small" onClick={() => setShot(null)}>Close</button>
+                  </div>
+                </div>
+              ) : webviewEnabled && !webviewError && url ? (
                 <iframe key={url} className="ws-frame__iframe" src={url} title={`${hand.name}'s browser view`} sandbox="allow-same-origin allow-forms allow-scripts" referrerPolicy="no-referrer" />
               ) : webviewError ? (
                 <div className="ws-frame__waiting" role="status">
@@ -362,18 +416,41 @@ export function Workspace({
               <strong>Last steps</strong>
               {activeRun ? <span className="mini-pill">{activeRun.steps.length}</span> : null}
             </div>
+            {shotError ? (
+              <p className="form-note form-note--error" role="alert"><Icon name="alert" size={13} /> {shotError}</p>
+            ) : null}
             {activeRun && activeRun.steps.length > 0 ? (
               <ol className="ws-step-list">
-                {activeRun.steps.map((s, i) => (
-                  <li key={`${s.index}-${i}`} className={`ws-step ws-step--${s.status}`}>
-                    <span className="ws-step__dot" aria-hidden="true" />
-                    <span className="ws-step__body">
-                      <b>{i + 1}. {s.title}</b>
-                      <small>{kindLabel(s.kind)} · {s.status}{s.detail ? ` — ${s.detail}` : ''}</small>
-                      {s.url ? <small className="ws-step__url" title={s.url}>{s.url}</small> : null}
-                    </span>
-                  </li>
-                ))}
+                {activeRun.steps.map((s, i) => {
+                  const shotPath = s.screenshot ?? '';
+                  const selected = viewingShot?.index === i;
+                  const body = (
+                    <>
+                      <span className="ws-step__dot" aria-hidden="true" />
+                      <span className="ws-step__body">
+                        <b>{i + 1}. {s.title}</b>
+                        <small>{kindLabel(s.kind)} · {s.status}{s.detail ? ` — ${s.detail}` : ''}</small>
+                        {s.url ? <small className="ws-step__url" title={s.url}>{s.url}</small> : null}
+                        {shotPath ? (
+                          <small className="ws-step__shot">
+                            <Icon name="eye" size={11} /> {shotLoading === `${activeRun.id}-${i}` ? 'Loading screenshot…' : 'Click to view screenshot'}
+                          </small>
+                        ) : null}
+                      </span>
+                    </>
+                  );
+                  return (
+                    <li key={`${s.index}-${i}`} className={`ws-step ws-step--${s.status} ${shotPath ? 'ws-step--clickable' : ''} ${selected ? 'is-selected' : ''}`}>
+                      {shotPath ? (
+                        <button type="button" className="ws-step__btn" onClick={() => void openShot(activeRun, shotPath, i)} aria-pressed={selected}>
+                          {body}
+                        </button>
+                      ) : (
+                        body
+                      )}
+                    </li>
+                  );
+                })}
               </ol>
             ) : (
               <p className="side-empty">Steps appear here as the hand runs them, one by one.</p>

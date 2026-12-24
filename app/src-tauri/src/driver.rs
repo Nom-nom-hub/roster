@@ -68,6 +68,9 @@ impl BrowserDriver for WebviewDriver {
         Err(PLATFORM_REASON.to_string())
     }
     fn stop(&mut self) {}
+    fn screenshot(&mut self) -> Result<Vec<u8>, String> {
+        Err(PLATFORM_REASON.to_string())
+    }
 }
 
 #[cfg(windows)]
@@ -77,6 +80,7 @@ mod win {
     use std::time::{Duration, Instant};
 
     use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use webview2_com::ExecuteScriptCompletedHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
     use windows::core::HSTRING;
@@ -340,6 +344,51 @@ function _contains(condition){
         Ok(())
     }
 
+    /// Take a small JPEG of the hidden page through the WebView2 DevTools
+    /// protocol and return the decoded bytes.
+    pub fn screenshot(app: &AppHandle) -> Result<Vec<u8>, String> {
+        let win = ensure_window(app)?;
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        win.with_webview(move |platform| {
+            let outcome: Result<(), String> = (|| {
+                let controller = platform.controller();
+                let webview = unsafe { controller.CoreWebView2() }
+                    .map_err(|e| format!("The embedded web view is not ready: {e}"))?;
+                let sender = tx.clone();
+                unsafe {
+                    webview
+                        .CallDevToolsProtocolMethod(
+                            &HSTRING::from("Page.captureScreenshot"),
+                            &HSTRING::from(r#"{"format":"jpeg","quality":60}"#),
+                            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                                move |_error, result| {
+                                    let raw = unsafe { result.to_string() }.unwrap_or_default();
+                                    let _ = sender.send(Ok(raw));
+                                    Ok(())
+                                },
+                            )),
+                        )
+                        .map_err(|e| format!("The page could not be captured: {e}"))?;
+                }
+                Ok(())
+            })();
+            if let Err(err) = outcome {
+                let _ = tx.send(Err(err));
+            }
+        })
+        .map_err(|e| format!("The embedded web view did not answer: {e}"))?;
+        let raw = rx
+            .recv_timeout(Duration::from_secs(15))
+            .map_err(|_| "The page did not answer in time.".to_string())??;
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|_| "The page gave a screenshot answer the driver could not read.".to_string())?;
+        let data = parsed
+            .get("data")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "The page did not return a screenshot.".to_string())?;
+        roster_core::machines::base64_decode(data)
+    }
+
     pub fn page_text(app: &AppHandle) -> Result<String, String> {
         let reply = run_js(
             app,
@@ -457,5 +506,9 @@ impl BrowserDriver for WebviewDriver {
 
     fn stop(&mut self) {
         let _ = win::stop_loading(&self.app);
+    }
+
+    fn screenshot(&mut self) -> Result<Vec<u8>, String> {
+        win::screenshot(&self.app)
     }
 }

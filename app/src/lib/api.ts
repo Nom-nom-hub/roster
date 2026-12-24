@@ -7,6 +7,7 @@ import type {
   CustomRoleInput,
   JobPatch,
   JobStatus,
+  MachineInspect,
   NewCompany,
   PlaybookRun,
   PlaybookStep,
@@ -62,6 +63,12 @@ export interface RosterApi {
   saveJobSchedule(jobId: number, playbookId: number, kind: 'hours' | 'daily', everyHours: number, atTime: string, tzOffsetMin: number): Promise<CompanyState>;
   deleteJobSchedule(jobId: number): Promise<CompanyState>;
   tickSchedules(): Promise<CompanyState>;
+  createMachine(handId: number): Promise<CompanyState>;
+  openMachineFolder(handId: number): Promise<string>;
+  inspectMachine(handId: number): Promise<MachineInspect>;
+  resetMachine(handId: number): Promise<CompanyState>;
+  setMachineEnabled(handId: number, enabled: boolean): Promise<CompanyState>;
+  readScreenshot(handId: number, path: string): Promise<string>;
   sendMessage(requestId: string, channel: string, text: string, recipients?: number[]): Promise<void>;
   stopChat(requestId: string): Promise<void>;
   onChatEvent(handler: (event: ChatEvent) => void): () => void;
@@ -123,6 +130,12 @@ const tauriApi: RosterApi = {
     invoke<CompanyState>('save_job_schedule', { jobId, playbookId, kind, everyHours, atTime, tzOffsetMin }),
   deleteJobSchedule: (jobId) => invoke<CompanyState>('delete_job_schedule', { jobId }),
   tickSchedules: () => invoke<CompanyState>('tick_schedules'),
+  createMachine: (handId) => invoke<CompanyState>('create_machine', { handId }),
+  openMachineFolder: (handId) => invoke<string>('open_machine_folder', { handId }),
+  inspectMachine: (handId) => invoke<MachineInspect>('inspect_machine', { handId }),
+  resetMachine: (handId) => invoke<CompanyState>('reset_machine', { handId }),
+  setMachineEnabled: (handId, enabled) => invoke<CompanyState>('set_machine_enabled', { handId, enabled }),
+  readScreenshot: (handId, path) => invoke<string>('read_screenshot', { handId, path }),
   sendMessage: (requestId, channel, text, recipients) => invoke<void>('send_message', { requestId, channel, text, recipients: recipients ?? null }),
   stopChat: (requestId) => invoke<void>('stop_chat', { requestId }),
   onChatEvent: (handler) => {

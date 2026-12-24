@@ -10,6 +10,8 @@ import { SidePanel } from './components/SidePanel';
 import { Audit } from './components/Audit';
 import { Records, recordsTabForRefKind, type RecordsFocus } from './components/Records';
 import { Workspace } from './components/Workspace';
+import { OrgChart } from './components/OrgChart';
+import { Machines } from './components/Machines';
 import { HireModal } from './components/HireModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
@@ -26,7 +28,7 @@ export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [state, setState] = useState<CompanyState | null>(null);
-  const [view, setView] = useState<'chat' | 'board' | 'audit' | 'records' | 'workspace'>('chat');
+  const [view, setView] = useState<'chat' | 'board' | 'audit' | 'records' | 'workspace' | 'org' | 'machines'>('chat');
   const [workspaceHandId, setWorkspaceHandId] = useState<number | null>(null);
   const [recordsFocus, setRecordsFocus] = useState<RecordsFocus | null>(null);
   const [channel, setChannel] = useState('general');
@@ -331,7 +333,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.11'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.12'}`;
     }
   })();
 
@@ -463,6 +465,8 @@ export default function App() {
           onBoard={() => setView('board')}
           onRecords={() => setView('records')}
           onAudit={() => setView('audit')}
+          onOrg={() => setView('org')}
+          onMachines={() => setView('machines')}
           onWorkspace={() => openWorkspace(null)}
           onSelectChannel={(next) => {
             setView('chat');
@@ -505,6 +509,20 @@ export default function App() {
           />
         ) : view === 'audit' ? (
           <Audit state={state} onOpenRef={openAuditRef} onOpenChat={openChat} />
+        ) : view === 'org' ? (
+          <OrgChart
+            state={state}
+            onHire={() => setModal('hire')}
+            onOpenMachine={(handId) => { setWorkspaceHandId(handId); setView('machines'); }}
+            onOpenChat={(handId) => openHand(handId)}
+          />
+        ) : view === 'machines' ? (
+          <Machines
+            state={state}
+            onState={setState}
+            notify={notify}
+            onOpenWorkspace={(handId) => { setWorkspaceHandId(handId); setView('workspace'); }}
+          />
         ) : view === 'workspace' ? (
           <Workspace
             state={state}

@@ -12,6 +12,7 @@ const KIND_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'channel', label: 'Channels' },
   { id: 'record', label: 'Records' },
   { id: 'playbook', label: 'Playbooks' },
+  { id: 'machine', label: 'Machines' },
 ];
 
 const RECORD_REF_LABEL: Record<string, string> = {

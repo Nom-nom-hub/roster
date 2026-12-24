@@ -14,7 +14,7 @@ pub const DB_FILE: &str = "roster.db";
 
 /// The schema version this build expects. Older databases are migrated up on
 /// open; newer databases are refused with a plain message so data is not lost.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 pub const STARTER_RULES: [&str; 5] = [
     "Nothing leaves Roster without the owner's approval: no email, customer message, payment or post.",
@@ -101,10 +101,15 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         "#,
     )
     .map_err(|e| format!("Could not prepare the candidates table: {e}"))?;
+    crate::machines::ensure_tables(conn)?;
     let hand_columns = table_columns(conn, "hands")?;
     if !hand_columns.iter().any(|c| c == "dept") {
         conn.execute("ALTER TABLE hands ADD COLUMN dept TEXT NOT NULL DEFAULT ''", [])
             .map_err(|e| format!("Could not add the hand department column: {e}"))?;
+    }
+    if !hand_columns.iter().any(|c| c == "hired_by") {
+        conn.execute("ALTER TABLE hands ADD COLUMN hired_by TEXT NOT NULL DEFAULT ''", [])
+            .map_err(|e| format!("Could not add the hand hire history column: {e}"))?;
     }
     let columns = table_columns(conn, "approvals")?;
     if !columns.iter().any(|c| c == "hire_json") {
@@ -454,7 +459,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             tools TEXT NOT NULL,
             signoff TEXT NOT NULL,
             model TEXT NOT NULL DEFAULT '',
-            hired_at INTEGER NOT NULL
+            hired_at INTEGER NOT NULL,
+            hired_by TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -598,6 +604,7 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     .map_err(|e| format!("Could not create the company tables: {e}"))?;
     crate::records::ensure_tables(conn)?;
     crate::playbooks::ensure_tables(conn)?;
+    crate::machines::ensure_tables(conn)?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(|e| format!("Could not set the database schema version: {e}"))?;
     Ok(())
@@ -708,11 +715,12 @@ fn hand_from_row(row: &Row<'_>) -> rusqlite::Result<Hand> {
         signoff: parse_list::<String>(row.get(9)?).into_iter().map(|d| neutralize_owner_text(&d)).collect(),
         model: row.get(10)?,
         hired_at: row.get(11)?,
+        hired_by: row.get(12)?,
     })
 }
 
 const HAND_COLS: &str =
-    "id, name, position, title, dept, tone, variant, duties, tools, signoff, model, hired_at";
+    "id, name, position, title, dept, tone, variant, duties, tools, signoff, model, hired_at, hired_by";
 
 pub fn list_hands(conn: &Connection) -> Result<Vec<Hand>, String> {
     let mut stmt = conn
@@ -1190,7 +1198,7 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
     for job in &mut jobs {
         job.schedule = schedules.get(&job.id).cloned();
     }
-    Ok(CompanyState {
+    let mut state = CompanyState {
         company: Company {
             name: get_meta(conn, "name")?,
             does: get_meta(conn, "does")?,
@@ -1218,7 +1226,12 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
         playbooks: crate::playbooks::list_playbooks(conn)?,
         playbook_runs: crate::playbooks::list_runs(conn)?,
         allowed_sites: crate::playbooks::list_allowed_sites(conn)?,
-    })
+        org: None,
+        machines: Vec::new(),
+    };
+    state.machines = crate::machines::list_machine_views(conn, folder)?;
+    state.org = Some(crate::machines::build_org(conn, folder)?);
+    Ok(state)
 }
 
 /// Load the full company state from a company folder.
@@ -1740,6 +1753,7 @@ pub fn hire_hand_with_role(
 ) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
         hire_hand_with_role_conn(conn, name, position, model, role)?;
+        crate::machines::provision_machines(conn, folder, "you")?;
         load_state_conn(conn, folder)
     })
 }
@@ -3138,10 +3152,7 @@ fn with_conn<T>(folder: &Path, f: impl FnOnce(&Connection) -> Result<T, String>)
 }
 
 pub fn hire_hand(folder: &Path, name: &str, position: &str, model: &str) -> Result<CompanyState, String> {
-    with_conn(folder, |conn| {
-        hire_hand_conn(conn, name, position, model)?;
-        load_state_conn(conn, folder)
-    })
+    hire_hand_with_role(folder, name, position, model, None)
 }
 
 pub fn add_job(folder: &Path, title: &str, detail: &str, owner_id: i64) -> Result<CompanyState, String> {
@@ -3185,6 +3196,7 @@ pub fn decide_approval(
 ) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
         decide_approval_conn(conn, id, decision, new_content, actor)?;
+        crate::machines::provision_machines(conn, folder, actor)?;
         load_state_conn(conn, folder)
     })
 }

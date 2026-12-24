@@ -121,6 +121,11 @@ pub trait BrowserDriver {
     /// Stop loading and drop any wait in progress. Called on Discard and on the
     /// time cap.
     fn stop(&mut self) {}
+    /// Save a small JPEG of the page as it is now. Drivers without a page
+    /// surface return an error, so a step without a page has no screenshot.
+    fn screenshot(&mut self) -> Result<Vec<u8>, String> {
+        Err("This browser cannot take a screenshot.".to_string())
+    }
 }
 
 /// A driver that never touches a page: every browser step fails honestly.
@@ -749,6 +754,13 @@ fn execute_run(
             control.progress(run.id);
             return Ok(());
         }
+        // A hand whose machine is off does no work until it is turned on.
+        if crate::machines::is_hand_off(conn, run.hand_id) {
+            driver.stop();
+            stop_run_at(conn, run, index, "the machine was turned off", &hand_name)?;
+            control.progress(run.id);
+            return Ok(());
+        }
         // The total time cap stops the whole run with a plain message.
         if started.elapsed().as_millis() as i64 >= limit_ms {
             driver.stop();
@@ -938,11 +950,24 @@ fn execute_run(
 
         match result {
             Ok(detail) => {
+                // Every browser step keeps a small screenshot of the frame at
+                // that moment in the hand's machine folder.
+                let shot = if step.kind != "write_record" {
+                    match driver.screenshot() {
+                        Ok(bytes) => crate::machines::save_screenshot(conn, run.hand_id, run.id, index, &bytes),
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                };
                 if let Some(entry) = run.steps.get_mut(index) {
                     entry.status = "done".to_string();
                     entry.detail = detail.clone();
                     entry.url = run.current_url.clone();
                     entry.at = now_ms();
+                    if let Some(rel) = shot {
+                        entry.screenshot = rel;
+                    }
                 }
                 run.result = detail.clone();
                 save_run(conn, run)?;
@@ -1048,6 +1073,12 @@ pub fn run_playbook_with(
     let conn = open_db(folder)?;
     let playbook = get_playbook(&conn, playbook_id)?.ok_or_else(|| "That playbook does not exist.".to_string())?;
     let hand = get_hand(&conn, playbook.hand_id)?.ok_or_else(|| "That hand is not on the team.".to_string())?;
+    if crate::machines::is_hand_off(&conn, hand.id) {
+        return Err(format!(
+            "The machine for {} is off. Turn it on in Machines to run a playbook.",
+            hand.name
+        ));
+    }
     let job_title = match job_id {
         Some(id) => get_job(&conn, id)?
             .ok_or_else(|| format!("Job {id} does not exist."))?
@@ -1066,6 +1097,7 @@ pub fn run_playbook_with(
             detail: String::new(),
             url: String::new(),
             at: 0,
+            screenshot: String::new(),
         })
         .collect();
     let raw = serde_json::to_string(&steps).map_err(|e| format!("Could not save the run steps: {e}"))?;
@@ -1122,6 +1154,7 @@ pub fn approve_approval_with(
     let approval = get_approval(&conn, approval_id)?.ok_or_else(|| format!("Approval {approval_id} does not exist."))?;
     if approval.kind != "playbook" {
         decide_approval_conn(&conn, approval_id, Decision::Approve, None, actor)?;
+        crate::machines::provision_machines(&conn, folder, actor)?;
         return load_state_conn(&conn, folder);
     }
     if approval.status != "pending" {

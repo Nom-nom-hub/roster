@@ -88,7 +88,16 @@ export const KIND_LABEL: Record<string, string> = {
   channel: 'Channel',
   rule: 'Rule',
   spend: 'Spend',
+  machine: 'Machine',
 };
+
+export function formatBytes(bytes: number): string {
+  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+  if (safe < 1024) return `${safe} B`;
+  if (safe < 1024 * 1024) return `${(safe / 1024).toFixed(1)} KB`;
+  if (safe < 1024 * 1024 * 1024) return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(safe / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 export const TOOL_LABEL: Record<string, string> = {
   add_job: 'Add jobs',
