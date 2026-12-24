@@ -80,7 +80,7 @@ function virtualFolder(companyName: string, handName: string): string {
   return `${slugify(companyName)}/${slugify(handName)}`;
 }
 
-const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat', 'sales_records', 'save_contact', 'save_deal', 'support_records', 'save_ticket', 'add_ticket_note', 'escalate_ticket', 'log_refund', 'finance_records', 'save_spend', 'save_invoice', 'ops_records', 'save_supplier', 'save_order', 'save_schedule', 'set_blocker'];
+const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'waiting_on_owner', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat', 'sales_records', 'save_contact', 'save_deal', 'support_records', 'save_ticket', 'add_ticket_note', 'escalate_ticket', 'log_refund', 'finance_records', 'save_spend', 'save_invoice', 'ops_records', 'save_supplier', 'save_order', 'save_schedule', 'set_blocker'];
 const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
 const RELEASES_PAGE = 'https://github.com/Nom-nom-hub/roster/releases';
 
@@ -130,6 +130,124 @@ const STARTER_RULES = [
   'Say when you break a rule. Report it to the incident log only when it has real consequences.',
   'Ask when you are unsure. Never guess a number, a price or a client detail.',
 ];
+
+const HANDS_TALK_RULES = [
+  "One owner per topic: the hand whose job it is answers first, and everyone else stays out of the way.",
+  "Pass work by name: say \"@Name, that's yours\" when a task belongs to another hand.",
+  'No roll call: do not answer just to agree or repeat the room; speak only when you add something new.',
+  'Do not repeat what another hand said. One line is enough, and the Chief of Staff wraps up once.',
+];
+
+function previewHas(text: string, words: string[]): boolean {
+  const lower = text.toLowerCase();
+  return words.some((w) => (w.includes(' ') ? lower.includes(w) : new RegExp(`(^|[^a-z0-9])${w.replace(/[^a-z0-9-]/g, '')}(s)?([^a-z0-9]|$)`, 'i').test(lower)));
+}
+
+function previewTopicPositions(text: string): string[] {
+  const order: Array<[string, string[]]> = [
+    ['finance', ['finance', 'invoice', 'invoices', 'spend', 'payment', 'payments', 'budget', 'refund', 'refunds', 'paid', 'unpaid']],
+    ['support', ['support', 'ticket', 'tickets', 'complaint', 'complaints', 'requester']],
+    ['sales', ['sales', 'deal', 'deals', 'quote', 'quotes', 'pipeline', 'follow-up', 'follow up', 'client', 'clients']],
+    ['ops', ['ops', 'supplier', 'suppliers', 'order', 'orders', 'schedule', 'schedules', 'delivery', 'shipment', 'blocker']],
+    ['marketing', ['marketing', 'post', 'posts', 'campaign', 'campaigns', 'launch', 'launches', 'newsletter', 'brand']],
+  ];
+  return order.filter(([, words]) => previewHas(text, words)).map(([pos]) => pos);
+}
+
+function previewBanter(text: string): boolean {
+  const lower = text.toLowerCase();
+  return ['fired', 'lol', 'haha', 'jk', 'kidding', 'joke', 'sarcasm', 'ugh', 'sigh', 'whatever'].some((w) => previewHas(lower, [w]))
+    || lower.includes('does anybody') || lower.includes('anybody else');
+}
+
+function previewFailureLine(hand: Hand): string {
+  switch (hand.position) {
+    case 'chief-of-staff': return "I'm stuck, not gone: my answer didn't come through. Ask me again in a moment.";
+    case 'sales': return "My line dropped for a second and my answer didn't come through. Try me again.";
+    case 'finance': return "My answer did not arrive. Nothing is lost; send it again and I'll pick it up.";
+    case 'support': return 'Sorry, my reply got lost on the way. Ask me once more.';
+    case 'ops': return 'Small hitch on my end: no answer came back. Send it again.';
+    case 'marketing': return "My words didn't load just now. Give me another go in a moment.";
+    default: return `I'm the ${hand.title} and my answer didn't come through. Try me again.`;
+  }
+}
+
+function previewHandLine(hand: Hand, state: CompanyState, text: string, opts: { group: boolean; wrap: boolean; banter: boolean; lead?: string }): string {
+  if (opts.banter) {
+    switch (hand.position) {
+      case 'chief-of-staff': return 'Careful, I just got the board in order. What did you actually want fired?';
+      case 'sales': return "Not me. I have follow-ups that actually like me.";
+      case 'finance': return "I'd survive. The budget wouldn't.";
+      case 'support': return "Please don't. The customers are finally calm.";
+      case 'ops': return "Then who moves the orders? I'll pretend I didn't hear that.";
+      case 'marketing': return "Fired? Bold campaign. Wrong audience.";
+      default: return "I'd rather keep the job. What's the real question?";
+    }
+  }
+  const openJobs = state.jobs.filter((j) => !j.archived && j.status !== 'done');
+  const invoices = state.finance?.invoices?.length ?? 0;
+  const deals = state.sales?.deals?.length ?? 0;
+  const tickets = state.support?.tickets?.length ?? 0;
+  const orders = state.ops?.orders?.length ?? 0;
+  if (opts.group) {
+    if (opts.wrap) {
+      return opts.lead
+        ? `That's the picture. ${opts.lead} owns the next step; I'll keep the board moving.`
+        : "That's the picture. I'll keep the board moving and flag the next step here.";
+    }
+    switch (hand.position) {
+      case 'finance':
+        return invoices > 0
+          ? `${invoices} invoice${invoices === 1 ? '' : 's'} on file. I'll check which are still unpaid and flag anything overdue.`
+          : "No invoices are logged yet. Send me the numbers and I'll chase what is unpaid.";
+      case 'sales':
+        return deals > 0
+          ? `I'll work the ${deals} deal${deals === 1 ? '' : 's'} on file and follow up on anything quiet.`
+          : "Nothing is in the sales log yet. I'll add deals as they come and chase the quiet ones.";
+      case 'support':
+        return tickets > 0
+          ? `${tickets} ticket${tickets === 1 ? '' : 's'} open on my side. I'll sort them and flag anything that needs your approval.`
+          : "No tickets are logged yet. I'll keep the next customer reply calm and short.";
+      case 'ops':
+        return orders > 0
+          ? `${orders} order${orders === 1 ? '' : 's'} moving on my side. I'll shout if a supplier slips.`
+          : "No orders are logged yet. I'll keep suppliers and schedules in one place.";
+      case 'marketing':
+        return "I'll draft the next post and bring it to you for sign-off before it goes anywhere.";
+      case 'chief-of-staff':
+        return `I'll keep the board moving: ${openJobs.length} open job${openJobs.length === 1 ? '' : 's'} and each one has a clear owner.`;
+      default:
+        return `I'll take the ${hand.title} side and report back in a line or two.`;
+    }
+  }
+  // Single-hand answer, short and in role.
+  switch (hand.position) {
+    case 'chief-of-staff':
+      return openJobs.length > 0
+        ? `There ${openJobs.length === 1 ? 'is' : 'are'} ${openJobs.length} open job${openJobs.length === 1 ? '' : 's'} on the board. I'll keep the owners moving and flag the next step.`
+        : "The board is clear right now. Give me the next job and I'll put one owner on it.";
+    case 'finance':
+      return invoices > 0
+        ? `I have ${invoices} invoice${invoices === 1 ? '' : 's'} on file. I'll check what is still unpaid and tell you plainly.`
+        : "No invoices are logged yet. Once one lands I'll tell you what is unpaid and what needs your sign-off.";
+    case 'sales':
+      return deals > 0
+        ? `I have ${deals} deal${deals === 1 ? '' : 's'} in the log. I'll follow up on the quiet ones and bring you any quote before it goes out.`
+        : "Nothing is in the sales log yet. Point me at the first deal and I'll keep the follow-up short.";
+    case 'support':
+      return tickets > 0
+        ? `There ${tickets === 1 ? 'is' : 'are'} ${tickets} ticket${tickets === 1 ? '' : 's'} on my side. I'll sort what needs a reply and flag anything for you.`
+        : "No tickets are logged yet. When a customer writes, I'll keep the reply calm and bring it to you first.";
+    case 'ops':
+      return orders > 0
+        ? `I have ${orders} order${orders === 1 ? '' : 's'} moving. I'll flag the first supplier slip before it becomes a blocker.`
+        : "No orders are logged yet. Give me the first supplier or schedule and I'll keep it tracked.";
+    case 'marketing':
+      return "I'll draft the next post in plain words and bring it to you before anything goes out.";
+    default:
+      return `I'll take the ${hand.title} work and report back in a line or two.`;
+  }
+}
 
 interface Store {
   state: CompanyState;
@@ -276,6 +394,8 @@ function isNewer(candidate: string, current: string): boolean {
 export function createPreviewApi(): RosterApi {
   const handlers = new Set<(event: ChatEvent) => void>();
   const tokens = new Map<string, boolean>();
+  const activeRoom = new Map<string, string>();
+  const cancelled = new Set<string>();
   const emit = (event: ChatEvent) => handlers.forEach((handler) => handler(event));
 
   const require = (): CompanyState => {
@@ -772,7 +892,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.0.12',
+        version: '0.0.13',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -803,7 +923,10 @@ export function createPreviewApi(): RosterApi {
         jobs: [],
         approvals: [],
         log: [],
-        rules: STARTER_RULES.map((text, index) => ({ id: index + 1, text, source: 'Starter', createdAt: now })),
+        rules: [
+          ...STARTER_RULES.map((text, index) => ({ id: index + 1, text, source: 'Starter', createdAt: now })),
+          ...HANDS_TALK_RULES.map((text, index) => ({ id: STARTER_RULES.length + index + 1, text, source: 'How hands talk', createdAt: now })),
+        ],
         incidents: [],
         settings: defaultSettings(),
         channels: [],
@@ -1757,7 +1880,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.12';
+      const current = '0.0.13';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -1823,36 +1946,175 @@ export function createPreviewApi(): RosterApi {
       const state = require();
       return state.company.folder;
     },
-    async sendMessage(requestId: string, channel: string, text: string, _recipients?: number[]) {
+    async sendMessage(requestId: string, channel: string, text: string, recipients?: number[]) {
       const state = require();
       if (!text.trim()) return;
+      const previous = activeRoom.get(channel);
+      if (previous && previous !== requestId) cancelled.add(previous);
+      activeRoom.set(channel, requestId);
+      cancelled.delete(requestId);
       tokens.set(requestId, false);
+      const cleanText = text.trim();
+      const lower = cleanText.toLowerCase();
       const message: Message = {
         id: nextId(state.messages),
         channel,
         role: 'user',
         author: ownerOf(state),
         handId: null,
-        content: text.trim(),
+        content: cleanText,
         createdAt: Date.now(),
       };
       commit({ ...state, messages: [...state.messages, message] });
       emit({ type: 'message', requestId, message });
-      window.setTimeout(() => {
-        if (tokens.get(requestId)) {
-          emit({ type: 'stopped', requestId });
-          emit({ type: 'done', requestId });
-          tokens.delete(requestId);
-          return;
+
+      const hands = state.hands;
+      let picked: Hand[] = [];
+      const direct = channel.startsWith('hand-') ? hands.find((h) => channel === `hand-${h.id}`) : undefined;
+      if (channel.startsWith('dm-')) {
+        picked = [];
+      } else if (direct) {
+        picked = [direct];
+      } else if (recipients && recipients.length > 0) {
+        picked = recipients.map((id) => hands.find((h) => h.id === id)).filter(Boolean) as Hand[];
+      } else {
+        const tokensInText = cleanText.split(/\s+/).filter((t) => t.startsWith('@'));
+        for (const raw of tokensInText) {
+          const token = raw.toLowerCase().replace(/^@/, '').replace(/[^a-z0-9-]/g, '');
+          const found = hands.find((h) => {
+            const first = h.name.split(/\s+/)[0].toLowerCase();
+            const full = h.name.toLowerCase().replace(/\s+/g, '');
+            const pos = h.position.toLowerCase();
+            const title = h.title.toLowerCase().replace(/\s+/g, '-');
+            return [first, full, pos, title].includes(token);
+          });
+          if (found && !picked.some((p) => p.id === found.id)) picked.push(found);
         }
+        const everyone = ['everyone', 'everybody', 'you two', 'you all', 'all hands', 'whole team'].some((w) => previewHas(cleanText, [w]))
+          || /\bteam\b/.test(lower);
+        const topicPositions = previewTopicPositions(cleanText);
+        const chief = hands.find((h) => h.position === 'chief-of-staff');
+        if (picked.length === 0) {
+          if (everyone) {
+            const topicHands: Hand[] = [];
+            for (const pos of topicPositions) {
+              const h = hands.find((x) => x.position === pos);
+              if (h && !topicHands.some((t) => t.id === h.id)) topicHands.push(h);
+            }
+            if (topicHands.length > 0) {
+              picked = chief ? [...topicHands.slice(0, 3), chief] : topicHands.slice(0, 4);
+            } else {
+              picked = chief ? [chief] : hands.slice(0, 1);
+            }
+          } else if (topicPositions.length > 0) {
+            const h = hands.find((x) => x.position === topicPositions[0]);
+            if (h) picked = [h];
+          }
+          if (picked.length === 0) picked = chief ? [chief] : hands.slice(0, 1);
+        }
+      }
+      if (picked.length === 0) {
         emit({
           type: 'error',
           requestId,
-          message: 'Model calls need the desktop app. This browser preview keeps your data locally and does not call a model.',
+          message: channel.startsWith('dm-')
+            ? 'This direct chat is between two hands. The owner can read it but not post in it.'
+            : hands.length === 0
+              ? 'No hands yet. Hire your first hand, then ask again.'
+              : 'That channel has no hand behind it anymore.',
         });
         emit({ type: 'done', requestId });
         tokens.delete(requestId);
-      }, 250);
+        activeRoom.delete(channel);
+        return;
+      }
+
+      const isGroup = picked.length > 1;
+      const banter = previewBanter(cleanText);
+      const failTrigger = previewHas(cleanText, ['fail', 'crash', 'offline', 'broken']);
+      const slowTrigger = previewHas(cleanText, ['slow', 'busy']);
+      const failHandId = failTrigger
+        ? (isGroup ? ([...picked].reverse().find((h) => h.position !== 'chief-of-staff') ?? picked[picked.length - 1]) : picked[0]).id
+        : null;
+      const slowHandId = !failTrigger && isGroup
+        ? ([...picked].reverse().find((h) => h.position !== 'chief-of-staff' && h.id !== failHandId) ?? picked[0]).id
+        : null;
+      const delays = picked.map((hand, index) => {
+        if (hand.id === failHandId) return 1400;
+        if (hand.id === slowHandId) return 4600;
+        if (!isGroup) return slowTrigger ? 4600 : 650;
+        return 650 + index * 420;
+      });
+      if (isGroup) {
+        const chiefIndex = picked.findIndex((h) => h.position === 'chief-of-staff');
+        if (chiefIndex === picked.length - 1) {
+          const maxOther = Math.max(0, ...delays.filter((_, i) => i !== chiefIndex));
+          delays[chiefIndex] = maxOther + 450;
+        }
+      }
+      for (const hand of picked) {
+        emit({ type: 'turnStart', requestId, handId: hand.id, handName: hand.name });
+      }
+      const wait = async (ms: number) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          if (cancelled.has(requestId) || tokens.get(requestId)) return false;
+          await new Promise<void>((resolve) => window.setTimeout(resolve, Math.min(100, Math.max(1, end - Date.now()))));
+        }
+        return !(cancelled.has(requestId) || tokens.get(requestId));
+      };
+      const tasks = picked.map(async (hand, index) => {
+        const isWrap = isGroup && hand.position === 'chief-of-staff' && index === picked.length - 1;
+        const delay = delays[index];
+        const fails = hand.id === failHandId;
+        const slow = hand.id === slowHandId || (!isGroup && slowTrigger && hand.id !== failHandId);
+        if (slow && delay > 1500) {
+          if (!(await wait(1150))) return;
+          emit({ type: 'stillThinking', requestId, handId: hand.id, handName: hand.name });
+          if (!(await wait(delay - 1150))) return;
+        } else {
+          if (!(await wait(delay))) return;
+        }
+        if (cancelled.has(requestId) || tokens.get(requestId)) return;
+        const fresh = require();
+        let line: string;
+        if (fails) {
+          line = previewFailureLine(hand);
+        } else {
+          const topicHand = hands.find((h) => previewTopicPositions(cleanText).includes(h.position) && h.id !== hand.id && h.position !== 'chief-of-staff');
+          const leads = picked.find((h) => h.position !== 'chief-of-staff' && h.id !== hand.id);
+          line = previewHandLine(hand, fresh, cleanText, {
+            group: isGroup,
+            wrap: isWrap,
+            banter,
+            lead: `@${(topicHand ?? leads)?.name ?? hand.name}`,
+          });
+        }
+        const next: Message = {
+          id: nextId(fresh.messages),
+          channel,
+          role: 'hand',
+          author: hand.name,
+          handId: hand.id,
+          content: line,
+          createdAt: Date.now(),
+        };
+        commit({ ...fresh, messages: [...fresh.messages, next] });
+        if (!fails) emit({ type: 'delta', requestId, handId: hand.id, text: line });
+        emit({ type: 'message', requestId, message: next });
+        emit({ type: 'turnEnd', requestId, handId: hand.id });
+        emit({ type: 'refresh' });
+      });
+      await Promise.all(tasks);
+      if (tokens.get(requestId) && !cancelled.has(requestId)) {
+        emit({ type: 'stopped', requestId });
+      } else {
+        emit({ type: 'refresh' });
+      }
+      emit({ type: 'done', requestId });
+      tokens.delete(requestId);
+      cancelled.delete(requestId);
+      if (activeRoom.get(channel) === requestId) activeRoom.delete(channel);
     },
     async stopChat(requestId: string) {
       tokens.set(requestId, true);

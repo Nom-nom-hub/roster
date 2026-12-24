@@ -117,6 +117,7 @@ export const TOOL_LABEL: Record<string, string> = {
   get_settings: 'Read spend settings',
   list_incidents: 'Read incidents',
   list_approvals: 'Read approvals',
+  waiting_on_owner: 'Read what is waiting on the owner',
   retract_approval: 'Retract or amend a card',
   amend_incident: 'Correct an incident',
   read_rules: 'Read the handbook',

@@ -594,6 +594,7 @@ export type ChatEvent =
   | { type: 'turnStart'; requestId: string; handId: number; handName: string }
   | { type: 'delta'; requestId: string; handId: number; text: string }
   | { type: 'turnEnd'; requestId: string; handId: number }
+  | { type: 'stillThinking'; requestId: string; handId: number; handName: string }
   | { type: 'tool'; requestId: string; handName: string; summary: string; label: string; kind: string; targetId: number | null }
   | { type: 'refresh' }
   | { type: 'stopped'; requestId: string }
@@ -607,6 +608,7 @@ export interface Draft {
   channel: string;
   text: string;
   tools: ToolChip[];
+  stillThinking?: boolean;
 }
 
 export interface ChatError {

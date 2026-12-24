@@ -967,6 +967,8 @@ pub enum ChatEvent {
     #[serde(rename_all = "camelCase")]
     TurnEnd { request_id: String, hand_id: i64 },
     #[serde(rename_all = "camelCase")]
+    StillThinking { request_id: String, hand_id: i64, hand_name: String },
+    #[serde(rename_all = "camelCase")]
     Tool {
         request_id: String,
         hand_name: String,

@@ -8,8 +8,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::db::{
     consume_notifications_conn, get_channel, hand_allows_tool, insert_message, insert_message_with_tools,
-    latest_message_id_conn, latest_user_message_id, list_hands, list_jobs, list_messages, list_rules, load_settings, mark_owner_messages_handled_through_conn,
-    message_handled_conn, open_db, record_usage_conn, take_unhandled_owner_messages_conn,
+    latest_message_id_conn, latest_user_message_id, list_approvals, list_hands, list_jobs, list_messages,
+    list_owner_asks_conn, list_rules, load_settings, mark_owner_messages_handled_through_conn,
+    message_handled_conn, open_db, record_owner_ask_conn, record_usage_conn, take_unhandled_owner_messages_conn,
 };
 use crate::models::{ChatEvent, Company, Hand, Job, Message, Settings, ToolAction};
 use crate::provider::{ChatProvider, ChatRequest, OpenAiCompat, ProviderEvent, ToolCall, WireMessage};
@@ -42,6 +43,137 @@ pub fn wants_board_work(text: &str) -> bool {
 /// Plain line posted in the channel when a model call times out or fails.
 pub const MODEL_FAILED_LINE: &str = "the model did not answer. Check the key in Settings and try again.";
 
+/// How long a hand may think before the room shows "still thinking".
+pub const SLOW_THINKING_DEFAULT_MS: u64 = 3000;
+/// The budget for one hand turn. Slow hands get their own budget and retry once.
+pub const HAND_BUDGET_DEFAULT_SECS: u64 = 90;
+
+fn env_millis(name: &str) -> Option<u64> {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+}
+
+pub fn slow_thinking_after() -> std::time::Duration {
+    std::time::Duration::from_millis(env_millis("ROSTER_SLOW_MS").unwrap_or(SLOW_THINKING_DEFAULT_MS))
+}
+
+pub fn hand_budget() -> std::time::Duration {
+    std::time::Duration::from_millis(
+        env_millis("ROSTER_HAND_BUDGET_MS").unwrap_or(HAND_BUDGET_DEFAULT_SECS * 1000),
+    )
+}
+
+/// True when the owner's message is a joke or a mood, not a work request.
+pub fn is_banter(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let markers = [
+        "lol", "haha", "hah", "jk", "kidding", "joke", "joking", "fired", "sarcasm", "silly",
+        "ugh", "sigh", "boss", "whatever", "seriously", "funny",
+    ];
+    if markers.iter().any(|m| words.iter().any(|w| w == m)) {
+        return true;
+    }
+    lower.contains("want to get fired")
+        || lower.contains("get fired")
+        || lower.contains("does anybody")
+        || lower.contains("anybody else")
+        || lower.contains("are you kidding")
+}
+
+/// Topic keywords that name the hand whose role owns a message. Used only to
+/// choose who answers first; it never changes who is allowed to use a tool.
+fn role_topic_keywords(position: &str) -> &'static [&'static str] {
+    match position {
+        "sales" => &["deal", "deals", "sale", "sales", "quote", "quotes", "pipeline", "lead", "leads", "follow-up", "follow up", "client", "contact", "contacts"],
+        "finance" => &["invoice", "invoices", "spend", "spending", "payment", "payments", "budget", "expense", "expenses", "tax", "paid", "unpaid", "refund", "refunds", "money", "cost", "costs", "price", "pricing"],
+        "support" => &["ticket", "tickets", "customer", "customers", "complaint", "complaints", "support", "issue", "issues", "requester"],
+        "ops" => &["supplier", "suppliers", "order", "orders", "schedule", "schedules", "delivery", "shipment", "blocker", "blocked", "inventory"],
+        "marketing" => &["marketing", "post", "posts", "campaign", "campaigns", "launch", "launches", "newsletter", "ad", "ads", "brand"],
+        "chief-of-staff" => &["board", "job", "jobs", "task", "tasks", "hire", "hiring", "team", "plan", "status", "brief"],
+        _ => &[],
+    }
+}
+
+fn has_keyword(text: &str, keywords: &[&str]) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<String> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_string())
+        .collect();
+    keywords.iter().any(|k| {
+        if k.contains(' ') {
+            lower.contains(k)
+        } else {
+            words.iter().any(|w| w == k || w.trim_end_matches('s') == *k || w.trim_end_matches('s') == k.trim_end_matches('s'))
+        }
+    })
+}
+
+/// The hand whose role owns the topic of the message, if any.
+pub fn topic_owner(hands: &[Hand], text: &str) -> Option<Hand> {
+    for (position, _) in [
+        ("finance", 0),
+        ("support", 0),
+        ("sales", 0),
+        ("ops", 0),
+        ("marketing", 0),
+        ("chief-of-staff", 0),
+    ] {
+        if has_keyword(text, role_topic_keywords(position)) {
+            if let Some(hand) = hands.iter().find(|h| h.position == position) {
+                return Some(hand.clone());
+            }
+        }
+    }
+    None
+}
+
+fn text_mentions_board(text: &str) -> bool {
+    has_keyword(
+        text,
+        &[
+            "board", "job", "jobs", "task", "tasks", "status", "progress", "deadline", "deadlines", "due",
+            "overdue", "waiting", "backlog", "doing", "deliverable", "assign", "reassigned", "moved",
+            "whats open", "what's open", "what is open", "open work", "summary", "briefing",
+        ],
+    ) || wants_board_work(text)
+}
+
+fn text_mentions_role_records(text: &str, hand: &Hand) -> bool {
+    let keywords = match hand.position.as_str() {
+        "sales" => &["sales", "deal", "deals", "quote", "quotes", "pipeline", "contact", "contacts", "lead", "leads", "follow-up", "follow up", "client", "clients"][..],
+        "support" => &["support", "ticket", "tickets", "refund", "refunds", "customer", "customers", "complaint", "complaints", "issue", "issues", "requester"][..],
+        "finance" => &["finance", "invoice", "invoices", "spend", "spending", "payment", "payments", "budget", "expense", "expenses", "tax", "balance", "paid", "unpaid", "cost", "costs"][..],
+        "ops" => &["ops", "supplier", "suppliers", "order", "orders", "schedule", "schedules", "delivery", "shipment", "blocker", "blocked", "inventory"][..],
+        _ => &[][..],
+    };
+    has_keyword(text, keywords)
+}
+
+fn is_record_read_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "list_board" | "search_board" | "sales_records" | "support_records" | "finance_records" | "ops_records"
+    )
+}
+
+/// A record or board read is allowed only when the owner's message is about it.
+fn read_tool_allowed(name: &str, owner_text: &str, hand: &Hand, board_mode: bool) -> bool {
+    match name {
+        "list_board" | "search_board" => board_mode || text_mentions_board(owner_text),
+        "sales_records" | "support_records" | "finance_records" | "ops_records" => text_mentions_role_records(owner_text, hand),
+        _ => true,
+    }
+}
+
+
 /// True when the owner's message reads as an instruction to do something (not a
 /// plain question or chat). Used to nudge a words-only reply into a tool call.
 pub fn looks_like_instruction(text: &str) -> bool {
@@ -52,7 +184,9 @@ pub fn looks_like_instruction(text: &str) -> bool {
     if lower.ends_with('?') {
         return false;
     }
-    let had_mention = lower.starts_with('@');
+    let first_token = lower.split_whitespace().next().unwrap_or("");
+    let had_mention = lower.starts_with('@')
+        && !matches!(first_token, "@everyone" | "@everybody" | "@all" | "@team" | "@here");
     let mut body = lower.as_str();
     loop {
         body = body.trim_start();
@@ -282,7 +416,25 @@ pub fn pick_responders_with(hands: &[Hand], channel: &str, text: &str, recipient
         }
     }
     if picked.is_empty() && addresses_group(text) {
-        picked = ordered_team(hands);
+        let mut team = ordered_team(hands);
+        // A clear topic owner answers first and the Chief of Staff wraps up last.
+        if let Some(owner) = topic_owner(hands, text) {
+            if owner.position != "chief-of-staff" {
+                let chief = team.iter().find(|h| h.position == "chief-of-staff").cloned();
+                let others: Vec<Hand> = team
+                    .iter()
+                    .filter(|h| h.id != owner.id && h.position != "chief-of-staff")
+                    .cloned()
+                    .collect();
+                let mut ordered = vec![owner];
+                ordered.extend(others);
+                if let Some(c) = chief {
+                    ordered.push(c);
+                }
+                team = ordered;
+            }
+        }
+        picked = team;
     }
     if !picked.is_empty() {
         picked.truncate(MAX_HAND_REPLIES);
@@ -334,12 +486,33 @@ pub fn system_prompt_with_since(
     board_mode: bool,
     since: &[String],
 ) -> String {
-    let (company, rules, jobs, incidents) = with_db(folder, |conn| {
+    let (company, rules, jobs, incidents, pending_approvals, owner_asks, my_count, my_avg_words) = with_db(folder, |conn| {
         let company = crate::db::load_state_conn(conn, folder).map(|s| s.company)?;
         let rules = list_rules(conn)?;
         let jobs = list_jobs(conn)?;
         let incidents = crate::db::list_incidents(conn)?;
-        Ok::<_, String>((company, rules, jobs, incidents))
+        let pending_approvals: Vec<_> = list_approvals(conn)?
+            .into_iter()
+            .filter(|a| a.status == "pending")
+            .collect();
+        let owner_asks = list_owner_asks_conn(conn, hand.id)?;
+        let all_messages = list_messages(conn)?;
+        let mine: Vec<&Message> = all_messages
+            .iter()
+            .filter(|m| m.role == "hand" && m.hand_id == Some(hand.id))
+            .collect();
+        let count = mine.len();
+        let recent: Vec<&&Message> = mine.iter().rev().take(12).collect();
+        let mut sentences = 0usize;
+        let mut words = 0usize;
+        for m in recent {
+            for part in sentence_parts(&m.content) {
+                sentences += 1;
+                words += normalize_words(&part).len();
+            }
+        }
+        let avg = if sentences > 0 { words / sentences } else { 0 };
+        Ok::<_, String>((company, rules, jobs, incidents, pending_approvals, owner_asks, count, avg))
     })
     .unwrap_or_else(|_| {
         (
@@ -354,6 +527,10 @@ pub fn system_prompt_with_since(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
         )
     });
 
@@ -369,6 +546,9 @@ pub fn system_prompt_with_since(
         hand.title,
         company_name
     ));
+
+    // Voice: built from role, tone and the hand's own past lines.
+    out.push_str(&voice_block(hand, my_count, my_avg_words));
 
     // Company: the owner's name appears at most once, here.
     out.push_str("Company:\n");
@@ -399,14 +579,15 @@ pub fn system_prompt_with_since(
 
     // How to act: six short bullets, no rule repeated later.
     out.push_str("How to act:\n");
-    out.push_str("- A job on the board is the green light: create, move and finish jobs without approval. Act first, then report in two or three plain lines.\n");
-    out.push_str("- Read the board first with list_board or search_board. Never add a job that already exists; update the existing job instead.\n");
-    out.push_str("- Work the jobs you own: move_job open -> doing -> done, and put the real deliverable in the job detail.\n");
-    out.push_str("- Hands divide work by role: assign_job or edit_job owner to the hand whose role owns it, and tell the owner in one line. Only jobs the owner says are their own stay with them.\n");
-    out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that would leave the app in request_approval; nothing is sent until the owner approves.\n");
-    out.push_str("- A card shows the owner your exact words, and the owner can edit them before deciding; the edited text is the final one. Only a real card that the owner approved counts as a decision: a draft, a plan or a chat line is not approval.\n");
-    out.push_str("- Keep your role's real records in your own role record tools, not only in chat. Read them before you act, never invent a record, and never touch another role's records.\n");
-    out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Keep team talk to one or two sentences. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n\n");
+    out.push_str("- A job on the board is the green light: create, move and finish jobs without approval. Act first, then report in two or three lines.\n");
+    out.push_str("- Read the board or your role records only when the owner's message is about them, not on every turn. Never add a job that already exists; update the existing job instead.\n");
+    out.push_str("- Work your own jobs: move_job open -> doing -> done, with the real deliverable in detail. assign_job to the hand whose role owns the work.\n");
+    out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that leaves the app in request_approval.\n");
+    out.push_str("- A card shows the owner your exact words, and the owner can edit them before deciding; the edited text is final. Only a real card that the owner approved counts as a decision, never a draft or a chat line.\n");
+    out.push_str("- Keep real records in your role tools, never invent one or touch another role's records.\n");
+    out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n");
+    out.push_str("- How hands talk: one owner per topic answers first, no roll call, pass work by name, no restating another hand, cap at 1 to 3 sentences. A joke gets a short human reply, never a legal restatement or \"tell me what's wrong and I'll fix it\"; the Chief of Staff wraps up once.\n");
+    out.push_str("- Only the Chief of Staff carries what is waiting on the owner; other hands call waiting_on_owner only when asked. Never repeat a pending ask listed under \"You already told the owner\".\n\n");
 
     // Team.
     out.push_str("Team:\n");
@@ -429,8 +610,8 @@ pub fn system_prompt_with_since(
 
     // Hiring.
     out.push_str("Hiring:\n");
-    out.push_str("- Custom roles are allowed: open_candidate takes a title, dept, duties, tone and tools (for example Developer, QA or Designer). The six built-in positions (chief-of-staff, sales, finance, support, ops, marketing) are quick picks, not a limit.\n");
-    out.push_str("- Interview the candidate with ask_candidate, then propose_hire. With a Chief of Staff, other hands' proposals wait in # general for the Chief of Staff to endorse_hire; with no Chief of Staff the card goes straight to the owner. The card says when the Chief of Staff agreed. One card, one yes. A bot is a bot here, never a human hire.\n");
+    out.push_str("- Custom roles are allowed: open_candidate takes title, dept, duties, tone and tools. The six built-in positions (chief-of-staff, sales, finance, support, ops, marketing) are quick picks, not a limit.\n");
+    out.push_str("- Interview with ask_candidate, then propose_hire. With a Chief of Staff, proposals wait in # general for the Chief of Staff to endorse_hire; without one the card goes to the owner. The card says when the Chief of Staff agreed. One card, one yes. A bot is a bot here, never a human hire.\n");
     if channel == "general" {
         if let Ok(waiting) = with_db(folder, crate::hire::waiting_for_chief) {
             if !waiting.is_empty() {
@@ -451,6 +632,18 @@ pub fn system_prompt_with_since(
     }
     out.push_str("\n");
 
+    // Only the Chief of Staff carries the status list in the prompt.
+    if hand.position == "chief-of-staff" {
+        out.push_str("Waiting on the owner:\n");
+        if pending_approvals.is_empty() {
+            out.push_str("- (nothing waiting on the owner)\n");
+        }
+        for a in pending_approvals.iter().take(12) {
+            out.push_str(&format!("- #{} [{}] {} (raised by {})\n", a.id, a.kind, a.title, a.hand_name));
+        }
+        out.push_str("\n");
+    }
+
     // The hand's own duties and sign-off rules.
     out.push_str("Your duties:\n");
     if hand.duties.is_empty() {
@@ -468,15 +661,32 @@ pub fn system_prompt_with_since(
     }
     out.push_str("\n");
 
-    // Handbook.
+    // Handbook: the general rules, then the short How hands talk section.
     out.push_str("Company handbook (rules you must follow):\n");
-    if rules.is_empty() {
+    let talk_rules: Vec<_> = rules.iter().filter(|r| r.source == "How hands talk").collect();
+    let other_rules: Vec<_> = rules.iter().filter(|r| r.source != "How hands talk").collect();
+    if other_rules.is_empty() && talk_rules.is_empty() {
         out.push_str("- (no rules yet)\n");
     }
-    for rule in &rules {
+    for rule in &other_rules {
         out.push_str(&format!("- [#{}] {}\n", rule.id, neutral(&rule.text)));
     }
+    if !talk_rules.is_empty() {
+        out.push_str("How hands talk (handbook section):\n");
+        for rule in &talk_rules {
+            out.push_str(&format!("- [#{}] {}\n", rule.id, neutral(&rule.text)));
+        }
+    }
     out.push_str("\n");
+
+    // Asks this hand already made to the owner: do not nag.
+    if !owner_asks.is_empty() {
+        out.push_str("You already told the owner (do not repeat these):\n");
+        for (_, line) in owner_asks.iter().take(8) {
+            out.push_str(&format!("- {}\n", neutral(line.trim())));
+        }
+        out.push_str("\n");
+    }
 
     // The hand's own recent incidents, so it learns from them.
     out.push_str("Do not repeat these:\n");
@@ -670,6 +880,387 @@ fn remove_tool_json_inline(text: &str) -> String {
     joined
 }
 
+fn first_sentence(text: &str) -> String {
+    let clean = text.trim();
+    let mut end = clean.len();
+    for (i, ch) in clean.char_indices() {
+        if (ch == '.' || ch == '!' || ch == '?') && (i + 1 == clean.len() || clean[i + 1..].starts_with(char::is_whitespace)) {
+            end = i + 1;
+            break;
+        }
+        if ch == '\n' {
+            end = i;
+            break;
+        }
+    }
+    clean[..end].trim().to_string()
+}
+
+fn normalize_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_string())
+        .collect()
+}
+
+fn opening_key(text: &str) -> String {
+    normalize_words(&first_sentence(text)).join(" ")
+}
+
+fn jaccard(a: &[String], b: &[String]) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let set_a: std::collections::HashSet<&String> = a.iter().collect();
+    let set_b: std::collections::HashSet<&String> = b.iter().collect();
+    let inter = set_a.intersection(&set_b).count() as f64;
+    let union = set_a.union(&set_b).count() as f64;
+    if union == 0.0 { 0.0 } else { inter / union }
+}
+
+fn openings_too_similar(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    let wa: Vec<String> = a.split(' ').map(|s| s.to_string()).collect();
+    let wb: Vec<String> = b.split(' ').map(|s| s.to_string()).collect();
+    if wa.len() >= 4 && wb.len() >= 4 && wa[..4] == wb[..4] && jaccard(&wa, &wb) >= 0.6 {
+        return true;
+    }
+    jaccard(&wa, &wb) >= 0.8
+}
+
+fn sentence_parts(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        current.push(*ch);
+        let next_space = i + 1 < chars.len() && chars[i + 1].is_whitespace();
+        let last = i + 1 == chars.len();
+        if (*ch == '.' || *ch == '!' || *ch == '?' || *ch == '\n') && (next_space || last) {
+            let piece = current.trim().to_string();
+            if !piece.is_empty() {
+                parts.push(piece);
+            }
+            current.clear();
+        }
+    }
+    let tail = current.trim().to_string();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn cap_sentences(text: &str, max: usize) -> String {
+    let parts = sentence_parts(text);
+    if parts.len() <= max {
+        return text.trim().to_string();
+    }
+    parts.into_iter().take(max).collect::<Vec<_>>().join(" ")
+}
+
+fn strip_banned_lines(text: &str) -> String {
+    let lower = text.to_lowercase();
+    if !lower.contains("tell me what's wrong") && !lower.contains("i'll fix it") && !lower.contains("ill fix it") {
+        return text.trim().to_string();
+    }
+    sentence_parts(text)
+        .into_iter()
+        .filter(|s| {
+            let l = s.to_lowercase();
+            !(l.contains("tell me what's wrong") || l.contains("i'll fix it") || l.contains("ill fix it"))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
+}
+
+fn is_bare_agreement(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<String> = normalize_words(&lower);
+    if words.is_empty() {
+        return true;
+    }
+    let mention_words: Vec<String> = lower
+        .split_whitespace()
+        .filter(|t| t.starts_with('@'))
+        .map(normalize_token)
+        .collect();
+    let content_words: Vec<&String> = words.iter().filter(|w| !mention_words.contains(w)).collect();
+    if content_words.is_empty() {
+        return true;
+    }
+    let agreement_words = [
+        "i", "we", "agree", "agreed", "same", "here", "yes", "yeah", "yep", "sure", "ok", "okay", "right",
+        "exactly", "true", "nothing", "to", "add", "from", "me", "too", "plus", "seconded", "that", "makes",
+        "sense", "sounds", "good", "with", "you", "on", "this", "one", "all", "a", "it", "is", "fine", "by",
+        "second", "echo", "ditto", "and", "so", "noted", "understood", "cool", "great", "lovely", "perfect",
+    ];
+    if content_words.iter().all(|w| agreement_words.contains(&w.as_str())) {
+        return true;
+    }
+    let handoff = lower.contains("yours") || lower.contains("take it") || lower.contains("over to") || lower.contains("handle it")
+        || lower.contains("owns") || lower.contains("do it") || lower.contains("your call") || lower.contains("please do");
+    let has_number = lower.chars().any(|c| c.is_ascii_digit());
+    let starts_agree = ["i agree", "agreed", "same here", "nothing to add", "i have nothing", "echo that", "seconded", "sounds good", "that's right", "makes sense", "i'm with", "im with"]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    if starts_agree && content_words.len() <= 12 && !handoff && !has_number {
+        return true;
+    }
+    false
+}
+
+fn is_pending_ask_text(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "waiting on you", "waiting on the owner", "waiting for you", "waiting for your", "needs your approval",
+        "needs your sign", "needs your ok", "your approval", "your sign-off", "your sign off", "approve the",
+        "approve this", "approve it", "approval card", "card #", "on your desk", "pending your", "your decision",
+        "sign off on", "sign-off on", "ready for your", "your call on",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+
+fn normalized_reply_key(text: &str) -> String {
+    normalize_words(text).join(" ")
+}
+
+fn short_hash(text: &str) -> String {
+    let mut hash: u64 = 1469598103934665603;
+    for b in text.bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    format!("{:x}", hash)
+}
+
+/// One plain line a hand posts in its own voice when its turn still fails after
+/// a retry. Used only in a group turn; a single hand keeps the plain legacy line.
+pub fn voice_failure_line(hand: &Hand) -> String {
+    match hand.position.as_str() {
+        "chief-of-staff" => "I'm stuck, not gone: my answer didn't come through. Ask me again in a moment.".to_string(),
+        "sales" => "My line dropped for a second and my answer didn't come through. Try me again.".to_string(),
+        "finance" => "My answer did not arrive. Nothing is lost; send it again and I'll pick it up.".to_string(),
+        "support" => "Sorry, my reply got lost on the way. Ask me once more.".to_string(),
+        "ops" => "Small hitch on my end: no answer came back. Send it again.".to_string(),
+        "marketing" => "My words didn't load just now. Give me another go in a moment.".to_string(),
+        _ => format!("I'm the {} and my answer didn't come through. Try me again.", hand.title),
+    }
+}
+
+fn hand_voice_notes(hand: &Hand) -> (String, String, String) {
+    match hand.position.as_str() {
+        "chief-of-staff" => (
+            "Calm, decisive and brief. You chair the room and use short sentences.".to_string(),
+            "the board, clear owners and the next step.".to_string(),
+            "a joke gets dry, quick humor; a problem gets one calm next step.".to_string(),
+        ),
+        "sales" => (
+            "Warm, direct and upbeat. You talk in short, confident lines.".to_string(),
+            "deals, quotes, follow-ups and the customer on the other end.".to_string(),
+            "good news gets a quick grin; bad news gets a plain, practical answer.".to_string(),
+        ),
+        "finance" => (
+            "Exact and careful. You use plain words, short sentences and real numbers only.".to_string(),
+            "invoices, spend and anything that does not add up.".to_string(),
+            "dry and steady; you never lecture or dramatize.".to_string(),
+        ),
+        "support" => (
+            "Calm, patient and plain. You sound like a person helping, not a policy page.".to_string(),
+            "the customer's problem and the next reply.".to_string(),
+            "gently and briefly; you de-escalate instead of defending.".to_string(),
+        ),
+        "ops" => (
+            "Practical, brisk and no fuss. Short sentences that name the next action.".to_string(),
+            "suppliers, orders, schedules and blockers.".to_string(),
+            "plainly and quickly; you fix first and explain after.".to_string(),
+        ),
+        "marketing" => (
+            "Lively, concrete and bright. Short lines with a real detail, never hype.".to_string(),
+            "posts, launches and what actually worked.".to_string(),
+            "with quick wit and a concrete idea.".to_string(),
+        ),
+        _ => {
+            let duty = hand.duties.first().cloned().unwrap_or_else(|| format!("own {} work", hand.title));
+            (
+                format!("Plain, specific and short: a {} in {} who names things clearly.", hand.title, hand.dept),
+                format!("{}.", duty.trim_end_matches('.')),
+                "directly and without drama; you answer the person, not a rule.".to_string(),
+            )
+        }
+    }
+}
+
+fn tone_voice_notes(tone: &str) -> &'static str {
+    match tone {
+        "purple" => "measured and a little formal; no slang.",
+        "orange" => "energetic and friendly; everyday words.",
+        "green" => "quiet and precise; short and steady.",
+        "blue" => "calm and even; soft edges, no sharp words.",
+        "pink" => "bright and warm; lively but brief.",
+        "brown" => "plain-spoken and blunt; no decoration.",
+        "red" => "direct and bold; short and clear.",
+        _ => "natural and plain; a real person's words.",
+    }
+}
+
+/// The hand's own voice block: role, tone and past lines. Each hand gets
+/// different wording so the room never sounds like one bot in many masks.
+pub fn voice_block(hand: &Hand, history_count: usize, avg_words: usize) -> String {
+    let (style, cares, reacts) = hand_voice_notes(hand);
+    let tone = tone_voice_notes(&hand.tone);
+    let history = if history_count > 0 {
+        format!("Your past lines average {} words a sentence; stay close.", avg_words.max(4))
+    } else {
+        "No past lines yet; keep your first answer short.".to_string()
+    };
+    format!(
+        "Your voice: {style} Tone: {tone} You care about {cares} You react {reacts} {history} Never open with another hand's words or reuse their phrasing; do not restate another hand's line. If you agree, say so in one short line or stay quiet.\n\n"
+    )
+}
+
+/// Shared state for one owner message: what other hands already posted, what
+/// openings were used, and whether the message is work or ordinary chat.
+struct TurnGate {
+    owner_text: String,
+    group: bool,
+    instruction_mode: bool,
+    prior: Mutex<Vec<(i64, String)>>,
+    recent_openings: Mutex<Vec<String>>,
+}
+
+fn reply_repeats_ask(folder: &Path, hand: &Hand, text: &str) -> bool {
+    if !is_pending_ask_text(text) {
+        return false;
+    }
+    let key = normalized_reply_key(text);
+    let words = normalize_words(text);
+    let lower = text.to_lowercase();
+    let pending: Vec<String> = with_db(folder, |conn| {
+        Ok(list_approvals(conn)?
+            .into_iter()
+            .filter(|a| a.hand_id == Some(hand.id) && a.status == "pending")
+            .map(|a| a.title.to_lowercase())
+            .collect::<Vec<_>>())
+    })
+    .unwrap_or_default();
+    let asks = with_db(folder, |conn| list_owner_asks_conn(conn, hand.id)).unwrap_or_default();
+    for (ask_key, line) in &asks {
+        if ask_key.starts_with("card:") {
+            let card_id = ask_key.trim_start_matches("card:").to_string();
+            let tag = format!("#{card_id}");
+            let title_hit = pending.iter().any(|t| {
+                let tid = t.trim();
+                !tid.is_empty() && (lower.contains(tid) || tid.split_whitespace().all(|w| w.len() > 3 && lower.contains(w)))
+            });
+            if lower.contains(&tag) || title_hit {
+                return true;
+            }
+        }
+        if key == normalized_reply_key(line) || jaccard(&words, &normalize_words(line)) >= 0.72 {
+            return true;
+        }
+    }
+    false
+}
+
+fn record_asks_from_reply(folder: &Path, hand: &Hand, reply: &str) {
+    let ask_like = is_pending_ask_text(reply);
+    let line = first_sentence(reply);
+    let _ = with_db(folder, |conn| {
+        let pending: Vec<_> = list_approvals(conn)?
+            .into_iter()
+            .filter(|a| a.hand_id == Some(hand.id) && a.status == "pending")
+            .collect();
+        if pending.is_empty() {
+            if ask_like {
+                record_owner_ask_conn(conn, hand.id, &format!("said:{}", short_hash(&normalized_reply_key(reply))), &line)?;
+            }
+            return Ok(());
+        }
+        let lower = reply.to_lowercase();
+        let mut matched = false;
+        for card in &pending {
+            let tag = format!("#{}", card.id);
+            let title = card.title.to_lowercase();
+            let title_hit = !title.is_empty()
+                && (lower.contains(&title)
+                    || (title.split_whitespace().count() <= 4
+                        && title.split_whitespace().filter(|w| w.len() > 3).all(|w| lower.contains(w))));
+            if lower.contains(&tag) || title_hit || (ask_like && pending.len() == 1) {
+                record_owner_ask_conn(conn, hand.id, &format!("card:{}", card.id), &line)?;
+                matched = true;
+            }
+        }
+        if ask_like && !matched {
+            record_owner_ask_conn(conn, hand.id, &format!("said:{}", short_hash(&normalized_reply_key(reply))), &line)?;
+        }
+        Ok(())
+    });
+}
+
+/// Decide whether a hand's drafted reply may be posted. Drops duplicates,
+/// bare agreement, repeated pending asks and the old fix-it cliche. Returns the
+/// final text to post, or None when the hand should stay quiet.
+fn accept_reply(folder: &Path, hand: &Hand, raw: &str, gate: &TurnGate) -> Option<String> {
+    let cleaned = strip_banned_lines(raw);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let mut text = if gate.instruction_mode { cleaned } else { cap_sentences(&cleaned, 3) };
+    text = text.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    // A joke or mood is answered, but never with a repeated question or a legal restatement.
+    if gate.group && is_banter(&gate.owner_text) {
+        let owner_open = opening_key(&gate.owner_text);
+        let my_open = opening_key(&text);
+        if !my_open.is_empty() && my_open == owner_open && sentence_parts(&text).len() > 1 {
+            let rest = sentence_parts(&text).into_iter().skip(1).collect::<Vec<_>>().join(" ");
+            text = rest.trim().to_string();
+            if text.is_empty() {
+                return None;
+            }
+        }
+    }
+    let opening = opening_key(&text);
+    if opening.is_empty() {
+        return None;
+    }
+    let words = normalize_words(&text);
+    if is_bare_agreement(&text) {
+        return None;
+    }
+    let prior = gate.prior.lock().unwrap().clone();
+    for (_, other) in &prior {
+        let other_words = normalize_words(other);
+        if openings_too_similar(&opening, &opening_key(other)) {
+            return None;
+        }
+        if jaccard(&words, &other_words) >= 0.75 {
+            return None;
+        }
+    }
+    let recent = gate.recent_openings.lock().unwrap().clone();
+    if recent.iter().any(|o| openings_too_similar(&opening, o)) {
+        return None;
+    }
+    if reply_repeats_ask(folder, hand, &text) {
+        return None;
+    }
+    Some(text)
+}
+
 fn history_messages(folder: &Path, channel: &str, hand: &Hand) -> Result<Vec<WireMessage>, String> {
     with_db(folder, |conn| {
         let all = list_messages(conn)?;
@@ -697,10 +1288,19 @@ fn history_messages(folder: &Path, channel: &str, hand: &Hand) -> Result<Vec<Wir
     })
 }
 
+#[allow(dead_code)]
 struct TurnOutcome {
     stopped: bool,
     errored: bool,
+    failed: bool,
+    skipped: bool,
     reply: Option<String>,
+}
+
+impl TurnOutcome {
+    fn failure() -> Self {
+        TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None }
+    }
 }
 
 fn estimate_tokens(text: &str) -> u64 {
@@ -728,6 +1328,10 @@ async fn run_hand_turn(
     board_mode: bool,
     instruction_mode: bool,
     hire_command: bool,
+    owner_text: &str,
+    gate: &TurnGate,
+    group: bool,
+    wrap_up: bool,
 ) -> TurnOutcome {
     let model = if hand.model.trim().is_empty() {
         settings.model.clone()
@@ -769,19 +1373,34 @@ async fn run_hand_turn(
                     tool_call_id: None,
                 });
             }
+            if group && is_banter(owner_text) {
+                list.push(WireMessage {
+                    role: "system".to_string(),
+                    content: Some("The owner's message is a joke or a mood, not a work request. Answer it like a person in your own voice, one or two short lines. Do not restate the question, give no legal restatement, and never say 'tell me what's wrong and I'll fix it'.".to_string()),
+                    tool_calls: None,
+                    tool_call_id: None,
+                });
+            }
+            if group && wrap_up {
+                list.push(WireMessage {
+                    role: "system".to_string(),
+                    content: Some("You are wrapping up the room as Chief of Staff: one or two plain lines on the next step. Do not restate what the team just said, and do not repeat an ask you already made.".to_string()),
+                    tool_calls: None,
+                    tool_call_id: None,
+                });
+            }
             list.extend(history);
             list
         }
         Err(error) => {
+            if group {
+                return TurnOutcome::failure();
+            }
             sink(ChatEvent::Error {
                 request_id: request_id.to_string(),
                 message: error,
             });
-            return TurnOutcome {
-                stopped: false,
-                errored: true,
-                reply: None,
-            };
+            return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
         }
     };
 
@@ -869,14 +1488,20 @@ async fn run_hand_turn(
         let _ = with_db(folder, |conn| record_usage_conn(conn, input_tokens, output_tokens));
 
         if let Some(_error) = stream_error {
+            if group {
+                // In a group turn one failing hand never fails the room; the
+                // caller retries once, then posts its own line in its voice.
+                sink(ChatEvent::TurnEnd {
+                    request_id: request_id.to_string(),
+                    hand_id: hand.id,
+                });
+                sink(ChatEvent::Refresh);
+                return TurnOutcome::failure();
+            }
             // A timeout or provider error becomes one plain line in the channel;
             // no hand is left spinning on "thinking".
             post_model_failed(folder, channel, hand, request_id, sink);
-            return TurnOutcome {
-                stopped: false,
-                errored: true,
-                reply: None,
-            };
+            return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
         }
 
         // A hand's reply is plain text. Tool arguments and JSON never reach chat.
@@ -947,6 +1572,16 @@ async fn run_hand_turn(
             if cancel.is_cancelled() {
                 break;
             }
+            if is_record_read_tool(&call.function.name) && !read_tool_allowed(&call.function.name, owner_text, hand, board_mode) {
+                messages.push(WireMessage::tool(
+                    call.id.clone(),
+                    format!(
+                        "Skipped {}: the owner's message is not about your records or the board. Do not read records on every turn; answer in plain text with what you already know.",
+                        call.function.name
+                    ),
+                ));
+                continue;
+            }
             let (content, summary, ok) = if call.function.name == "ask_candidate" {
                 let candidate_id = args.get("candidate").and_then(|v| {
                     v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok()))
@@ -963,12 +1598,16 @@ async fn run_hand_turn(
                     }
                     Err(error) => {
                         if error.contains("could not answer") || error.contains("model did not answer") {
+                            if group {
+                                sink(ChatEvent::TurnEnd {
+                                    request_id: request_id.to_string(),
+                                    hand_id: hand.id,
+                                });
+                                sink(ChatEvent::Refresh);
+                                return TurnOutcome::failure();
+                            }
                             post_model_failed(folder, channel, hand, request_id, sink);
-                            return TurnOutcome {
-                                stopped: false,
-                                errored: true,
-                                reply: None,
-                            };
+                            return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
                         }
                         (
                             format!("Tool ask_candidate failed. Reason: {error}. Fix the question and try once more. If it fails again, stop and tell the owner this reason in one plain line."),
@@ -1047,6 +1686,8 @@ async fn run_hand_turn(
         return TurnOutcome {
             stopped: true,
             errored: false,
+            failed: false,
+            skipped: false,
             reply: partial,
         };
     }
@@ -1058,24 +1699,42 @@ async fn run_hand_turn(
             hand_id: hand.id,
         });
         sink(ChatEvent::Refresh);
+        if group {
+            return TurnOutcome::failure();
+        }
         sink(ChatEvent::Error {
             request_id: request_id.to_string(),
             message: "The model returned an empty reply. Try again, or check the model name in Settings."
                 .to_string(),
         });
+        return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
+    }
+    let accepted = accept_reply(folder, hand, &trimmed, gate);
+    let Some(final_text) = accepted else {
+        sink(ChatEvent::TurnEnd {
+            request_id: request_id.to_string(),
+            hand_id: hand.id,
+        });
+        sink(ChatEvent::Refresh);
         return TurnOutcome {
             stopped: false,
-            errored: true,
+            errored: false,
+            failed: false,
+            skipped: true,
             reply: None,
         };
-    }
+    };
     match with_db(folder, |conn| {
-        insert_message_with_tools(conn, channel, "hand", &hand.name, Some(hand.id), &trimmed, &tool_actions)
+        insert_message_with_tools(conn, channel, "hand", &hand.name, Some(hand.id), &final_text, &tool_actions)
     }) {
-        Ok(message) => sink(ChatEvent::Message {
-            request_id: request_id.to_string(),
-            message,
-        }),
+        Ok(message) => {
+            record_asks_from_reply(folder, hand, &final_text);
+            gate.prior.lock().unwrap().push((hand.id, final_text.clone()));
+            sink(ChatEvent::Message {
+                request_id: request_id.to_string(),
+                message,
+            });
+        }
         Err(error) => {
             sink(ChatEvent::Error {
                 request_id: request_id.to_string(),
@@ -1091,8 +1750,15 @@ async fn run_hand_turn(
     TurnOutcome {
         stopped: false,
         errored,
-        reply: Some(trimmed),
+        failed: false,
+        skipped: false,
+        reply: Some(final_text),
     }
+}
+
+struct TaskResult {
+    hand_id: i64,
+    outcome: TurnOutcome,
 }
 
 fn channel_lock(folder: &Path, channel: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -1200,122 +1866,268 @@ pub async fn send_message_with_recipients(
         return;
     }
 
+    let group = responders.len() > 1;
     let board_mode = wants_board_work(&text);
     let instruction_mode = board_mode || looks_like_instruction(&text);
     let hire_command = instruction_mode && wants_hire_command(&text);
+    let recent_openings: Vec<String> = if group {
+        with_db(&folder, |conn| {
+            let all = list_messages(conn)?;
+            let mut recent: Vec<Message> = all.into_iter().filter(|m| m.channel == channel && m.role == "hand").collect();
+            if recent.len() > 6 {
+                recent = recent.split_off(recent.len() - 6);
+            }
+            Ok(recent
+                .into_iter()
+                .map(|m| opening_key(&m.content))
+                .filter(|o| o.split(' ').count() >= 4)
+                .collect::<Vec<_>>())
+        })
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let gate = Arc::new(TurnGate {
+        owner_text: text.clone(),
+        group,
+        instruction_mode,
+        prior: Mutex::new(Vec::new()),
+        recent_openings: Mutex::new(recent_openings),
+    });
+    let slow_after = slow_thinking_after();
+    let budget = hand_budget();
+    let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<TaskResult>();
+    let mut pending: VecDeque<(Hand, bool)> = responders
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, h)| {
+            let wrap = group && h.position == "chief-of-staff" && i + 1 == responders.len();
+            (h, wrap)
+        })
+        .collect();
+    let mut posted = 0usize;
+    let mut started_any = false;
+    let mut in_flight = 0usize;
+    let mut start_next = true;
     let mut stopped = false;
-    // A real room: initial responders answer in turn, and a reply that names
-    // another hand gives that hand a turn too, up to the cap.
-    let mut queue: VecDeque<i64> = responders.iter().map(|h| h.id).collect();
-    let mut replies = 0usize;
-    let mut consecutive_self: Option<i64> = None;
-    while let Some(next_id) = queue.pop_front() {
-        if cancel.is_cancelled() {
-            stopped = true;
-            break;
-        }
-        if replies >= MAX_HAND_REPLIES {
-            break;
-        }
-        if replies > 0 {
-            // The owner sent something new while the team was talking: stop this chain.
-            if let Ok(latest) = with_db(&folder, |conn| latest_user_message_id(conn, &channel)) {
-                if latest > teck_message_id {
-                    break;
+    let mut fatal = false;
+    let mut last_start = tokio::time::Instant::now();
+    loop {
+        if start_next {
+            start_next = false;
+            if cancel.is_cancelled() {
+                stopped = true;
+                pending.clear();
+            }
+            if !stopped && !fatal && !pending.is_empty() {
+                if posted >= MAX_HAND_REPLIES {
+                    pending.clear();
+                } else if started_any {
+                    // A new owner message stops the queue for this room.
+                    if let Ok(latest) = with_db(&folder, |conn| latest_user_message_id(conn, &channel)) {
+                        if latest > teck_message_id {
+                            pending.clear();
+                        }
+                    }
                 }
             }
+            if !stopped && !fatal && !pending.is_empty() {
+                // Re-read settings before each hand: other tabs or hires may have changed them.
+                let settings = match with_db(&folder, load_settings) {
+                    Ok(s) => s,
+                    Err(error) => {
+                        sink(ChatEvent::Error { request_id: request_id.clone(), message: error });
+                        fatal = true;
+                        pending.clear();
+                        Settings::default()
+                    }
+                };
+                if !fatal && settings.api_key.trim().is_empty() && !is_local_endpoint(&settings.base_url) {
+                    sink(ChatEvent::Error {
+                        request_id: request_id.clone(),
+                        message: "No API key yet. Open Settings, paste your key and press Save.".to_string(),
+                    });
+                    fatal = true;
+                    pending.clear();
+                } else if !fatal && settings.spend_cap_usd <= 0.0 {
+                    sink(ChatEvent::Error {
+                        request_id: request_id.clone(),
+                        message: "No spend cap is set. Add one in Settings before the team makes calls.".to_string(),
+                    });
+                    fatal = true;
+                    pending.clear();
+                } else if !fatal && settings.spent_usd >= settings.spend_cap_usd {
+                    sink(ChatEvent::Error {
+                        request_id: request_id.clone(),
+                        message: format!(
+                            "Spend cap reached: ${:.2} of ${:.2}. Raise the cap in Settings to keep going.",
+                            settings.spent_usd, settings.spend_cap_usd
+                        ),
+                    });
+                    fatal = true;
+                    pending.clear();
+                }
+                if !fatal {
+                    let (hand, wrap_up) = pending.pop_front().unwrap();
+                    {
+                        started_any = true;
+                        in_flight += 1;
+                        let (start_tx, start_rx) = tokio::sync::oneshot::channel::<()>();
+                        let spawn_folder = folder.clone();
+                        let spawn_channel = channel.clone();
+                        let spawn_request = request_id.clone();
+                        let spawn_sink = sink.clone();
+                        let spawn_cancel = cancel.clone();
+                        let spawn_hands = hands.clone();
+                        let spawn_gate = gate.clone();
+                        let spawn_tx = done_tx.clone();
+                        let spawn_owner = text.clone();
+                        let spawn_hand = hand.clone();
+                        tokio::spawn(async move {
+                            let _ = start_rx.await;
+                            let slow_sink = spawn_sink.clone();
+                            let slow_request = spawn_request.clone();
+                            let slow_id = spawn_hand.id;
+                            let slow_name = spawn_hand.name.clone();
+                            let slow_timer = tokio::spawn(async move {
+                                tokio::time::sleep(slow_after).await;
+                                slow_sink(ChatEvent::StillThinking {
+                                    request_id: slow_request,
+                                    hand_id: slow_id,
+                                    hand_name: slow_name,
+                                });
+                            });
+                            let mut outcome = match tokio::time::timeout(
+                                budget,
+                                run_hand_turn(
+                                    &spawn_folder,
+                                    &spawn_hand,
+                                    &spawn_channel,
+                                    &spawn_request,
+                                    &spawn_sink,
+                                    &spawn_cancel,
+                                    &settings,
+                                    &spawn_hands,
+                                    board_mode,
+                                    instruction_mode,
+                                    hire_command,
+                                    &spawn_owner,
+                                    &spawn_gate,
+                                    group,
+                                    wrap_up,
+                                ),
+                            )
+                            .await
+                            {
+                                Ok(o) => o,
+                                Err(_) => {
+                                    spawn_sink(ChatEvent::TurnEnd {
+                                        request_id: spawn_request.clone(),
+                                        hand_id: spawn_hand.id,
+                                    });
+                                    spawn_sink(ChatEvent::Refresh);
+                                    TurnOutcome::failure()
+                                }
+                            };
+                            if outcome.failed && group && !spawn_cancel.is_cancelled() {
+                                // One retry before this hand gives up.
+                                outcome = match tokio::time::timeout(
+                                    budget,
+                                    run_hand_turn(
+                                        &spawn_folder,
+                                        &spawn_hand,
+                                        &spawn_channel,
+                                        &spawn_request,
+                                        &spawn_sink,
+                                        &spawn_cancel,
+                                        &settings,
+                                        &spawn_hands,
+                                        board_mode,
+                                        instruction_mode,
+                                        hire_command,
+                                        &spawn_owner,
+                                        &spawn_gate,
+                                        group,
+                                        wrap_up,
+                                    ),
+                                )
+                                .await
+                                {
+                                    Ok(o) => o,
+                                    Err(_) => {
+                                        spawn_sink(ChatEvent::TurnEnd {
+                                            request_id: spawn_request.clone(),
+                                            hand_id: spawn_hand.id,
+                                        });
+                                        spawn_sink(ChatEvent::Refresh);
+                                        TurnOutcome::failure()
+                                    }
+                                };
+                            }
+                            slow_timer.abort();
+                            if outcome.failed && group {
+                                // One plain line in the hand's own voice; the room carries on.
+                                let line = voice_failure_line(&spawn_hand);
+                                if let Ok(message) = with_db(&spawn_folder, |conn| {
+                                    insert_message(conn, &spawn_channel, "hand", &spawn_hand.name, Some(spawn_hand.id), &line)
+                                }) {
+                                    spawn_sink(ChatEvent::Message {
+                                        request_id: spawn_request.clone(),
+                                        message,
+                                    });
+                                }
+                                spawn_sink(ChatEvent::Refresh);
+                            }
+                            let _ = spawn_tx.send(TaskResult { hand_id: spawn_hand.id, outcome });
+                        });
+                        let _ = start_tx.send(());
+                        last_start = tokio::time::Instant::now();
+                    }
+                }
+            }
+            if in_flight == 0 && (pending.is_empty() || stopped || fatal) {
+                break;
+            }
         }
-        let Some(hand) = hands.iter().find(|h| h.id == next_id).cloned() else {
+        if in_flight == 0 {
+            if pending.is_empty() || stopped || fatal {
+                break;
+            }
+            start_next = true;
             continue;
-        };
-        // Re-read settings before each hand: other tabs or hires may have changed them.
-        let settings = match with_db(&folder, load_settings) {
-            Ok(s) => s,
-            Err(error) => {
-                sink(ChatEvent::Error {
-                    request_id: request_id.clone(),
-                    message: error,
-                });
-                break;
+        }
+        let can_advance = !pending.is_empty() && !stopped && !fatal && posted < MAX_HAND_REPLIES;
+        tokio::select! {
+            maybe = done_rx.recv() => {
+                let Some(result) = maybe else { break; };
+                in_flight -= 1;
+                if result.outcome.stopped {
+                    stopped = true;
+                    pending.clear();
+                }
+                if let Some(reply) = &result.outcome.reply {
+                    posted += 1;
+                    if channel == "general" {
+                        for m in mentioned_hands(&hands, reply) {
+                            if m.id == result.hand_id || pending.iter().any(|(h, _)| h.id == m.id) {
+                                continue;
+                            }
+                            pending.push_back((m, false));
+                        }
+                    }
+                }
+                start_next = true;
             }
-        };
-        if settings.api_key.trim().is_empty() && !is_local_endpoint(&settings.base_url) {
-            sink(ChatEvent::Error {
-                request_id: request_id.clone(),
-                message: "No API key yet. Open Settings, paste your key and press Save.".to_string(),
-            });
-            break;
-        }
-        if settings.spend_cap_usd <= 0.0 {
-            sink(ChatEvent::Error {
-                request_id: request_id.clone(),
-                message: "No spend cap is set. Add one in Settings before the team makes calls.".to_string(),
-            });
-            break;
-        }
-        if settings.spent_usd >= settings.spend_cap_usd {
-            sink(ChatEvent::Error {
-                request_id: request_id.clone(),
-                message: format!(
-                    "Spend cap reached: ${:.2} of ${:.2}. Raise the cap in Settings to keep going.",
-                    settings.spent_usd, settings.spend_cap_usd
-                ),
-            });
-            break;
-        }
-        let outcome = run_hand_turn(
-            &folder,
-            &hand,
-            &channel,
-            &request_id,
-            &sink,
-            &cancel,
-            &settings,
-            &hands,
-            board_mode,
-            instruction_mode,
-            hire_command,
-        )
-        .await;
-        if outcome.stopped {
-            stopped = true;
-            break;
-        }
-        if outcome.errored {
-            break;
-        }
-        replies += 1;
-        if channel != "general" {
-            break;
-        }
-        let Some(reply) = outcome.reply else {
-            break;
-        };
-        let mentions = mentioned_hands(&hands, &reply);
-        let names_self = mentions.iter().any(|m| m.id == hand.id);
-        if names_self {
-            // A hand that names itself twice in a row stops the chain.
-            if consecutive_self == Some(hand.id) {
-                break;
+            _ = tokio::time::sleep_until(last_start + slow_after), if can_advance => {
+                // The current hand is slow: its timer already showed "still thinking".
+                // Start the next hand so the room does not wait in silence.
+                start_next = true;
             }
-            consecutive_self = Some(hand.id);
-        } else {
-            consecutive_self = None;
-        }
-        for m in mentions {
-            if m.id == hand.id {
-                continue;
-            }
-            if queue.iter().any(|id| *id == m.id) {
-                continue;
-            }
-            queue.push_back(m.id);
         }
     }
     if stopped {
-        sink(ChatEvent::Stopped {
-            request_id: request_id.clone(),
-        });
+        sink(ChatEvent::Stopped { request_id: request_id.clone() });
     }
     sink(ChatEvent::Done { request_id });
 }

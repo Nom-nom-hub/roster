@@ -752,7 +752,7 @@ function DraftRow({
     return (
       <div className="chat-typing msg-in" role="status">
         <BotFace bot={face} size={22} live state="thinking" />
-        <span>{firstName(draft.handName)} is thinking</span>
+        <span>{firstName(draft.handName)} {draft.stillThinking ? 'is still thinking' : 'is thinking'}</span>
         <TypingDots />
       </div>
     );
@@ -764,7 +764,7 @@ function DraftRow({
         <div className="chat-msg__meta">
           <strong className="chat-msg__name">{draft.handName}</strong>
           <span className="chat-msg__role">{hand?.title ?? 'Hand'}</span>
-          <time>{draft.text ? 'writing…' : 'working…'}</time>
+          <time>{draft.text ? 'writing…' : draft.stillThinking ? 'still thinking…' : 'working…'}</time>
         </div>
         <div className="bubble bubble--hand bubble--wide">
           {draft.text ? (
@@ -773,7 +773,7 @@ function DraftRow({
               <i className="caret" aria-hidden="true" />
             </div>
           ) : (
-            <p className="bubble__muted">Working on it…</p>
+            <p className="bubble__muted">{draft.stillThinking ? 'Still thinking…' : 'Working on it…'}</p>
           )}
         </div>
         <ToolChips tools={draft.tools} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />

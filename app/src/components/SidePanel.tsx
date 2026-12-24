@@ -761,7 +761,16 @@ export function SidePanel({
           <p className="side-empty">No rules yet. Write the first rule below so every hand reads it before it acts.</p>
         ) : null}
         <ul className="rule-list">
-          {state.rules.map((rule, index) => (
+          {state.rules.flatMap((rule, index) => {
+            const nodes = [];
+            if (rule.source === 'How hands talk' && (index === 0 || state.rules[index - 1].source !== 'How hands talk')) {
+              nodes.push(
+                <li key="talk-head" className="rule-section">
+                  How hands talk
+                </li>,
+              );
+            }
+            nodes.push(
             <li key={rule.id} className="rule-row">
               {editingRule === rule.id ? (
                 <div className="rule-edit">
@@ -787,7 +796,7 @@ export function SidePanel({
                   <span className="rule-row__num">{index + 1}</span>
                   <div className="rule-row__text">
                     <p>{rule.text}</p>
-                    <small>{rule.source === 'Starter' ? 'Starter rule' : `Added by ${rule.source}`}</small>
+                    <small>{rule.source === 'Starter' ? 'Starter rule' : rule.source === 'How hands talk' ? 'How hands talk' : `Added by ${rule.source}`}</small>
                   </div>
                   <div className="rule-row__tools">
                     <button
@@ -817,7 +826,9 @@ export function SidePanel({
                 </>
               )}
             </li>
-          ))}
+            );
+            return nodes;
+          })}
         </ul>
         <form className="rule-add" onSubmit={addRule}>
           <input

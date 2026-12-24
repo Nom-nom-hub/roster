@@ -12,51 +12,52 @@ use crate::db::{
 use crate::models::{CardFact, CustomRoleInput, Hand, JobPatch, ToolAction, APPROVAL_KINDS};
 
 /// One plain line for each live tool, used by the prompt and the tool specs.
-pub const TOOL_LINES: [(&str, &str); 45] = [
-    ("add_job", "add a new job to the board; you own it unless you name another hand with owner"),
-    ("move_job", "move a job (open -> doing -> done) and write the real deliverable in its detail"),
-    ("assign_job", "give a job to the hand whose role owns that work"),
+pub const TOOL_LINES: [(&str, &str); 46] = [
+    ("add_job", "add a new job; you own it unless another hand is named"),
+    ("move_job", "move a job (open -> doing -> done) and save the deliverable in detail"),
+    ("assign_job", "give a job to the role that owns it"),
     ("edit_job", "change a job's title, detail, status, owner or due date"),
-    ("remove_job", "archive a job with a short reason"),
-    ("clear_done", "remove all finished jobs from the board"),
-    ("request_approval", "raise a real approval card with the exact words, the facts it uses and the job or chat it belongs to; nothing is sent"),
-    ("draft_approval", "write the exact card text as a dry run without raising it; edit it, then call request_approval"),
-    ("my_cards", "read your own approval cards with their status and the approved text"),
-    ("propose_rule", "add a short rule to the company handbook"),
-    ("report_incident", "log a real broken rule with consequences, in one short line"),
-    ("list_board", "read every open job with id, status, owner and detail"),
+    ("remove_job", "archive a job with a reason"),
+    ("clear_done", "remove finished jobs"),
+    ("request_approval", "raise a real approval card with exact words and facts; nothing is sent"),
+    ("draft_approval", "write exact card text as a dry run; then call request_approval"),
+    ("my_cards", "read your own approval cards"),
+    ("propose_rule", "add a short rule to the handbook"),
+    ("report_incident", "log a real broken rule with consequences in one line"),
+    ("list_board", "read open jobs with id, status, owner and detail"),
     ("search_board", "find jobs by owner, status or text"),
-    ("list_hands", "see the team, their roles, what each owns and how loaded they are"),
+    ("list_hands", "see the team, roles and workload"),
     ("get_settings", "see the spend cap and spend so far"),
     ("list_incidents", "read recent incidents"),
-    ("list_approvals", "read approval cards and their status and history"),
+    ("list_approvals", "read approval cards and their status"),
+    ("waiting_on_owner", "read what is waiting on the owner; only when you need it"),
     ("retract_approval", "pull back or amend your own pending approval card"),
     ("amend_incident", "correct a wrong incident entry; the original is kept"),
     ("read_rules", "read the handbook and rule status"),
     ("list_channel", "read recent chat messages in a channel"),
-    ("add_comment", "add a comment to a job's thread"),
-    ("open_candidate", "open a bot candidate for a built-in position or a custom role"),
-    ("ask_candidate", "ask a candidate one short interview question"),
+    ("add_comment", "add a comment to a job"),
+    ("open_candidate", "open a bot candidate for a built-in or custom role"),
+    ("ask_candidate", "ask a candidate one short question"),
     ("propose_hire", "propose an interviewed candidate for a hire card"),
     ("endorse_hire", "Chief of Staff only: endorse or decline a hire proposal"),
-    ("set_waiting", "move a job to the real waiting state and say who it waits on"),
-    ("create_channel", "ask the owner to create a new channel; nothing exists until the owner approves"),
-    ("start_direct_chat", "open a direct chat record with another hand; the owner can read every direct chat"),
-    ("sales_records", "Sales only: read your contacts and deals (with stage, value, quote and follow-up dates)"),
-    ("save_contact", "Sales only: add or update a contact with company, email, phone, last contact and next follow-up date"),
-    ("save_deal", "Sales only: add or update a deal with contact, stage, value, next follow-up date and quote text"),
-    ("support_records", "Support only: read your tickets with their notes and refunds"),
-    ("save_ticket", "Support only: open a ticket or change its subject, requester, opened date or status"),
-    ("add_ticket_note", "Support only: add a note to a ticket's thread"),
-    ("escalate_ticket", "Support only: escalate a ticket to the owner with an approval card holding the exact reply text"),
-    ("log_refund", "Support only: log a refund under $250; $250 or more stops and raises an approval card"),
-    ("finance_records", "Finance only: read spend entries, invoices and the current month's spend total"),
-    ("save_spend", "Finance only: add or update a spend entry with vendor, amount, date and category"),
-    ("save_invoice", "Finance only: add or update an invoice with number, client, amount and payment status"),
-    ("ops_records", "Ops only: read suppliers, orders, schedules and the blocker flag"),
-    ("save_supplier", "Ops only: add or update a supplier with contact and terms"),
-    ("save_order", "Ops only: add or update an order with supplier, item, expected date and status"),
-    ("save_schedule", "Ops only: add or update a schedule entry with date, time and owner"),
+    ("set_waiting", "move a job to waiting and say who it waits on"),
+    ("create_channel", "ask the owner to create a channel; nothing exists until approved"),
+    ("start_direct_chat", "open a direct chat record with another hand; the owner can read it"),
+    ("sales_records", "Sales only: read contacts and deals"),
+    ("save_contact", "Sales only: add or update a contact"),
+    ("save_deal", "Sales only: add or update a deal"),
+    ("support_records", "Support only: read tickets, notes and refunds"),
+    ("save_ticket", "Support only: open or update a ticket"),
+    ("add_ticket_note", "Support only: add a note to a ticket"),
+    ("escalate_ticket", "Support only: escalate a ticket with an approval card"),
+    ("log_refund", "Support only: log a refund under $250"),
+    ("finance_records", "Finance only: read spend, invoices and month total"),
+    ("save_spend", "Finance only: add or update a spend entry"),
+    ("save_invoice", "Finance only: add or update an invoice"),
+    ("ops_records", "Ops only: read suppliers, orders, schedules and blocker"),
+    ("save_supplier", "Ops only: add or update a supplier"),
+    ("save_order", "Ops only: add or update an order"),
+    ("save_schedule", "Ops only: add or update a schedule"),
     ("set_blocker", "Ops only: set or clear the one-line blocker flag"),
 ];
 
@@ -251,6 +252,12 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 name,
                 "Read approval cards with their status and history: pending, approved, edited or discarded.",
                 json!({ "status": { "type": "string", "enum": ["pending", "approved", "discarded", "all"] } }),
+                &[],
+            ),
+            "waiting_on_owner" => tool_spec(
+                name,
+                "Read the short list of what is waiting on the owner right now (pending approval cards). Call it only when the room asks what the owner needs to decide; only the Chief of Staff carries this list in the prompt.",
+                json!({}),
                 &[],
             ),
             "retract_approval" => tool_spec(
@@ -1063,6 +1070,17 @@ pub fn dispatch_tool_at(conn: &Connection, hand: &Hand, name: &str, args: &Value
                 .collect();
             Ok(lines.join("\n"))
         }
+        "waiting_on_owner" => {
+            let pending: Vec<_> = list_approvals(conn)?.into_iter().filter(|a| a.status == "pending").collect();
+            if pending.is_empty() {
+                return Ok("Nothing is waiting on the owner.".to_string());
+            }
+            let mut lines = Vec::new();
+            for a in pending {
+                lines.push(format!("#{} [{}] {} raised by {}", a.id, a.kind, a.title, a.hand_name));
+            }
+            Ok(format!("Waiting on the owner:\n{}", lines.join("\n")))
+        }
         "list_approvals" => {
             let wanted = arg_str(args, "status").unwrap_or("all").to_lowercase();
             let approvals = list_approvals(conn)?;
@@ -1510,6 +1528,7 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
         "get_settings" => "Read the spend cap".to_string(),
         "list_incidents" => "Read recent incidents".to_string(),
         "list_approvals" => "Read approval history".to_string(),
+        "waiting_on_owner" => "Read what is waiting on the owner".to_string(),
         "retract_approval" => format!("Updated approval #{}", args.get("approval").and_then(|v| v.as_i64()).unwrap_or(0)),
         "amend_incident" => format!("Amended incident #{}", args.get("incident").and_then(|v| v.as_i64()).unwrap_or(0)),
         "read_rules" => "Read the handbook".to_string(),
@@ -1764,6 +1783,7 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
         "get_settings" => ToolAction { kind: "note".to_string(), id: None, label: "read the spend cap".to_string() },
         "list_incidents" => ToolAction { kind: "note".to_string(), id: None, label: "read recent incidents".to_string() },
         "list_approvals" => ToolAction { kind: "note".to_string(), id: None, label: "read approval history".to_string() },
+        "waiting_on_owner" => ToolAction { kind: "note".to_string(), id: None, label: "read what is waiting on the owner".to_string() },
         "read_rules" => ToolAction { kind: "note".to_string(), id: None, label: "read the handbook".to_string() },
         "list_channel" => ToolAction { kind: "note".to_string(), id: None, label: "read a channel".to_string() },
         "sales_records" => ToolAction { kind: "note".to_string(), id: None, label: "read sales records".to_string() },

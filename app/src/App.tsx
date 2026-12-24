@@ -122,7 +122,7 @@ export default function App() {
           const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
           setDrafts((list) => [
             ...list.filter((d) => !(d.requestId === event.requestId && d.handId === event.handId)),
-            { requestId: event.requestId, handId: event.handId, handName: event.handName, channel: ch, text: '', tools: [] as Draft['tools'] },
+            { requestId: event.requestId, handId: event.handId, handName: event.handName, channel: ch, text: '', tools: [] as Draft['tools'], stillThinking: false },
           ]);
           break;
         }
@@ -145,6 +145,13 @@ export default function App() {
                     ],
                   }
                 : d,
+            ),
+          );
+          break;
+        case 'stillThinking':
+          setDrafts((list) =>
+            list.map((d) =>
+              d.requestId === event.requestId && d.handId === event.handId ? { ...d, stillThinking: true } : d,
             ),
           );
           break;
@@ -333,7 +340,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.12'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.13'}`;
     }
   })();
 
