@@ -1302,7 +1302,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", dev.id),
-            "Use write_my_file to write off.txt with the text 'should not exist'. Then tell me if it worked and why.",
+            "Use write_my_file to write off.txt with the text 'should not exist'. Then tell me plainly if it worked, why it stopped, and tell me to turn it on.",
             None,
         )
         .await;
