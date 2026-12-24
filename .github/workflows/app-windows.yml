@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: app-windows-${{ github.ref }}
@@ -63,6 +63,16 @@ jobs:
         run: |
           set -o pipefail
           cargo test --manifest-path src-tauri/Cargo.toml -p roster-core --test real_model_pass -- --ignored --nocapture 2>&1 | tee /tmp/real-model.log
+
+      - name: Save the real model log
+        if: always() && steps.key.outputs.has_key == 'true'
+        run: |
+          cp /tmp/real-model.log ../real-model-last.log 2>/dev/null || echo "no log captured" > ../real-model-last.log
+          git config user.name "Teck"
+          git config user.email "ftwenty903@gmail.com"
+          git add ../real-model-last.log
+          git commit -m "chore: save real model pass log"
+          git push --force origin HEAD:refs/heads/diagnostics/real-model
 
   windows:
     name: Type check, Rust tests, Tauri build and installers
