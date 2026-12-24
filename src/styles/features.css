@@ -798,6 +798,23 @@
 .mock--approval.is-sent .approval-demo__card {
   transform: rotateY(180deg);
 }
+/* Approve / Edit / Discard leave the card once it flips to Sent. The row keeps its space. */
+.approval-demo__actions {
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease,
+    visibility 0s linear;
+}
+.mock--approval.is-sent .approval-demo__actions {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease,
+    visibility 0s linear 0.25s;
+}
 .approval-demo__face {
   position: absolute;
   inset: 0;

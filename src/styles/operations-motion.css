@@ -176,13 +176,14 @@
 
 .pd-main {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr) 218px;
+  grid-template-columns: max-content minmax(0, 1fr) 218px;
   gap: 26px;
   align-items: center;
   padding: 22px 2px 18px;
 }
 .pd-clock__digits {
   display: block;
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 72px;
   font-weight: 500;
@@ -1094,7 +1095,7 @@
 /* Play day responsive */
 @media (max-width: 1060px) {
   .pd-main {
-    grid-template-columns: 170px minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 22px;
   }
   .pd-peek {

@@ -498,3 +498,388 @@
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   Phone readability pass: under 700px no mockup label drops below 11px.
+   Generated from every rule on the page that set text smaller than 11px.
+   ========================================================================== */
+
+@media (max-width: 699px) {
+  .mobile-menu__nav a > span { font-size: 11px; }
+  .mini-pill { font-size: 11px; }
+  .mock-btn { font-size: 11px; }
+  .workspace-switch small { font-size: 11px; }
+  .rail-label { font-size: 11px; }
+  .rail-bot__text small { font-size: 11px; }
+  .rail-owner small { font-size: 11px; }
+  .channel-head span { font-size: 11px; }
+  .channel-head__faces > span { font-size: 11px; }
+  .day-divider { font-size: 11px; }
+  .chat-msg__meta span { font-size: 11px; }
+  .chat-msg__meta time { font-size: 11px; }
+  .brief__head .mini-pill { font-size: 11px; }
+  .brief__stats span { font-size: 11px; }
+  .brief__stats b { font-size: 11px; }
+  .chat-typing { font-size: 11px; }
+  .composer__hint { font-size: 11px; }
+  .job-mini__meta { font-size: 11px; }
+  .approval-card__label { font-size: 11px; }
+  .approval-card__desc { font-size: 11px; }
+  .approval-card__who { font-size: 11px; }
+  .approval-card__who b { font-size: 11px; }
+  .approval-card__actions .mock-btn { font-size: 11px; }
+  .approval-card__foot { font-size: 11px; }
+  .hero-caption { font-size: 11px; }
+  .nav-badge { font-size: 11px; }
+  .team-dms small { font-size: 11px; }
+  .machine-chip { font-size: 11px; }
+  .spend-mini__total small { font-size: 11px; }
+  .spend-row { font-size: 11px; }
+  .spend-row b { font-size: 11px; }
+  .sources { font-size: 11px; }
+  .inline-progress { font-size: 11px; }
+  .inline-progress small { font-size: 11px; }
+  .bubble--inline { font-size: 11px; }
+  .live-pill { font-size: 11px; }
+  .live-tile__head strong { font-size: 11px; }
+  .live-tile__head small { font-size: 11px; }
+  .live-tile__foot { font-size: 11px; }
+  .ledger-mini__label { font-size: 11px; }
+  .doc-mini strong { font-size: 11px; }
+  .doc-mini span { font-size: 11px; }
+  .live-hand__caption small { font-size: 11px; }
+  .win-chrome { font-size: 11px; }
+  .win-chrome__right { font-size: 11px; }
+  .parade__label small { font-size: 11px; }
+  .catalog-label small { font-size: 11px; }
+  .preview-top { font-size: 11px; }
+  .preview-top .mini-pill { font-size: 11px; }
+  .preview-foot { font-size: 11px; }
+  .shop-row b { font-size: 11px; }
+  .shop-row small { font-size: 11px; }
+  .status-pill { font-size: 11px; }
+  .agency-card strong { font-size: 11px; }
+  .agency-card small { font-size: 11px; }
+  .agency-mini b { font-size: 11px; }
+  .agency-mini small { font-size: 11px; }
+  .law-row b { font-size: 11px; }
+  .law-row small { font-size: 11px; }
+  .law-note { font-size: 11px; }
+  .catalog-meta { font-size: 11px; }
+  .catalog-meta .mini-pill { font-size: 11px; }
+  .pack-preview__head b { font-size: 11px; }
+  .pack-preview__head small { font-size: 11px; }
+  .pack-preview .status-pill { font-size: 11px; }
+  .pack-pipeline b { font-size: 11px; }
+  .pack-pipeline small { font-size: 11px; }
+  .pack-line { font-size: 11px; }
+  .pack-line > i { font-size: 11px; }
+  .pack-line b { font-size: 11px; }
+  .pack-support b { font-size: 11px; }
+  .pack-support small { font-size: 11px; }
+  .pack-ops { font-size: 11px; }
+  .pack-ops small { font-size: 11px; }
+  .pack-hiring__face { font-size: 11px; }
+  .pack-hiring b { font-size: 11px; }
+  .pack-hiring small { font-size: 11px; }
+  .pack-body p { font-size: 11px; }
+  .pack-body small { font-size: 11px; }
+  .machine-win__bar { font-size: 11px; }
+  .machine-win__bar .mini-pill { font-size: 11px; }
+  .machine-win__body strong { font-size: 11px; }
+  .machine-win__body small { font-size: 11px; }
+  .machine-win__body .live-pill { font-size: 11px; }
+  .machine-win__rows span { font-size: 11px; }
+  .vault-head { font-size: 11px; }
+  .vault-head .mini-pill { font-size: 11px; }
+  .vault-row { font-size: 11px; }
+  .vault-row code { font-size: 11px; }
+  .vault-row i { font-size: 11px; }
+  .vault-foot { font-size: 11px; }
+  .trust-approval__head > span { font-size: 11px; }
+  .trust-approval__head .mini-pill { font-size: 11px; }
+  .trust-approval__face--front > small { font-size: 11px; }
+  .trust-approval__chips span { font-size: 11px; }
+  .trust-approval__buttons .mock-btn { font-size: 11px; }
+  .log-head { font-size: 11px; }
+  .log-head .mini-pill { font-size: 11px; }
+  .log-row b { font-size: 11px; }
+  .log-row small { font-size: 11px; }
+  .log-foot { font-size: 11px; }
+  .opensource-actions > span { font-size: 11px; }
+  .tree-head { font-size: 11px; }
+  .tree-head .mini-pill { font-size: 11px; }
+  .tree-code { font-size: 11px; }
+  .tree-code em { font-size: 11px; }
+  .tree-foot { font-size: 11px; }
+  .morning-card__head small { font-size: 11px; }
+  .morning-row p { font-size: 11px; }
+  .morning-row > .mini-pill { font-size: 11px; }
+  .phone__head small { font-size: 11px; }
+  .phone-brief__head .mini-pill { font-size: 11px; }
+  .pb-label { font-size: 11px; }
+  .pb-done span { font-size: 11px; }
+  .pb-faces small { font-size: 11px; }
+  .pb-approval strong { font-size: 11px; }
+  .pb-approval small { font-size: 11px; }
+  .pb-approval > i { font-size: 11px; }
+  .pb-blocked strong { font-size: 11px; }
+  .pb-blocked small { font-size: 11px; }
+  .phone-ask { font-size: 11px; }
+  .phone-tabs > span { font-size: 11px; }
+  .phone-tabs em { font-size: 11px; }
+  .phone-note small { font-size: 11px; }
+  .phone-note strong { font-size: 11px; }
+  .phone-caption { font-size: 11px; }
+  .cta-platforms { font-size: 11px; }
+  .footer__repo { font-size: 11px; }
+  .footer__cols span { font-size: 11px; }
+  .footer__bottom { font-size: 11px; }
+  .trust-sent > span:not(.trust-sent__ring) { font-size: 11px; }
+  .trust-sent .mini-pill { font-size: 11px; }
+  .org-root small, .org-chief small { font-size: 11px; }
+  .org-root em { font-size: 11px; }
+  .org-chief em { font-size: 11px; }
+  .org-chief .mini-pill { font-size: 11px; }
+  .org-desk small { font-size: 11px; }
+  .org-desk em { font-size: 11px; }
+  .org-card__foot { font-size: 11px; }
+  .position-dept { font-size: 11px; }
+  .position-card__who p { font-size: 11px; }
+  .position-label { font-size: 11px; }
+  .position-tools span { font-size: 11px; }
+  .position-signoff strong { font-size: 11px; }
+  .position-signoff small { font-size: 11px; }
+  .position-signoff .mini-pill { font-size: 11px; }
+  .position-card__foot { font-size: 11px; }
+  .board-top > span:first-child small { font-size: 11px; }
+  .board-tabs { font-size: 11px; }
+  .board-col__head { font-size: 11px; }
+  .board-col__head small { font-size: 11px; }
+  .task-card strong { font-size: 11px; }
+  .task-tag { font-size: 11px; }
+  .task-card__foot { font-size: 11px; }
+  .task-claim { font-size: 11px; }
+  .task-seen { font-size: 11px; }
+  .task-card--taken p { font-size: 11px; }
+  .activity-bar { font-size: 11px; }
+  .activity-bar b { font-size: 11px; }
+  .handoff-job small { font-size: 11px; }
+  .handoff-job strong { font-size: 11px; }
+  .handoff-job .mini-pill { font-size: 11px; }
+  .handoff-msg strong { font-size: 11px; }
+  .handoff-msg time { font-size: 11px; }
+  .handoff-msg p { font-size: 11px; }
+  .handoff-note { font-size: 11px; }
+  .handoff-note b { font-size: 11px; }
+  .handoff-note small { font-size: 11px; }
+  .handoff-approve small { font-size: 11px; }
+  .handoff-approve strong { font-size: 11px; }
+  .handoff-approve .mock-btn { font-size: 11px; }
+  .handoff-memory small { font-size: 11px; }
+  .handoff-memory strong { font-size: 11px; }
+  .handoff-foot { font-size: 11px; }
+  .mini-point small { font-size: 11px; }
+  .hire-steps li > span { font-size: 11px; }
+  .hire-limits__head small { font-size: 11px; }
+  .hire-limits__meters small { font-size: 11px; }
+  .hire-limits__meters b { font-size: 11px; }
+  .hire-channel span { font-size: 11px; }
+  .hire-msg strong { font-size: 11px; }
+  .hire-msg small { font-size: 11px; }
+  .job-opening__label { font-size: 11px; }
+  .job-opening__head .mini-pill { font-size: 11px; }
+  .job-opening__sub { font-size: 11px; }
+  .job-opening__why small, .job-opening__cols small { font-size: 11px; }
+  .job-opening__why p { font-size: 11px; }
+  .job-opening__cols span { font-size: 11px; }
+  .job-opening__cost { font-size: 11px; }
+  .job-opening__actions .mock-btn { font-size: 11px; }
+  .hire-composer { font-size: 11px; }
+  .hire-side__head { font-size: 11px; }
+  .hire-side__head .mini-pill { font-size: 11px; }
+  .hire-side__list strong { font-size: 11px; }
+  .hire-side__list small { font-size: 11px; }
+  .new-badge { font-size: 11px; }
+  .hire-side__foot { font-size: 11px; }
+  .hb-book small { font-size: 11px; }
+  .hb-chapters li { font-size: 11px; }
+  .hb-chapters i { font-size: 11px; }
+  .hb-written { font-size: 11px; }
+  .hb-written small { font-size: 11px; }
+  .hb-rule__num { font-size: 11px; }
+  .hb-rule > .mini-pill { font-size: 11px; }
+  .hb-new-tag { font-size: 11px; }
+  .hb-rule--new p { font-size: 11px; }
+  .hb-rule__meta span { font-size: 11px; }
+  .incident__head { font-size: 11px; }
+  .incident__tag { font-size: 11px; }
+  .incident__head .mini-pill { font-size: 11px; }
+  .incident > p { font-size: 11px; }
+  .incident__cols span { font-size: 11px; }
+  .incident__cols small { font-size: 11px; }
+  .hb-side .side-head .mini-pill { font-size: 11px; }
+  .pattern__face { font-size: 11px; }
+  .pattern strong { font-size: 11px; }
+  .pattern small { font-size: 11px; }
+  .pattern__rule { font-size: 11px; }
+  .hb-side__note { font-size: 11px; }
+  .org-desk strong { font-size: 11px; }
+  .feature-kicker { font-size: 11px; }
+  .mini-url { font-size: 11px; }
+  .mock-path { font-size: 11px; }
+  .mock-open { font-size: 11px; }
+  .mb-head .mini-pill { font-size: 11px; }
+  .mb-row { font-size: 11px; }
+  .mb-check { font-size: 11px; }
+  .term-top { font-size: 11px; }
+  .term-lines { font-size: 11px; }
+  .computer-foot { font-size: 11px; }
+  .teach-page__title span { font-size: 11px; }
+  .teach-tabs { font-size: 11px; }
+  .rec-title { font-size: 11px; }
+  .rec-head .mini-pill { font-size: 11px; }
+  .rec-steps li { font-size: 11px; }
+  .rec-steps li > span { font-size: 11px; }
+  .rec-name small { font-size: 11px; }
+  .rec-name b { font-size: 11px; }
+  .rec-save .mock-btn { font-size: 11px; }
+  .rec-replay__label { font-size: 11px; }
+  .rec-replay small { font-size: 11px; }
+  .mem-tabs { font-size: 11px; }
+  .mem-search { font-size: 11px; }
+  .mem-group > small { font-size: 11px; }
+  .mem-item p, .mem-client p { font-size: 11px; }
+  .mem-client__face { font-size: 11px; }
+  .mem-foot { font-size: 11px; }
+  .approval-demo__who small { font-size: 11px; }
+  .approval-demo__top .mini-pill { font-size: 11px; }
+  .approval-demo__face small { font-size: 11px; }
+  .approval-demo__file { font-size: 11px; }
+  .approval-demo__note { font-size: 11px; }
+  .approval-demo__actions .mock-btn { font-size: 11px; }
+  .sch-head small, .brain-head small, .shadow-head small, .firing-who small { font-size: 11px; }
+  .sch-head .mock-btn { font-size: 11px; }
+  .sch-text strong { font-size: 11px; }
+  .sch-text small { font-size: 11px; }
+  .sch-tag { font-size: 11px; }
+  .sch-next strong { font-size: 11px; }
+  .sch-next small { font-size: 11px; }
+  .sch-next .mini-pill { font-size: 11px; }
+  .brain-head .mini-pill { font-size: 11px; }
+  .brain-option__text strong { font-size: 11px; }
+  .brain-option__text small { font-size: 11px; }
+  .brain-option > .mini-pill { font-size: 11px; }
+  .brain-meter small { font-size: 11px; }
+  .brain-foot { font-size: 11px; }
+  .shadow-head .mini-pill { font-size: 11px; }
+  .share-pill { font-size: 11px; }
+  .shadow-watch { font-size: 11px; }
+  .shadow-person strong { font-size: 11px; }
+  .shadow-person small { font-size: 11px; }
+  .shadow-tag { font-size: 11px; }
+  .shadow-people__link small { font-size: 11px; }
+  .shadow-steps span { font-size: 11px; }
+  .shadow-steps span > i { font-size: 11px; }
+  .review-who small { font-size: 11px; }
+  .review-head .mini-pill { font-size: 11px; }
+  .review-list li { font-size: 11px; }
+  .review-list small { font-size: 11px; }
+  .review-vote__top { font-size: 11px; }
+  .review-vote__top span { font-size: 11px; }
+  .vote-pill { font-size: 11px; }
+  .review-avatars i { font-size: 11px; }
+  .review-plan { font-size: 11px; }
+  .firing-head .mini-pill { font-size: 11px; }
+  .firing-zip i { font-size: 11px; }
+  .firing-file strong { font-size: 11px; }
+  .firing-file small { font-size: 11px; }
+  .firing-size { font-size: 11px; }
+  .firing-list li { font-size: 11px; }
+  .firing-list small { font-size: 11px; }
+  .firing-foot { font-size: 11px; }
+  .hd-nova__tag { font-size: 11px; }
+  .hd-screen__url { font-size: 11px; }
+  .hd-screen__state { font-size: 11px; }
+  .hd-srow { font-size: 11px; }
+  .hd-inv { font-size: 11px; }
+  .hd-client em { font-size: 11px; }
+  .hd-amt { font-size: 11px; }
+  .hd-step { font-size: 11px; }
+  .hd-done-head { font-size: 11px; }
+  .hd-done-head i { font-size: 11px; }
+  .hd-sent__text small { font-size: 11px; }
+  .hd-sent .mini-pill--green { font-size: 11px; }
+  .hd-sent__row { font-size: 11px; }
+  .hd-sent__row span { font-size: 11px; }
+  .hd-hire-note small { font-size: 11px; }
+  .live-hand__tip { font-size: 11px; }
+  .pd-fake { font-size: 11px; }
+  .pd-speed { font-size: 11px; }
+  .pd-mode { font-size: 11px; }
+  .pd-clock small { font-size: 11px; }
+  .pd-step { font-size: 11px; }
+  .pd-tags span { font-size: 11px; }
+  .pd-peek__label { font-size: 11px; }
+  .pd-peek__row { font-size: 11px; }
+  .pd-peek__row b { font-size: 11px; }
+  .pd-hand__text strong { font-size: 11px; }
+  .pd-hand__text small { font-size: 11px; }
+  .pd-hand__state { font-size: 11px; }
+  .pd-col__head { font-size: 11px; }
+  .pd-col__head b { font-size: 11px; }
+  .pd-job { font-size: 11px; }
+  .pd-counter small { font-size: 11px; }
+  .pd-counter__note { font-size: 11px; }
+  .pd-approval-empty { font-size: 11px; }
+  .pd-approval__head span { font-size: 11px; }
+  .pd-approval__head i { font-size: 11px; }
+  .pd-approval small { font-size: 11px; }
+  .pd-approval__btns .mock-btn { font-size: 11px; }
+  .pd-marks b { font-size: 11px; }
+  .pd-marks small { font-size: 11px; }
+  .pd-foot { font-size: 11px; }
+  .pd-report__eyebrow { font-size: 11px; }
+  .pd-report__stats small { font-size: 11px; }
+  .pd-report__note { font-size: 11px; }
+  .payroll-head small { font-size: 11px; }
+  .payroll-status { font-size: 11px; }
+  .payroll-tabs { font-size: 11px; }
+  .pay-row__amount small { font-size: 11px; }
+  .payroll-total small { font-size: 11px; }
+  .payroll-cap__head { font-size: 11px; }
+  .payroll-cap__scale { font-size: 11px; }
+  .payroll-cap__note { font-size: 11px; }
+  .payroll-foot { font-size: 11px; }
+  .dry-fake { font-size: 11px; }
+  .dry-speed { font-size: 11px; }
+  .dry-mode { font-size: 11px; }
+  .dry-clock small { font-size: 11px; }
+  .dry-step { font-size: 11px; }
+  .dry-tags span { font-size: 11px; }
+  .dry-peek__label { font-size: 11px; }
+  .dry-peek__row { font-size: 11px; }
+  .dry-marks b { font-size: 11px; }
+  .dry-marks small { font-size: 11px; }
+  .dry-foot { font-size: 11px; }
+  .email-win__head .mini-pill { font-size: 11px; }
+  .mail-avatar { font-size: 11px; }
+  .mail-line strong { font-size: 11px; }
+  .mail-line time { font-size: 11px; }
+  .mail-item small { font-size: 11px; }
+  .mail-item p { font-size: 11px; }
+  .mail-item p b { font-size: 11px; }
+  .mail-routed { font-size: 11px; }
+  .mail-routed b { font-size: 11px; }
+  .email-link__badge { font-size: 11px; }
+  .reply-who small { font-size: 11px; }
+  .reply-head .mini-pill { font-size: 11px; }
+  .reply-fields small { font-size: 11px; }
+  .reply-fields span { font-size: 11px; }
+  .reply-body p { font-size: 11px; }
+  .reply-checks span { font-size: 11px; }
+  .reply-approval__label > span { font-size: 11px; }
+  .reply-approval__label small { font-size: 11px; }
+  .reply-approval .mock-btn { font-size: 11px; }
+  .pay-row__label { font-size: 11px; }
+}

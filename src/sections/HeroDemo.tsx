@@ -196,6 +196,14 @@ export function HeroDemo() {
   const playing = inView && tabVisible && !reduced;
   useScript(cues, { duration: LOOP_MS, playing });
 
+  /* On phones the feed starts at the top. Follow new messages down once they overflow. */
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const hasNova = state.nova !== 'hidden';
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }, [state.channel, state.sent1, state.typing1, state.reply1, state.screen, state.sent2, state.typing2, state.reply2, hasNova, reduced]);
+
   const s = state;
   const hands = s.nova === 'hidden' ? 6 : 7;
   const activeJobs = s.jobDone ? 2 : 3;
@@ -366,7 +374,7 @@ export function HeroDemo() {
                     </div>
                   </div>
 
-                  <div className="chat-feed hd-feed" key={reduced ? 'feed-static' : `feed-${s.channel}`}>
+                  <div className="chat-feed hd-feed" ref={feedRef} key={reduced ? 'feed-static' : `feed-${s.channel}`}>
                     {/* ---------------- general channel ---------------- */}
                     {showGeneral && (
                       <>

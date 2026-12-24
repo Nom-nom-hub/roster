@@ -908,7 +908,7 @@
   border-color: var(--line-strong);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
 }
-.hd-hire-note > span {
+.hd-hire-note > span:not(.bot-face) {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -933,11 +933,13 @@
 /* ------------------------------------------------------------ responsive */
 
 @media (max-width: 1060px) {
-  .hd-cam--approval {
-    transform: translate(-0.3%, -0.2%) scale(1.018);
-  }
+  /* No camera push-in on narrower screens: the stage must never overflow. */
+  .hd-cam,
+  .hd-cam--composer,
+  .hd-cam--chat,
+  .hd-cam--approval,
   .hd-cam--sidebar {
-    transform: translate(0.4%, 0) scale(1.012);
+    transform: none;
   }
 }
 
@@ -956,6 +958,14 @@
   .hd-feed {
     height: 452px;
     min-height: 0;
+    /* Start the conversation at the top so the first messages are in view. */
+    justify-content: flex-start;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .hd-feed::-webkit-scrollbar {
+    display: none;
   }
   .hd-right {
     overflow: visible;
