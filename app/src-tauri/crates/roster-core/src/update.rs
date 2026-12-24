@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::models::UpdateInfo;
 
 pub const RELEASES_API: &str = "https://api.github.com/repos/Nom-nom-hub/roster/releases/latest";
+pub const RELEASES_LIST_API: &str = "https://api.github.com/repos/Nom-nom-hub/roster/releases?per_page=20";
 pub const RELEASES_PAGE: &str = "https://github.com/Nom-nom-hub/roster/releases";
 pub const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/Nom-nom-hub/roster/releases/download/";
 
@@ -157,6 +158,55 @@ pub fn parse_release(current_version: &str, body: &Value) -> UpdateInfo {
     result
 }
 
+/// Read a GitHub releases list into one UpdateInfo. The update notes combine
+/// every stable release between the installed version and the latest one, so
+/// the chip and dialog say what changed since this copy was installed.
+pub fn parse_releases(current_version: &str, body: &Value) -> UpdateInfo {
+    let Some(list) = body.as_array() else {
+        return parse_release(current_version, body);
+    };
+    let stable = |release: &&Value| {
+        release.get("draft").and_then(|v| v.as_bool()) != Some(true)
+            && release.get("prerelease").and_then(|v| v.as_bool()) != Some(true)
+    };
+    let Some(latest) = list.iter().find(stable) else {
+        return info(
+            "none",
+            current_version,
+            None,
+            Some(RELEASES_PAGE.to_string()),
+            format!("Update check: no release published yet. You are on v{current_version}."),
+        );
+    };
+    let mut result = parse_release(current_version, latest);
+    if result.status == "available" {
+        let mut notes: Vec<String> = Vec::new();
+        for release in list.iter().filter(stable) {
+            let tag = release
+                .get("tag_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches(['v', 'V']);
+            if tag.is_empty() || !is_newer(tag, current_version) {
+                continue;
+            }
+            let text = release
+                .get("body")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(text) = text {
+                notes.push(format!("v{tag}\n{text}"));
+            }
+        }
+        if !notes.is_empty() {
+            result.notes = Some(notes.join("\n\n"));
+        }
+    }
+    result
+}
+
 /// Check a releases endpoint for a newer version of the app. Never fails hard:
 /// the result always carries a message the UI can show.
 pub async fn check_update_from_url(current_version: &str, api_url: &str) -> UpdateInfo {
@@ -223,12 +273,13 @@ pub async fn check_update_from_url(current_version: &str, api_url: &str) -> Upda
             )
         }
     };
-    parse_release(current_version, &body)
+    parse_releases(current_version, &body)
 }
 
-/// Check GitHub Releases for a newer version of the app.
+/// Check GitHub Releases for a newer version of the app. Reads the releases
+/// list so the notes cover every version since the installed one.
 pub async fn check_update(current_version: &str) -> UpdateInfo {
-    check_update_from_url(current_version, RELEASES_API).await
+    check_update_from_url(current_version, RELEASES_LIST_API).await
 }
 
 /// Download the setup exe from a release asset URL into `dest`. Only GitHub

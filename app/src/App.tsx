@@ -13,6 +13,7 @@ import { HireModal } from './components/HireModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
 import { Icon, RosterMark } from './components/BotFace';
+import { ViewBoundary } from './components/States';
 
 interface Toast {
   id: string;
@@ -41,6 +42,7 @@ export default function App() {
   const channelRef = useRef(channel);
   channelRef.current = channel;
   const requestChannel = useRef(new Map<string, string>());
+  const requestText = useRef(new Map<string, string>());
   const viewRef = useRef(view);
   viewRef.current = view;
 
@@ -160,7 +162,9 @@ export default function App() {
         }
         case 'error': {
           const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
-          const entry: ChatError = { id: makeId(), channel: ch, message: event.message, at: Date.now() };
+          const failedText = requestText.current.get(event.requestId);
+          requestText.current.delete(event.requestId);
+          const entry: ChatError = { id: makeId(), channel: ch, message: event.message, at: Date.now(), text: failedText };
           setErrors((list) => [...list.slice(-5), entry]);
           notify('error', event.message);
           if (viewRef.current !== 'chat' || channelRef.current !== ch) {
@@ -169,6 +173,7 @@ export default function App() {
           break;
         }
         case 'done':
+          requestText.current.delete(event.requestId);
           setDrafts((list) => list.filter((d) => d.requestId !== event.requestId));
           setActiveRequests((list) => list.filter((r) => r.id !== event.requestId));
           requestChannel.current.delete(event.requestId);
@@ -200,10 +205,12 @@ export default function App() {
     const requestId = makeId();
     const ch = channel;
     requestChannel.current.set(requestId, ch);
+    requestText.current.set(requestId, text);
     setActiveRequests((list) => [...list, { id: requestId, channel: ch }]);
     api.sendMessage(requestId, ch, text, recipients).catch((err) => {
       const message = String(err);
-      setErrors((list) => [...list, { id: makeId(), channel: ch, message, at: Date.now() }]);
+      requestText.current.delete(requestId);
+      setErrors((list) => [...list, { id: makeId(), channel: ch, message, at: Date.now(), text }]);
       notify('error', message);
       setActiveRequests((list) => list.filter((r) => r.id !== requestId));
       requestChannel.current.delete(requestId);
@@ -215,6 +222,11 @@ export default function App() {
     for (const target of targets) {
       api.stopChat(target.id).catch((err) => notify('error', String(err)));
     }
+  };
+
+  const openChat = () => {
+    setView('chat');
+    setChannel('general');
   };
 
   const openHand = (handId: number) => {
@@ -272,9 +284,18 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.8'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.9'}`;
     }
   })();
+
+  const openDataFolder = async () => {
+    try {
+      const folder = await api.openDataFolder();
+      notify('info', folder ? `Company data folder: ${folder}` : 'Company data folder opened.');
+    } catch (err) {
+      notify('error', String(err));
+    }
+  };
 
   if (bootError) {
     return (
@@ -283,9 +304,36 @@ export default function App() {
           <RosterMark size={44} />
           <h1>Roster could not open</h1>
           <p role="alert">{bootError}</p>
-          <button type="button" className="btn btn--dark" onClick={() => void load()}>
-            Try again
-          </button>
+          <div className="boot__actions">
+            <button type="button" className="btn btn--light" onClick={() => void openDataFolder()}>
+              <Icon name="folder" size={14} /> Open data folder
+            </button>
+            <button type="button" className="btn btn--dark" onClick={() => void load()}>
+              Retry
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (boot?.fatalError) {
+    return (
+      <div className="boot">
+        <div className="boot__card">
+          <RosterMark size={44} />
+          <h1>Roster could not open your company</h1>
+          <p role="alert">{boot.fatalError}</p>
+          {boot.dataFolder ? <p className="boot__path">Data folder: {boot.dataFolder}</p> : null}
+          <p>Your data file was not changed. Back it up from the data folder before you try again.</p>
+          <div className="boot__actions">
+            <button type="button" className="btn btn--light" onClick={() => void openDataFolder()}>
+              <Icon name="folder" size={14} /> Open data folder
+            </button>
+            <button type="button" className="btn btn--dark" onClick={() => void load()}>
+              Retry
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -335,7 +383,7 @@ export default function App() {
             <button
               type="button"
               className="update-chip update-chip--available update-chip--button"
-              title={update.message}
+              title={update.notes ? `${update.message}\n\n${update.notes}` : update.message}
               onClick={() => setUpdateOpen(true)}
             >
               <i className="update-chip__dot" />
@@ -377,6 +425,7 @@ export default function App() {
           notify={notify}
         />
 
+        <ViewBoundary name="chat" resetKey={view}>
         {view === 'chat' ? (
           <Chat
             state={state}
@@ -406,11 +455,12 @@ export default function App() {
             focusJobId={focusJobId}
           />
         ) : view === 'audit' ? (
-          <Audit state={state} onOpenRef={openAuditRef} />
+          <Audit state={state} onOpenRef={openAuditRef} onOpenChat={openChat} />
         ) : (
           <Records
             state={state}
             focus={recordsFocus}
+            onOpenChat={openChat}
             onOpenCard={(approvalId) => {
               setView('chat');
               window.setTimeout(() => {
@@ -420,15 +470,19 @@ export default function App() {
             }}
           />
         )}
+        </ViewBoundary>
 
-        <SidePanel
-          state={state}
-          positions={boot.positions}
-          onState={setState}
-          onOpenBoard={() => setView('board')}
-          notify={notify}
-          focusApprovalId={focusApprovalId}
-        />
+        <ViewBoundary name="side panel" resetKey={`${view}|${state.approvals.length}`}>
+          <SidePanel
+            state={state}
+            positions={boot.positions}
+            onState={setState}
+            onOpenBoard={() => setView('board')}
+            onOpenChat={openChat}
+            notify={notify}
+            focusApprovalId={focusApprovalId}
+          />
+        </ViewBoundary>
       </div>
 
       {modal === 'hire' ? (

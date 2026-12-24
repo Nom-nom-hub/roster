@@ -49,6 +49,7 @@ export interface RosterApi {
   downloadUpdate(url: string): Promise<string>;
   installUpdate(setupPath: string): Promise<void>;
   openExternal(url: string): Promise<void>;
+  openDataFolder(): Promise<string>;
   sendMessage(requestId: string, channel: string, text: string, recipients?: number[]): Promise<void>;
   stopChat(requestId: string): Promise<void>;
   onChatEvent(handler: (event: ChatEvent) => void): () => void;
@@ -97,6 +98,7 @@ const tauriApi: RosterApi = {
   downloadUpdate: (url) => invoke<string>('download_update', { url }),
   installUpdate: (setupPath) => invoke<void>('install_update', { setupPath }),
   openExternal: (url) => invoke<void>('open_external', { url }),
+  openDataFolder: () => invoke<string>('open_data_folder'),
   sendMessage: (requestId, channel, text, recipients) => invoke<void>('send_message', { requestId, channel, text, recipients: recipients ?? null }),
   stopChat: (requestId) => invoke<void>('stop_chat', { requestId }),
   onChatEvent: (handler) => {

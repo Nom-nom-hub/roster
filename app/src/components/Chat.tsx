@@ -82,6 +82,7 @@ export function Chat({
   const [steerNote, setSteerNote] = useState('');
   const feedRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const lastSentRef = useRef('');
 
   const handId = channel.startsWith('hand-') ? Number(channel.slice(5)) : null;
   const hand: Hand | undefined = handId !== null ? state.hands.find((h) => h.id === handId) : undefined;
@@ -153,6 +154,7 @@ export function Chat({
     if (!trimmed || isHandDm) return;
     const wasBusy = streaming;
     const busyHand = currentHandName;
+    lastSentRef.current = trimmed;
     onSend(trimmed, isDirectHand ? undefined : recipients.length > 0 ? recipients : undefined);
     setText('');
     if (wasBusy) {
@@ -407,6 +409,11 @@ export function Chat({
                     <li key={duty}>{duty}</li>
                   ))}
                 </ul>
+                <div className="empty-feed__prompts">
+                  <button type="button" className="prompt-chip" onClick={() => fillPrompt('What should I work on first?')}>
+                    Ask for work
+                  </button>
+                </div>
               </div>
             ) : channelRecord ? (
               <div className="empty-feed__single">
@@ -462,9 +469,24 @@ export function Chat({
               <strong>That message did not go through</strong>
               <p>{err.message}</p>
             </div>
-            <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={() => onDismissError(err.id)}>
-              <Icon name="close" size={14} />
-            </button>
+            <div className="chat-error__actions">
+              {err.text || lastSentRef.current ? (
+                <button
+                  type="button"
+                  className="btn btn--light btn--small"
+                  onClick={() => {
+                    const retryText = err.text || lastSentRef.current;
+                    onDismissError(err.id);
+                    if (retryText) onSend(retryText, isDirectHand ? undefined : recipients.length > 0 ? recipients : undefined);
+                  }}
+                >
+                  Retry
+                </button>
+              ) : null}
+              <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={() => onDismissError(err.id)}>
+                <Icon name="close" size={14} />
+              </button>
+            </div>
           </div>
         ))}
       </div>

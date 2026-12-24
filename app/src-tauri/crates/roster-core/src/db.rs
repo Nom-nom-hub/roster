@@ -12,6 +12,10 @@ use crate::positions::{find_position, ALL_TOOLS};
 
 pub const DB_FILE: &str = "roster.db";
 
+/// The schema version this build expects. Older databases are migrated up on
+/// open; newer databases are refused with a plain message so data is not lost.
+pub const SCHEMA_VERSION: i64 = 9;
+
 pub const STARTER_RULES: [&str; 5] = [
     "Nothing leaves Roster without the owner's approval: no email, customer message, payment or post.",
     "Every job on the board has exactly one owner.",
@@ -338,6 +342,83 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         }
     }
     crate::records::ensure_tables(conn)?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+        .map_err(|e| format!("Could not update the database schema version: {e}"))?;
+    Ok(())
+}
+
+/// Startup safety check: the company database opens, passes a quick integrity
+/// check, uses a schema this build knows, and has its core tables. An older
+/// database is migrated in place (data stays); a damaged or newer one returns
+/// a plain error instead of a crash.
+pub fn check_database(folder: &Path) -> Result<(), String> {
+    let path = db_path(folder);
+    if !path.exists() {
+        return Err(format!(
+            "No company database was found in {}. Create a company to start again.",
+            folder.display()
+        ));
+    }
+    let conn = Connection::open(&path).map_err(|e| {
+        format!(
+            "Roster could not open the company database in {}. {e}",
+            folder.display()
+        )
+    })?;
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|e| format!("Roster could not read the database version. {e}"))?;
+    if version > SCHEMA_VERSION {
+        return Err(format!(
+            "This company folder was made with a newer version of Roster (schema {version}; this app uses schema {SCHEMA_VERSION}). Install the latest Roster update, then try again."
+        ));
+    }
+    let quick: String = conn
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(|e| format!("Roster could not check the company database. {e}"))?;
+    if quick != "ok" {
+        return Err(format!(
+            "The company database is damaged: {quick}. Your data file is still at {}.",
+            path.display()
+        ));
+    }
+    drop(conn);
+    let conn = open_db(folder)?;
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|e| format!("Roster could not read the database version. {e}"))?;
+    if version != SCHEMA_VERSION {
+        return Err(format!(
+            "The company database schema is not current (schema {version}; this app needs schema {SCHEMA_VERSION}). Back up roster.db in the data folder, then try again."
+        ));
+    }
+    for table in [
+        "meta",
+        "hands",
+        "messages",
+        "jobs",
+        "approvals",
+        "approval_log",
+        "audit_log",
+        "channels",
+        "rules",
+        "incidents",
+        "settings",
+    ] {
+        let found: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Roster could not check the database tables. {e}"))?;
+        if found.is_none() {
+            return Err(format!(
+                "The company database is missing the {table} table. Back up roster.db in the data folder, then try again."
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -514,7 +595,10 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         "#,
     )
     .map_err(|e| format!("Could not create the company tables: {e}"))?;
-    crate::records::ensure_tables(conn)
+    crate::records::ensure_tables(conn)?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+        .map_err(|e| format!("Could not set the database schema version: {e}"))?;
+    Ok(())
 }
 
 fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), String> {

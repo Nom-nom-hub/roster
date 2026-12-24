@@ -74,6 +74,7 @@ export function SidePanel({
   positions,
   onState,
   onOpenBoard,
+  onOpenChat,
   notify,
   focusApprovalId,
 }: {
@@ -81,6 +82,7 @@ export function SidePanel({
   positions: PositionView[];
   onState: (state: CompanyState) => void;
   onOpenBoard: () => void;
+  onOpenChat?: () => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
   focusApprovalId?: number | null;
 }) {
@@ -315,7 +317,24 @@ export function SidePanel({
   };
 
   return (
-    <aside className="side-panel" aria-label="Company side panel">
+    <aside
+      className="side-panel"
+      aria-label="Company side panel"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        if (editingId !== null) {
+          event.stopPropagation();
+          setEditingId(null);
+        } else if (editingRule !== null) {
+          event.stopPropagation();
+          setEditingRule(null);
+          setRuleError(null);
+        } else if (expandedId !== null) {
+          event.stopPropagation();
+          setExpandedId(null);
+        }
+      }}
+    >
       {/* ------------------------------------------------------------ jobs */}
       <section className="side-section">
         <div className="side-head">
@@ -376,6 +395,11 @@ export function SidePanel({
           <div className="approval-empty">
             <Icon name="lock" size={14} />
             <span>Approvals that need you will appear here. Nothing leaves Roster without your sign-off.</span>
+            {onOpenChat ? (
+              <button type="button" className="link-btn side-empty__action" onClick={onOpenChat}>
+                Ask a hand in chat <Icon name="arrow" size={13} />
+              </button>
+            ) : null}
           </div>
         ) : (
           pending.map((approval) => {
@@ -721,6 +745,9 @@ export function SidePanel({
           <strong>Handbook</strong>
           <span className="mini-pill">{state.rules.length} rules</span>
         </div>
+        {state.rules.length === 0 ? (
+          <p className="side-empty">No rules yet. Write the first rule below so every hand reads it before it acts.</p>
+        ) : null}
         <ul className="rule-list">
           {state.rules.map((rule, index) => (
             <li key={rule.id} className="rule-row">
