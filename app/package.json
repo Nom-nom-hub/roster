@@ -1,7 +1,7 @@
 {
   "name": "roster-app",
   "private": true,
-  "version": "0.0.15",
+  "version": "0.0.16",
   "description": "Roster: run a small company of AI hands from one desktop window.",
   "type": "module",
   "scripts": {

@@ -134,6 +134,27 @@ fn arg(args: &serde_json::Value, key: &str) -> String {
     args.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
+/// A hand often writes its own machine folder label in a path, for example
+/// `pass-co/dev/notes.txt` when the file should be `notes.txt`. Strip that
+/// leading label so the tool writes inside the hand folder, not a nested copy.
+fn strip_own_folder(raw: &str, folder_label: &str) -> String {
+    let clean = raw.trim();
+    let label = folder_label.trim().trim_matches('/');
+    if label.is_empty() {
+        return clean.to_string();
+    }
+    let norm_path = clean.replace('\\', "/");
+    let norm_label = label.replace('\\', "/");
+    let prefix = format!("{norm_label}/");
+    if let Some(rest) = norm_path.strip_prefix(&prefix) {
+        let rest = rest.trim_start_matches('/');
+        if !rest.is_empty() {
+            return rest.to_string();
+        }
+    }
+    clean.to_string()
+}
+
 pub fn my_machine(conn: &Connection, hand: &Hand) -> Result<String, String> {
     let (dir, rel, enabled) = machine_context(conn, hand)?;
     if !dir.is_dir() {
@@ -170,7 +191,7 @@ pub fn my_machine(conn: &Connection, hand: &Hand) -> Result<String, String> {
 
 pub fn list_my_files(conn: &Connection, hand: &Hand, args: &serde_json::Value) -> Result<String, String> {
     let (root, rel) = enabled_root(conn, hand)?;
-    let prefix = arg(args, "path");
+    let prefix = strip_own_folder(&arg(args, "path"), &rel);
     let dir = if prefix.trim().is_empty() {
         root.clone()
     } else {
@@ -199,7 +220,7 @@ pub fn list_my_files(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
 
 pub fn read_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -> Result<String, String> {
     let (root, rel) = enabled_root(conn, hand)?;
-    let name = arg(args, "path");
+    let name = strip_own_folder(&arg(args, "path"), &rel);
     let path = safe_path(&root, &name)?;
     if path.is_dir() {
         return Err(format!("{name} is a folder. Give a file path."));
@@ -231,7 +252,7 @@ pub fn read_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) ->
 
 pub fn write_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -> Result<String, String> {
     let (root, rel) = enabled_root(conn, hand)?;
-    let name = arg(args, "path");
+    let name = strip_own_folder(&arg(args, "path"), &rel);
     let content = arg(args, "content");
     let bytes = content.as_bytes();
     if bytes.len() > MAX_WRITE_BYTES {
@@ -277,7 +298,7 @@ pub fn write_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
 
 pub fn edit_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -> Result<String, String> {
     let (root, rel) = enabled_root(conn, hand)?;
-    let name = arg(args, "path");
+    let name = strip_own_folder(&arg(args, "path"), &rel);
     let old = arg(args, "old");
     let new = arg(args, "new");
     if old.is_empty() {

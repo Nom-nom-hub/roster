@@ -526,6 +526,12 @@ export function SidePanel({
                           {approval.hire.dept ? ` · ${approval.hire.dept}` : ''}
                         </b>
                       </div>
+                      {(approval.hire.costPerDay ?? 0) > 0 ? (
+                        <div className="hire-card__row">
+                          <span>Cost per day</span>
+                          <b>${(approval.hire.costPerDay ?? 0).toFixed(2)}</b>
+                        </div>
+                      ) : null}
                       {approval.hire.chiefAgreed ? (
                         <div className="hire-card__chief">
                           <Icon name="check" size={12} strokeWidth={2.4} />

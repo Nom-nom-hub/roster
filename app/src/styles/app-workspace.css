@@ -411,6 +411,33 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+.ws-dry-run {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--mock-line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.ws-dry-run.is-ok {
+  border-color: rgba(111, 191, 150, 0.4);
+}
+.ws-dry-run.is-blocked {
+  border-color: rgba(214, 150, 106, 0.45);
+}
+.ws-dry-run p {
+  margin: 0 0 4px;
+  color: var(--ink-1);
+}
+.ws-dry-run ol {
+  margin: 0;
+  padding-left: 16px;
+}
+.ws-dry-run li.is-bad {
+  color: #f3d49b;
+}
 .ws-run-job {
   max-width: 420px;
 }

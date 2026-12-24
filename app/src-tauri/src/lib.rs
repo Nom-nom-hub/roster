@@ -435,6 +435,12 @@ fn emit_run(app: &AppHandle, folder: &std::path::Path, run_id: i64) {
 }
 
 #[tauri::command]
+fn dry_run_playbook(app: AppHandle, playbook_id: i64, job_id: Option<i64>) -> Result<core::DryRunReport, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::dry_run_playbook(&folder, playbook_id, job_id)
+}
+
+#[tauri::command]
 async fn run_playbook(app: AppHandle, playbook_id: i64, job_id: Option<i64>) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
     let cancel = Arc::new(AtomicBool::new(false));
@@ -874,6 +880,7 @@ pub fn run() {
             create_playbook,
             update_playbook,
             delete_playbook,
+            dry_run_playbook,
             run_playbook,
             stop_run,
             allow_site,

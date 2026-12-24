@@ -1,0 +1,39 @@
+name: Debug win tests
+on:
+  push:
+    branches: [fix/v0.0.16]
+    paths:
+      - '.github/debugwin/READY'
+permissions:
+  contents: write
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.0.16
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'app/src-tauri -> target'
+      - name: Run rust tests
+        working-directory: app
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml -p roster-core 2>&1 | Tee-Object -FilePath D:\a\win-test.log
+          exit $LASTEXITCODE
+        continue-on-error: true
+      - name: Publish log
+        if: always()
+        shell: pwsh
+        run: |
+          Copy-Item D:\a\win-test.log win-test.log -ErrorAction SilentlyContinue
+          git config user.name Teck
+          git config user.email ftwenty903@gmail.com
+          git checkout -B diagnostics/win-test
+          git add -f win-test.log
+          git commit -m "diag: windows rust tests log"
+          git push --force origin HEAD:diagnostics/win-test

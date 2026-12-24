@@ -21,9 +21,9 @@ concurrency:
 
 jobs:
   real-model-smoke:
-    name: Real model smoke
+    name: Real model
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -38,7 +38,7 @@ jobs:
           ROSTER_TEST_KEY: ${{ secrets.ROSTER_TEST_KEY }}
         run: |
           if [ -z "${ROSTER_TEST_KEY}" ]; then
-            echo "::notice title=Real model smoke skipped::ROSTER_TEST_KEY is not set. Add the repository secret to run the real model smoke."
+            echo "::notice title=Real model pass skipped::ROSTER_TEST_KEY is not set. Add the repository secret to run the real model pass."
             echo "has_key=false" >> "$GITHUB_OUTPUT"
           else
             echo "has_key=true" >> "$GITHUB_OUTPUT"
@@ -54,13 +54,15 @@ jobs:
         with:
           workspaces: 'app/src-tauri -> target'
 
-      - name: Run the real model smoke
+      - name: Run the real model pass
         if: steps.key.outputs.has_key == 'true'
         env:
           ROSTER_TEST_KEY: ${{ secrets.ROSTER_TEST_KEY }}
           ROSTER_TEST_BASE_URL: https://ollama.com/v1
           ROSTER_TEST_MODEL: gpt-oss:20b
-        run: cargo test --manifest-path src-tauri/Cargo.toml -p roster-core --test real_model_smoke -- --ignored --nocapture
+        run: |
+          set -o pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml -p roster-core --test real_model_pass -- --ignored --nocapture 2>&1 | tee /tmp/real-model.log
 
   windows:
     name: Type check, Rust tests, Tauri build and installers

@@ -5,6 +5,7 @@ import type {
   ChatEvent,
   CompanyState,
   CustomRoleInput,
+  DryRunReport,
   JobPatch,
   JobStatus,
   MachineInspect,
@@ -59,6 +60,7 @@ export interface RosterApi {
   createPlaybook(handId: number, name: string, steps: PlaybookStep[]): Promise<CompanyState>;
   updatePlaybook(id: number, name: string, steps: PlaybookStep[]): Promise<CompanyState>;
   deletePlaybook(id: number): Promise<CompanyState>;
+  dryRunPlaybook(playbookId: number, jobId?: number | null): Promise<DryRunReport>;
   runPlaybook(playbookId: number, jobId?: number | null): Promise<CompanyState>;
   stopRun(runId: number): Promise<CompanyState>;
   allowSite(site: string): Promise<CompanyState>;
@@ -127,6 +129,7 @@ const tauriApi: RosterApi = {
   createPlaybook: (handId, name, steps) => invoke<CompanyState>('create_playbook', { handId, name, steps }),
   updatePlaybook: (id, name, steps) => invoke<CompanyState>('update_playbook', { id, name, steps }),
   deletePlaybook: (id) => invoke<CompanyState>('delete_playbook', { id }),
+  dryRunPlaybook: (playbookId, jobId) => invoke<DryRunReport>('dry_run_playbook', { playbookId, jobId: jobId ?? null }),
   runPlaybook: (playbookId, jobId) => invoke<CompanyState>('run_playbook', { playbookId, jobId: jobId ?? null }),
   stopRun: (runId) => invoke<CompanyState>('stop_run', { runId }),
   allowSite: (site) => invoke<CompanyState>('allow_site', { site }),

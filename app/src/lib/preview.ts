@@ -906,7 +906,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.0.15',
+        version: '0.0.16',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -1580,6 +1580,60 @@ export function createPreviewApi(): RosterApi {
         audit: [auditRow(state, hand?.name ?? 'A hand', current.handId, 'playbook', 'playbook_deleted', `Deleted playbook "${current.name}"`, 'hand', String(current.handId)), ...(state.audit ?? [])],
       });
     },
+    async dryRunPlaybook(playbookId: number, jobId?: number | null) {
+      const state = require();
+      const playbook = state.playbooks?.find((p) => p.id === playbookId);
+      if (!playbook) throw new Error('That playbook does not exist.');
+      const hand = state.hands.find((h) => h.id === playbook.handId);
+      const vm = loadMachines()[String(playbook.handId)];
+      if (vm && !vm.enabled) {
+        throw new Error(`The machine for ${hand?.name ?? 'this hand'} is off. Turn it on in Machines to dry-run a playbook.`);
+      }
+      if (jobId != null && !state.jobs.some((j) => j.id === jobId)) throw new Error(`Job ${jobId} does not exist.`);
+      const allowed = new Set((state.allowedSites ?? []).map((s) => s.host.toLowerCase()));
+      const blockers: string[] = [];
+      const steps = playbook.steps.map((step, index) => {
+        let ready = true;
+        let note = 'Ready to run.';
+        if (step.kind === 'open_site') {
+          let host = '';
+          try {
+            host = new URL(step.target).hostname.toLowerCase();
+          } catch {
+            host = step.target.replace(/^https?:\/\//i, '').split(/[/:]/)[0].toLowerCase();
+          }
+          if (!host) {
+            ready = false;
+            note = 'The site address is not valid.';
+          } else if (!allowed.has(host)) {
+            ready = false;
+            note = `${host} is not on the allowed sites list. Allow it before a live run.`;
+          }
+        } else if (step.kind === 'write_record' && jobId == null) {
+          ready = false;
+          note = 'Link a job to this run to write a record.';
+        } else if (step.kind === 'wait_for' && step.value.trim() !== '') {
+          const secs = Number(step.value.trim());
+          if (!Number.isInteger(secs) || secs < 1 || secs > 60) {
+            ready = false;
+            note = 'The wait needs a whole number of seconds from 1 to 60.';
+          }
+        }
+        if (!ready) blockers.push(`step ${index + 1} (${step.title})`);
+        return { index, title: step.title, kind: step.kind, action: actionText(step), ready, note };
+      });
+      const ok = blockers.length === 0;
+      return {
+        playbookId: playbook.id,
+        playbookName: playbook.name,
+        handName: hand?.name ?? 'A hand',
+        ok,
+        summary: ok
+          ? `Dry run passed: all ${steps.length} step(s) are ready. No page opened and nothing changed.`
+          : `Dry run blocked at ${blockers.join(', ')}. No page opened and nothing changed.`,
+        steps,
+      };
+    },
     async runPlaybook(playbookId: number, jobId?: number | null) {
       const state = require();
       const playbook = state.playbooks?.find((p) => p.id === playbookId);
@@ -1979,7 +2033,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.15';
+      const current = '0.0.16';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
