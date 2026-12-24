@@ -1,0 +1,29 @@
+name: sync-v004
+
+on:
+  push:
+    branches: [fix/v0.0.4]
+    paths: ['.github/v004/READY']
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.0.4
+          fetch-depth: 0
+      - name: Apply v0.0.4 patch
+        run: |
+          set -euo pipefail
+          cat .github/v004/chunk-*.b64 | tr -d '\n' | base64 -d | gzip -dc > /tmp/v004.patch
+          git apply --whitespace=nowarn /tmp/v004.patch
+          rm -rf .github/v004 .github/workflows/sync-v004.yml
+          git config user.name Teck
+          git config user.email ftwenty903@gmail.com
+          git add -A
+          git commit -m "v0.0.4: act on instructions, hire at once, 30s model timeout, role-based job division, custom roles, in-app updates"
+          git push origin HEAD:fix/v0.0.4
