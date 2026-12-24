@@ -69,6 +69,21 @@ The "Download for Windows" buttons currently open the repository's Releases page
 
 When the first desktop build is ready, publish it as a GitHub Release with the Windows installer attached. The buttons will then deliver the download without a code change. To point them somewhere else, edit `RELEASES_URL` in `src/components/art.tsx`. The same file holds `GITHUB_URL`.
 
+## Desktop app: what runs where
+
+Roster is local-first. On Windows, two small programs run from the same install folder:
+
+- **Roster app** (`roster-app.exe`): the window you see. It is only a client. It starts the service if it is not running and talks to it over loopback.
+- **Local service** (`roster-service.exe`): the brain. It owns the SQLite database, hands, jobs, chat, approvals, records, schedules, files and backups for the company folder. It keeps running when the window closes, so scheduled jobs and running hand replies still finish and are saved.
+
+The service listens only on `127.0.0.1`, on a port it picks. It writes the port, its pid and a local secret token to `service.json` in the company folder (`roster.db` and `service.log` live there too). Every service call requires the `X-Roster-Token` header with that token, so a random web page cannot drive it. No other network listener is opened.
+
+Settings shows `Local service: running, port NNNN`, with Start, Stop and Restart buttons, a diagnostics line (data folder, database check, Ollama reachable or not, disk free), and a Windows switch to start the service when you sign in (off by default).
+
+Ollama at `http://127.0.0.1:11434` is the default model provider. First-run setup checks Ollama, lists local models and lets you pick one. There is no account, no email and no key from us; a cloud key is optional and is never used unless you set it.
+
+Everything stays in the company folder on this machine: database, files, logs and settings. There is no analytics, no usage ping, no crash upload and no call to any server of ours.
+
 ## Edit the page
 
 | What | Where |
