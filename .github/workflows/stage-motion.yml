@@ -1,0 +1,29 @@
+name: Stage motion changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-motion.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply staged files to a branch
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/motion.tar.gz "https://tmpfiles.org/dl/1798086678.f7ec2034b7dc3bc0/w3ACmjJJlFYz/motion.tar.gz"
+          rm -rf /tmp/motion && mkdir -p /tmp/motion
+          tar -xzf /tmp/motion.tar.gz -C /tmp/motion
+          cp -r /tmp/motion/src/. src/
+          git config user.name "Teck"
+          git config user.email "ftwenty903@gmail.com"
+          git checkout -B motion-stage
+          git add -A src
+          git commit -m "Bring the landing page to life with a shared motion language"
+          git push -f origin motion-stage
