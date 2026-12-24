@@ -1,7 +1,76 @@
 export type Tone = 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'pink';
 export type FaceState = 'idle' | 'working' | 'thinking' | 'happy' | 'tired';
 export type JobStatus = 'backlog' | 'open' | 'doing' | 'waiting' | 'done';
-export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire' | 'channel' | 'rule' | 'spend';
+export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire' | 'channel' | 'rule' | 'spend' | 'playbook';
+export type StepKind = 'open_site' | 'fill_field' | 'click_button' | 'read_number' | 'write_record';
+
+export interface PlaybookStep {
+  id: string;
+  title: string;
+  kind: StepKind;
+  target: string;
+  value: string;
+  askFirst: boolean;
+}
+
+export interface Playbook {
+  id: number;
+  handId: number;
+  name: string;
+  steps: PlaybookStep[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RunStep {
+  index: number;
+  title: string;
+  kind: StepKind | string;
+  status: 'pending' | 'done' | 'failed' | 'paused' | 'refused' | 'stopped';
+  detail: string;
+  at: number;
+}
+
+export interface PlaybookRun {
+  id: number;
+  playbookId: number;
+  handId: number;
+  jobId: number | null;
+  playbookName: string;
+  status: 'running' | 'paused' | 'done' | 'failed' | 'refused' | 'stopped';
+  currentStep: number;
+  totalSteps: number;
+  currentUrl: string;
+  result: string;
+  failedStep: string;
+  needsAllowHost: string | null;
+  late: boolean;
+  trigger: 'manual' | 'schedule' | 'catchup' | string;
+  approvalId: number | null;
+  startedAt: number;
+  finishedAt: number | null;
+  steps: RunStep[];
+}
+
+export interface AllowedSite {
+  host: string;
+  addedAt: number;
+}
+
+export interface JobSchedule {
+  jobId: number;
+  playbookId: number;
+  playbookName: string;
+  kind: 'hours' | 'daily';
+  everyHours: number;
+  atTime: string;
+  tzOffsetMin: number;
+  nextRunAt: number;
+  lastRunAt: number | null;
+  lastStatus: string;
+  lastResult: string;
+  lastStep: string;
+}
 
 export interface CardFact {
   label: string;
@@ -95,6 +164,7 @@ export interface Job {
   waitingOn: string;
   hasUpdate: boolean;
   comments: JobComment[];
+  schedule?: JobSchedule | null;
 }
 
 export interface JobPatch {
@@ -172,6 +242,7 @@ export interface Approval {
   hire?: HireDraft | null;
   channel?: ChannelDraft | null;
   hasUpdate: boolean;
+  playbookRunId?: number | null;
 }
 
 export interface AuditEntry {
@@ -398,6 +469,9 @@ export interface CompanyState {
   support?: SupportRecords;
   finance?: FinanceRecords;
   ops?: OpsRecords;
+  playbooks?: Playbook[];
+  playbookRuns?: PlaybookRun[];
+  allowedSites?: AllowedSite[];
 }
 
 export interface NewCompany {
@@ -437,6 +511,7 @@ export interface Bootstrap {
   pointerError: string | null;
   fatalError?: string | null;
   dataFolder?: string | null;
+  webviewEnabled?: boolean;
 }
 
 export type ChatEvent =

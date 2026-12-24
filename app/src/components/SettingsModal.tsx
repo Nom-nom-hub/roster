@@ -30,6 +30,44 @@ export function SettingsModal({
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
+  const [siteInput, setSiteInput] = useState('');
+  const [siteError, setSiteError] = useState<string | null>(null);
+  const [siteBusy, setSiteBusy] = useState(false);
+
+  const addSite = async () => {
+    if (siteBusy) return;
+    if (!siteInput.trim()) {
+      setSiteError('Type a site first, for example example.com.');
+      return;
+    }
+    setSiteBusy(true);
+    setSiteError(null);
+    try {
+      const next = await api.allowSite(siteInput);
+      onState(next);
+      setSiteInput('');
+      notify('ok', 'Site allowed for playbook steps');
+    } catch (err) {
+      setSiteError(String(err));
+    } finally {
+      setSiteBusy(false);
+    }
+  };
+
+  const removeSite = async (host: string) => {
+    if (siteBusy) return;
+    setSiteBusy(true);
+    setSiteError(null);
+    try {
+      const next = await api.removeAllowedSite(host);
+      onState(next);
+      notify('info', `${host} removed from the allowed sites`);
+    } catch (err) {
+      setSiteError(String(err));
+    } finally {
+      setSiteBusy(false);
+    }
+  };
 
   const spent = useCountUp(s.spentUsd);
   const capValue = Number(cap) || 0;
@@ -208,6 +246,53 @@ export function SettingsModal({
             <span className="field__label">Output $ / 1M tokens</span>
             <input className="field__input" inputMode="decimal" value={priceOut} onChange={(e) => setPriceOut(e.target.value)} placeholder="0.60" />
           </label>
+        </div>
+
+        <div className="settings__allow">
+          <div className="settings__allow-head">
+            <strong>Allowed sites for playbooks</strong>
+            <span className="mini-pill">{(state.allowedSites ?? []).length} {(state.allowedSites ?? []).length === 1 ? 'site' : 'sites'}</span>
+          </div>
+          <p className="field__help">
+            The list ships off. A playbook step that points at a site not listed here refuses to run and asks you to allow it.
+          </p>
+          {(state.allowedSites ?? []).length === 0 ? (
+            <p className="side-empty">No sites allowed yet. Every browser step will be refused until you add its site.</p>
+          ) : (
+            <ul className="allow-list">
+              {(state.allowedSites ?? []).map((site) => (
+                <li key={site.host} className="allow-row">
+                  <span><Icon name="shield" size={12} /> {site.host}</span>
+                  <button type="button" className="btn btn--ghost btn--small" disabled={siteBusy} onClick={() => void removeSite(site.host)} aria-label={`Remove ${site.host}`}>
+                    <Icon name="trash" size={12} /> Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="allow-add">
+            <input
+              className="field__input"
+              value={siteInput}
+              onChange={(e) => { setSiteInput(e.target.value); setSiteError(null); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void addSite();
+                }
+              }}
+              placeholder="example.com"
+              aria-label="Add an allowed site"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <button type="button" className="btn btn--light btn--small" disabled={siteBusy || !siteInput.trim()} onClick={() => void addSite()}>
+              {siteBusy ? '…' : 'Allow site'}
+            </button>
+          </div>
+          {siteError ? (
+            <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {siteError}</p>
+          ) : null}
         </div>
 
         {test ? (

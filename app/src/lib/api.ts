@@ -8,6 +8,7 @@ import type {
   JobPatch,
   JobStatus,
   NewCompany,
+  PlaybookStep,
   SettingsInput,
   TestResult,
   UpdateInfo,
@@ -50,6 +51,15 @@ export interface RosterApi {
   installUpdate(setupPath: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   openDataFolder(): Promise<string>;
+  createPlaybook(handId: number, name: string, steps: PlaybookStep[]): Promise<CompanyState>;
+  updatePlaybook(id: number, name: string, steps: PlaybookStep[]): Promise<CompanyState>;
+  deletePlaybook(id: number): Promise<CompanyState>;
+  runPlaybook(playbookId: number, jobId?: number | null): Promise<CompanyState>;
+  allowSite(site: string): Promise<CompanyState>;
+  removeAllowedSite(site: string): Promise<CompanyState>;
+  saveJobSchedule(jobId: number, playbookId: number, kind: 'hours' | 'daily', everyHours: number, atTime: string, tzOffsetMin: number): Promise<CompanyState>;
+  deleteJobSchedule(jobId: number): Promise<CompanyState>;
+  tickSchedules(): Promise<CompanyState>;
   sendMessage(requestId: string, channel: string, text: string, recipients?: number[]): Promise<void>;
   stopChat(requestId: string): Promise<void>;
   onChatEvent(handler: (event: ChatEvent) => void): () => void;
@@ -99,6 +109,16 @@ const tauriApi: RosterApi = {
   installUpdate: (setupPath) => invoke<void>('install_update', { setupPath }),
   openExternal: (url) => invoke<void>('open_external', { url }),
   openDataFolder: () => invoke<string>('open_data_folder'),
+  createPlaybook: (handId, name, steps) => invoke<CompanyState>('create_playbook', { handId, name, steps }),
+  updatePlaybook: (id, name, steps) => invoke<CompanyState>('update_playbook', { id, name, steps }),
+  deletePlaybook: (id) => invoke<CompanyState>('delete_playbook', { id }),
+  runPlaybook: (playbookId, jobId) => invoke<CompanyState>('run_playbook', { playbookId, jobId: jobId ?? null }),
+  allowSite: (site) => invoke<CompanyState>('allow_site', { site }),
+  removeAllowedSite: (site) => invoke<CompanyState>('remove_allowed_site', { site }),
+  saveJobSchedule: (jobId, playbookId, kind, everyHours, atTime, tzOffsetMin) =>
+    invoke<CompanyState>('save_job_schedule', { jobId, playbookId, kind, everyHours, atTime, tzOffsetMin }),
+  deleteJobSchedule: (jobId) => invoke<CompanyState>('delete_job_schedule', { jobId }),
+  tickSchedules: () => invoke<CompanyState>('tick_schedules'),
   sendMessage: (requestId, channel, text, recipients) => invoke<void>('send_message', { requestId, channel, text, recipients: recipients ?? null }),
   stopChat: (requestId) => invoke<void>('stop_chat', { requestId }),
   onChatEvent: (handler) => {

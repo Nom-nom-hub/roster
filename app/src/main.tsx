@@ -10,6 +10,7 @@ import './styles/app-hire.css';
 import './styles/app-chat.css';
 import './styles/app-audit.css';
 import './styles/app-records.css';
+import './styles/app-workspace.css';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(

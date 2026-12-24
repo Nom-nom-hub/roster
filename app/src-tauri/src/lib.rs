@@ -20,6 +20,7 @@ struct Bootstrap {
     pointer_error: Option<String>,
     fatal_error: Option<String>,
     data_folder: Option<String>,
+    webview_enabled: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,9 +103,16 @@ fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
             if folder.join(core::db::DB_FILE).exists() {
                 data_folder = Some(folder.to_string_lossy().to_string());
                 match core::check_database(&folder) {
-                    Ok(()) => match core::load_state(&folder) {
-                        Ok(loaded) => state = Some(loaded),
-                        Err(error) => fatal_error = Some(error),
+                    Ok(()) => {
+                        // Catch up a schedule missed while the app was closed, once.
+                        let mut driver = core::playbooks::NoBrowserDriver;
+                        match core::playbooks::run_due_schedules(&folder, core::now_ms(), true, &mut driver) {
+                            Ok(loaded) => state = Some(loaded),
+                            Err(_) => match core::load_state(&folder) {
+                                Ok(loaded) => state = Some(loaded),
+                                Err(error) => fatal_error = Some(error),
+                            },
+                        }
                     },
                     Err(error) => fatal_error = Some(error),
                 }
@@ -125,6 +133,7 @@ fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         pointer_error,
         fatal_error,
         data_folder,
+        webview_enabled: cfg!(feature = "embedded-webview"),
     })
 }
 
@@ -213,7 +222,11 @@ fn move_job(app: AppHandle, job_id: i64, status: String) -> Result<core::Company
 #[tauri::command]
 fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::decide_approval(&folder, id, core::Decision::Approve, None, &core::owner_display_name(&folder))
+    let actor = core::owner_display_name(&folder);
+    let mut driver = core::playbooks::NoBrowserDriver;
+    // A playbook card resumes its paused run from the exact step; other cards
+    // take the normal approval path.
+    core::playbooks::approve_approval(&folder, id, &actor, &mut driver)
 }
 
 #[tauri::command]
@@ -231,7 +244,84 @@ fn edit_hire_approval(app: AppHandle, id: i64, name: Option<String>, position: O
 #[tauri::command]
 fn discard_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::decide_approval(&folder, id, core::Decision::Discard, None, &core::owner_display_name(&folder))
+    let actor = core::owner_display_name(&folder);
+    core::playbooks::discard_approval(&folder, id, &actor)
+}
+
+/* ----------------------------------------------------- hand workspace */
+
+#[tauri::command]
+fn create_playbook(
+    app: AppHandle,
+    hand_id: i64,
+    name: String,
+    steps: Vec<core::PlaybookStep>,
+) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::create_playbook(&folder, hand_id, &name, steps)
+}
+
+#[tauri::command]
+fn update_playbook(
+    app: AppHandle,
+    id: i64,
+    name: String,
+    steps: Vec<core::PlaybookStep>,
+) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::update_playbook(&folder, id, &name, steps)
+}
+
+#[tauri::command]
+fn delete_playbook(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::delete_playbook(&folder, id)
+}
+
+#[tauri::command]
+fn run_playbook(app: AppHandle, playbook_id: i64, job_id: Option<i64>) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    let mut driver = core::playbooks::NoBrowserDriver;
+    core::playbooks::run_playbook(&folder, playbook_id, job_id, "manual", &mut driver)
+}
+
+#[tauri::command]
+fn allow_site(app: AppHandle, site: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::allow_site(&folder, &site)
+}
+
+#[tauri::command]
+fn remove_allowed_site(app: AppHandle, site: String) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::remove_allowed_site(&folder, &site)
+}
+
+#[tauri::command]
+fn save_job_schedule(
+    app: AppHandle,
+    job_id: i64,
+    playbook_id: i64,
+    kind: String,
+    every_hours: i64,
+    at_time: String,
+    tz_offset_min: i64,
+) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::save_job_schedule(&folder, job_id, playbook_id, &kind, every_hours, &at_time, tz_offset_min)
+}
+
+#[tauri::command]
+fn delete_job_schedule(app: AppHandle, job_id: i64) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    core::playbooks::delete_job_schedule(&folder, job_id)
+}
+
+#[tauri::command]
+fn tick_schedules(app: AppHandle) -> Result<core::CompanyState, String> {
+    let folder = company_dir(&app)?;
+    let mut driver = core::playbooks::NoBrowserDriver;
+    core::playbooks::run_due_schedules(&folder, core::now_ms(), false, &mut driver)
 }
 
 #[tauri::command]
@@ -518,7 +608,16 @@ pub fn run() {
             install_update,
             open_external,
             send_message,
-            stop_chat
+            stop_chat,
+            create_playbook,
+            update_playbook,
+            delete_playbook,
+            run_playbook,
+            allow_site,
+            remove_allowed_site,
+            save_job_schedule,
+            delete_job_schedule,
+            tick_schedules
         ])
         .run(tauri::generate_context!())
         .expect("error while running Roster");

@@ -9,6 +9,7 @@ import { Board } from './components/Board';
 import { SidePanel } from './components/SidePanel';
 import { Audit } from './components/Audit';
 import { Records, recordsTabForRefKind, type RecordsFocus } from './components/Records';
+import { Workspace } from './components/Workspace';
 import { HireModal } from './components/HireModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
@@ -25,7 +26,8 @@ export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [state, setState] = useState<CompanyState | null>(null);
-  const [view, setView] = useState<'chat' | 'board' | 'audit' | 'records'>('chat');
+  const [view, setView] = useState<'chat' | 'board' | 'audit' | 'records' | 'workspace'>('chat');
+  const [workspaceHandId, setWorkspaceHandId] = useState<number | null>(null);
   const [recordsFocus, setRecordsFocus] = useState<RecordsFocus | null>(null);
   const [channel, setChannel] = useState('general');
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -184,6 +186,20 @@ export default function App() {
     return api.onChatEvent(onEvent);
   }, [notify, refresh]);
 
+  // While the app is open, check the job schedules once a minute.
+  useEffect(() => {
+    if (!inTauri || !state) return;
+    const timer = window.setInterval(() => {
+      api
+        .tickSchedules()
+        .then((next) => {
+          if (next.playbookRuns && next.playbookRuns.length !== (state.playbookRuns?.length ?? 0)) setState(next);
+        })
+        .catch(() => undefined);
+    }, 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [state]);
+
   // Glow a fresh hire in the rail for a moment.
   useEffect(() => {
     if (newHandId === null) return;
@@ -235,6 +251,12 @@ export default function App() {
     setChannel(`hand-${handId}`);
   };
 
+  const openWorkspace = (handId?: number | null) => {
+    if (handId != null) setWorkspaceHandId(handId);
+    else if (workspaceHandId == null && state?.hands[0]) setWorkspaceHandId(state.hands[0].id);
+    setView('workspace');
+  };
+
   // Open the card, job, chat, rule or channel a row on the Audit page points at.
   const openAuditRef = (entry: AuditEntry) => {
     switch (entry.refKind) {
@@ -258,6 +280,16 @@ export default function App() {
         const exists = state?.channels.some((c) => c.id === entry.refId);
         setView('chat');
         setChannel(exists ? entry.refId : 'general');
+        break;
+      }
+      case 'hand': {
+        const id = Number(entry.refId);
+        setWorkspaceHandId(Number.isFinite(id) ? id : state?.hands[0]?.id ?? null);
+        setView('workspace');
+        break;
+      }
+      case 'settings': {
+        setModal('settings');
         break;
       }
       default: {
@@ -284,7 +316,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.9'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.10'}`;
     }
   })();
 
@@ -416,6 +448,7 @@ export default function App() {
           onBoard={() => setView('board')}
           onRecords={() => setView('records')}
           onAudit={() => setView('audit')}
+          onWorkspace={() => openWorkspace(null)}
           onSelectChannel={(next) => {
             setView('chat');
             setChannel(next);
@@ -442,6 +475,7 @@ export default function App() {
               setView('board');
             }}
             onOpenApproval={(approvalId) => setFocusApprovalId(approvalId)}
+            onOpenWorkspace={(handId) => openWorkspace(handId)}
             onOpenHire={() => setModal('hire')}
             onOpenSettings={() => setModal('settings')}
             onDismissError={(id) => setErrors((list) => list.filter((e) => e.id !== id))}
@@ -456,6 +490,16 @@ export default function App() {
           />
         ) : view === 'audit' ? (
           <Audit state={state} onOpenRef={openAuditRef} onOpenChat={openChat} />
+        ) : view === 'workspace' ? (
+          <Workspace
+            state={state}
+            handId={workspaceHandId}
+            onSelectHand={setWorkspaceHandId}
+            onState={setState}
+            notify={notify}
+            webviewEnabled={Boolean(boot.webviewEnabled)}
+            onOpenChat={(handId) => openHand(handId)}
+          />
         ) : (
           <Records
             state={state}
