@@ -382,7 +382,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.15'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.16'}`;
     }
   })();
 

@@ -15,7 +15,8 @@ use crate::db::{
     now_ms, open_db, owner_display_name, request_approval_full_conn, CardContext, Decision,
 };
 use crate::models::{
-    AllowedSite, CardFact, CompanyState, JobSchedule, Playbook, PlaybookRun, PlaybookStep, RunStep,
+    AllowedSite, CardFact, CompanyState, DryRunReport, DryRunStep, JobSchedule, Playbook, PlaybookRun,
+    PlaybookStep, RunStep,
 };
 
 pub const STEP_KINDS: [&str; 7] = [
@@ -1045,6 +1046,96 @@ fn execute_run(
     )?;
 
     Ok(())
+}
+
+/// Check every step of a playbook without opening a browser, touching the
+/// machine folder, writing a run or changing the board. The owner sees which
+/// steps are ready and which one would stop a live run.
+pub fn dry_run_playbook(
+    folder: &std::path::Path,
+    playbook_id: i64,
+    job_id: Option<i64>,
+) -> Result<DryRunReport, String> {
+    let conn = open_db(folder)?;
+    let playbook = get_playbook(&conn, playbook_id)?
+        .ok_or_else(|| "That playbook does not exist.".to_string())?;
+    let hand = get_hand(&conn, playbook.hand_id)?
+        .ok_or_else(|| "That hand is not on the team.".to_string())?;
+    if crate::machines::is_hand_off(&conn, hand.id) {
+        return Err(format!(
+            "The machine for {} is off. Turn it on in Machines to dry-run a playbook.",
+            hand.name
+        ));
+    }
+    if let Some(id) = job_id {
+        get_job(&conn, id)?.ok_or_else(|| format!("Job {id} does not exist."))?;
+    }
+    let allowed_hosts: Vec<String> = list_allowed_sites(&conn)?.into_iter().map(|s| s.host).collect();
+    let mut steps = Vec::new();
+    let mut blockers = Vec::new();
+    for (index, step) in playbook.steps.iter().enumerate() {
+        let mut ready = true;
+        let mut note = "Ready to run.".to_string();
+        match step.kind.as_str() {
+            "open_site" => match host_from_url(&step.target) {
+                Some(host) if allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(&host)) => {}
+                Some(host) => {
+                    ready = false;
+                    note = format!("{host} is not on the allowed sites list. Allow it before a live run.");
+                }
+                None => {
+                    ready = false;
+                    note = "The site address is not valid.".to_string();
+                }
+            },
+            "write_record" => {
+                if job_id.is_none() {
+                    ready = false;
+                    note = "Link a job to this run to write a record.".to_string();
+                }
+            }
+            "wait_for" => {
+                if !step.value.trim().is_empty() {
+                    match step.value.trim().parse::<u64>() {
+                        Ok(secs) if (1..=60).contains(&secs) => {}
+                        _ => {
+                            ready = false;
+                            note = "The wait needs a whole number of seconds from 1 to 60.".to_string();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if !ready {
+            blockers.push(format!("step {} ({})", index + 1, step.title));
+        }
+        steps.push(DryRunStep {
+            index: index as i64,
+            title: step.title.clone(),
+            kind: step.kind.clone(),
+            action: action_text(step),
+            ready,
+            note,
+        });
+    }
+    let ok = blockers.is_empty();
+    let summary = if ok {
+        format!(
+            "Dry run passed: all {} step(s) are ready. No page opened and nothing changed.",
+            steps.len()
+        )
+    } else {
+        format!("Dry run blocked at {}. No page opened and nothing changed.", blockers.join(", "))
+    };
+    Ok(DryRunReport {
+        playbook_id: playbook.id,
+        playbook_name: playbook.name,
+        hand_name: hand.name,
+        ok,
+        summary,
+        steps,
+    })
 }
 
 /// Start a real run. Browser steps use the given driver; ask-first steps pause

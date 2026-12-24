@@ -164,6 +164,7 @@ fn candidate_profile(role: &StoredRole, reason: &str) -> String {
 fn candidate_from_row(row: &Row<'_>) -> rusqlite::Result<Candidate> {
     let interview_raw: String = row.get(5)?;
     let position: String = row.get(1)?;
+    let cost_per_day: f64 = row.get(11)?;
     let role_raw: String = row.get(10)?;
     let role = if role_raw.trim().is_empty() {
         match find_position(&position) {
@@ -210,12 +211,13 @@ fn candidate_from_row(row: &Row<'_>) -> rusqlite::Result<Candidate> {
         duties: role.duties,
         tools: role.tools,
         signoff: role.signoff,
+        cost_per_day,
     })
 }
 
 pub fn get_candidate_conn(conn: &Connection, id: i64) -> Result<Option<Candidate>, String> {
     conn.query_row(
-        "SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why, role_json FROM candidates WHERE id = ?1",
+        "SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why, role_json, cost_per_day FROM candidates WHERE id = ?1",
         params![id],
         candidate_from_row,
     )
@@ -225,7 +227,7 @@ pub fn get_candidate_conn(conn: &Connection, id: i64) -> Result<Option<Candidate
 
 pub fn list_candidates_conn(conn: &Connection) -> Result<Vec<Candidate>, String> {
     let mut stmt = conn
-        .prepare("SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why, role_json FROM candidates ORDER BY id")
+        .prepare("SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why, role_json, cost_per_day FROM candidates ORDER BY id")
         .map_err(|e| format!("Could not read candidates: {e}"))?;
     let rows = stmt
         .query_map([], candidate_from_row)
@@ -247,17 +249,32 @@ pub fn open_candidate_with_role_conn(
     reason: &str,
     role: Option<&CustomRoleInput>,
 ) -> Result<Candidate, String> {
+    open_candidate_with_role_and_cost_conn(conn, position, reason, role, 0.0)
+}
+
+/// Create a candidate bot with an optional daily cost shown on the opening and
+/// on its hire card.
+pub fn open_candidate_with_role_and_cost_conn(
+    conn: &Connection,
+    position: &str,
+    reason: &str,
+    role: Option<&CustomRoleInput>,
+    cost_per_day: f64,
+) -> Result<Candidate, String> {
     let reason = reason.trim();
     if reason.chars().count() > 280 {
         return Err("Keep the reason for a candidate to 280 characters or fewer.".to_string());
+    }
+    if !cost_per_day.is_finite() || cost_per_day < 0.0 {
+        return Err("Cost per day must be zero or more dollars.".to_string());
     }
     let (position_id, stored) = resolve_role(position, role)?;
     let profile = candidate_profile(&stored, reason);
     let raw = serde_json::to_string(&stored).map_err(|e| format!("Could not save the role: {e}"))?;
     let now = now_ms();
     conn.execute(
-        "INSERT INTO candidates(position, role_json, reason, profile, created_at, interview, hired, stage) VALUES (?1, ?2, ?3, ?4, ?5, '[]', 0, 'open')",
-        params![position_id, raw, reason, profile, now],
+        "INSERT INTO candidates(position, role_json, reason, profile, created_at, interview, hired, stage, cost_per_day) VALUES (?1, ?2, ?3, ?4, ?5, '[]', 0, 'open', ?6)",
+        params![position_id, raw, reason, profile, now, cost_per_day],
     )
     .map_err(|e| format!("Could not open the candidate: {e}"))?;
     let id = conn.last_insert_rowid();
@@ -392,6 +409,9 @@ fn hire_content(draft: &HireDraft) -> String {
         dept,
         if draft.why.trim().is_empty() { "(no reason given)" } else { draft.why.trim() }
     );
+    if draft.cost_per_day > 0.0 {
+        out.push_str(&format!("Cost per day: ${:.2}\n", draft.cost_per_day));
+    }
     if draft.chief_agreed {
         out.push_str("Chief of Staff agreed.\n");
     }
@@ -478,6 +498,7 @@ pub fn propose_hire_conn(conn: &Connection, hand: &Hand, candidate_id: i64, name
         duties: candidate.duties.clone(),
         tools: candidate.tools.clone(),
         signoff: candidate.signoff.clone(),
+        cost_per_day: candidate.cost_per_day,
     };
     let title = format!("Hire {} as {}", draft.name, draft.title);
     let content = hire_content(&draft);

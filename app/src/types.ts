@@ -54,6 +54,24 @@ export interface PlaybookRun {
   steps: RunStep[];
 }
 
+export interface DryRunStep {
+  index: number;
+  title: string;
+  kind: string;
+  action: string;
+  ready: boolean;
+  note: string;
+}
+
+export interface DryRunReport {
+  playbookId: number;
+  playbookName: string;
+  handName: string;
+  ok: boolean;
+  summary: string;
+  steps: DryRunStep[];
+}
+
 export interface AllowedSite {
   host: string;
   addedAt: number;
@@ -269,6 +287,7 @@ export interface HireDraft {
   duties?: string[];
   tools?: string[];
   signoff?: string[];
+  costPerDay?: number;
 }
 
 export interface Channel {
