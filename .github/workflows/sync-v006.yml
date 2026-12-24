@@ -1,0 +1,26 @@
+name: Sync v006
+on:
+  push:
+    paths:
+      - '.github/v006/READY'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.0.6
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          cat .github/v006/part-* | tr -d '\n' | base64 -d | gunzip > /tmp/v006.patch
+          git apply --whitespace=nowarn /tmp/v006.patch
+          rm -rf .github/v006 .github/workflows/sync-v006.yml
+          git config user.name "Teck"
+          git config user.email "ftwenty903@gmail.com"
+          git add -A
+          git commit -m "v0.0.6: steering while hands talk, multi-hand chat, owner channels, hand DMs, notifications, waiting state (#6)"
+          git push origin HEAD:fix/v0.0.6
