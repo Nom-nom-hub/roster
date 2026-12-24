@@ -84,16 +84,7 @@ pub fn open_db(folder: &Path) -> Result<Connection, String> {
         .map_err(|e| format!("Could not prepare the company database: {e}"))?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| format!("Could not prepare the company database: {e}"))?;
-    let version: i64 = conn
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(|e| format!("Could not read the database version: {e}"))?;
-    if version < SCHEMA_VERSION {
-        migrate_conn(&conn)?;
-    } else if version > SCHEMA_VERSION {
-        return Err(format!(
-            "This company folder was made with a newer version of Roster (schema {version}; this app uses schema {SCHEMA_VERSION}). Install the latest Roster update, then try again."
-        ));
-    }
+    migrate_conn(&conn)?;
     Ok(conn)
 }
 
