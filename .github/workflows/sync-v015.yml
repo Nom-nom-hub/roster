@@ -17,7 +17,7 @@ jobs:
       - name: Apply v0.0.15 patch
         run: |
           cat .github/v015/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v015.patch
-          git apply --index /tmp/v015.patch
+          git apply --exclude=.github/workflows/app-windows.yml --index /tmp/v015.patch
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.0.15: live desks, verified Start fresh zip, blocked-site ask, real model smoke"
           git rm -r .github/v015 .github/workflows/sync-v015.yml
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "chore: sync v0.0.15 patch onto branch"

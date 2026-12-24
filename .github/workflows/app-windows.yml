@@ -20,6 +20,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  real-model-smoke:
+    name: Real model smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Check for ROSTER_TEST_KEY
+        id: key
+        env:
+          ROSTER_TEST_KEY: ${{ secrets.ROSTER_TEST_KEY }}
+        run: |
+          if [ -z "${ROSTER_TEST_KEY}" ]; then
+            echo "::notice title=Real model smoke skipped::ROSTER_TEST_KEY is not set. Add the repository secret to run the real model smoke."
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Rust
+        if: steps.key.outputs.has_key == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        if: steps.key.outputs.has_key == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'app/src-tauri -> target'
+
+      - name: Run the real model smoke
+        if: steps.key.outputs.has_key == 'true'
+        env:
+          ROSTER_TEST_KEY: ${{ secrets.ROSTER_TEST_KEY }}
+          ROSTER_TEST_BASE_URL: https://ollama.com/v1
+          ROSTER_TEST_MODEL: gpt-oss:20b
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p roster-core --test real_model_smoke -- --ignored --nocapture
+
   windows:
     name: Type check, Rust tests, Tauri build and installers
     runs-on: windows-latest
