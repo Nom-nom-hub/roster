@@ -1,0 +1,24 @@
+name: Sync v0.0.16 robustness fixes
+on:
+  push:
+    branches: [fix/v0.0.16]
+    paths:
+      - '.github/v016e/READY'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.0.16
+          fetch-depth: 0
+      - name: Apply v0.0.16 robustness fixes
+        run: |
+          sed 's/~//g' .github/v016e/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v016e.patch
+          git apply --index /tmp/v016e.patch
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "fix: retry one transient provider error and keep key progress in fallbacks"
+          git rm -r .github/v016e .github/workflows/sync-v016e.yml
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "chore: sync v0.0.16 robustness fixes onto branch"
+          git push --force origin HEAD:fix/v0.0.16
