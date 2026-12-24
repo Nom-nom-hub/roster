@@ -72,14 +72,13 @@ impl BrowserDriver for WebviewDriver {
 
 #[cfg(windows)]
 mod win {
-    use super::*;
     use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+    use webview2_com::ExecuteScriptCompletedHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    use webview2_com::*;
     use windows::core::HSTRING;
 
     const WINDOW_LABEL: &str = "hand-view";
