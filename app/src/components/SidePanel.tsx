@@ -118,7 +118,7 @@ export function SidePanel({
       {/* ------------------------------------------------------------ jobs */}
       <section className="side-section">
         <div className="side-head">
-          <strong>Today\u2019s jobs</strong>
+          <strong>Today’s jobs</strong>
           <span className="mini-pill">{activeJobs.length} active</span>
         </div>
         {activeJobs.length === 0 && doneJobs.length === 0 ? (

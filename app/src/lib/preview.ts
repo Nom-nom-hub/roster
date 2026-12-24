@@ -24,7 +24,6 @@ import type {
   Tone,
   UpdateInfo,
 } from '../types';
-import { makeId } from './format';
 import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
@@ -66,7 +65,7 @@ const POSITIONS: PositionView[] = [
     id: 'marketing', title: 'Marketing', dept: 'Growth', tone: 'pink', variant: 1,
     duties: ['Draft posts, emails and campaign copy.', 'Plan launches as jobs with dates.', 'Report what worked and what did not.'],
     tools: ALL_TOOLS,
-    signoff: ['Every post, ad or newsletter needs Teck\u2019s approval before it goes out.', 'Never claim a result the company cannot show.'],
+    signoff: ['Every post, ad or newsletter needs Teck’s approval before it goes out.', 'Never claim a result the company cannot show.'],
   },
 ];
 
