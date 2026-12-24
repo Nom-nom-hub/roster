@@ -520,7 +520,7 @@ fn resolved_written_path(folder: &Path, hand: &Hand, args: &Value) -> Option<Str
 fn turn_fallback_line(hand: &Hand, summaries: &[String], written_paths: &[String], hit_limit: bool) -> String {
     let last = summaries
         .last()
-        .map(|s| s.trim().trim_end_matches('.').to_string())
+        .map(|s| s.trim().trim_end_matches('.').chars().take(200).collect::<String>())
         .filter(|s| !s.is_empty());
     let path_part = if written_paths.is_empty() {
         String::new()
@@ -1605,6 +1605,38 @@ async fn run_hand_turn(
                 sink(ChatEvent::Refresh);
                 return TurnOutcome::failure();
             }
+            // If this turn already made tool progress, post that progress in a
+            // plain line instead of a generic failure line. This keeps the real
+            // reason (for example a machine that is off) in front of the owner.
+            if made_tool_call || !done_summaries.is_empty() || !written_paths.is_empty() {
+                let mut line = turn_fallback_line(hand, &done_summaries, &written_paths, hit_round_limit);
+                if !written_paths.is_empty() {
+                    let normalized = line.replace('\\', "/");
+                    let missing: Vec<String> = written_paths
+                        .iter()
+                        .filter(|path| !normalized.contains(path.replace('\\', "/").as_str()))
+                        .cloned()
+                        .collect();
+                    if !missing.is_empty() {
+                        let label = if missing.len() == 1 { "File" } else { "Files" };
+                        line = format!("{}\n{label}: {}", line.trim_end(), missing.join(", "));
+                    }
+                }
+                if let Ok(message) = with_db(folder, |conn| {
+                    insert_message(conn, channel, "hand", &hand.name, Some(hand.id), &line)
+                }) {
+                    sink(ChatEvent::Message {
+                        request_id: request_id.to_string(),
+                        message,
+                    });
+                }
+                sink(ChatEvent::TurnEnd {
+                    request_id: request_id.to_string(),
+                    hand_id: hand.id,
+                });
+                sink(ChatEvent::Refresh);
+                return TurnOutcome { stopped: false, errored: false, failed: false, skipped: false, reply: Some(line) };
+            }
             // A timeout or provider error becomes one plain line in the channel;
             // no hand is left spinning on "thinking".
             post_model_failed(folder, channel, hand, request_id, sink);
@@ -1832,6 +1864,9 @@ async fn run_hand_turn(
                     ),
                 }
             };
+            if !ok && !content.contains("The owner sees an Allow button in chat now") {
+                done_summaries.push(summary.clone());
+            }
             if ok {
                 made_tool_call = true;
                 done_summaries.push(summary.clone());

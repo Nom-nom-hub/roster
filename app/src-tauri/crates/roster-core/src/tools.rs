@@ -1639,10 +1639,16 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
         "amend_incident" => format!("Amended incident #{}", args.get("incident").and_then(|v| v.as_i64()).unwrap_or(0)),
         "read_rules" => "Read the handbook".to_string(),
         "list_channel" => format!("Read #{}", arg_str(args, "channel").unwrap_or("channel")),
-        "open_candidate" => format!(
-            "Opened a {} candidate",
-            arg_str(args, "title").or_else(|| arg_str(args, "position")).unwrap_or("?")
-        ),
+        "open_candidate" => {
+            let title = arg_str(args, "title").or_else(|| arg_str(args, "position")).unwrap_or("?");
+            let cost = args.get("cost_per_day").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if cost > 0.0 {
+                let cost_text = if (cost.fract()).abs() < 0.005 { format!("{cost:.0}") } else { format!("{cost:.2}") };
+                format!("Opened a {title} candidate at ${cost_text}/day")
+            } else {
+                format!("Opened a {title} candidate")
+            }
+        }
         "ask_candidate" => "Interviewed a candidate".to_string(),
         "propose_hire" => format!("Proposed a hire: {}", arg_str(args, "name").unwrap_or("candidate")),
         "endorse_hire" => {

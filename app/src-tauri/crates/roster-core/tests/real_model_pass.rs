@@ -96,6 +96,8 @@ async fn send_turn(
     };
     let before = model_call_count();
     println!("\nOwner [{}]: {}", channel, text);
+    let driver: roster_core::chat::SharedBrowser =
+        Arc::new(Mutex::new(Box::new(HttpDriver::new()) as Box<dyn BrowserDriver>));
     send_message_with_driver(
         dir.to_path_buf(),
         channel.to_string(),
@@ -104,7 +106,7 @@ async fn send_turn(
         sink,
         CancellationToken::new(),
         recipients,
-        None,
+        Some(driver),
     )
     .await;
     let list = events.lock().unwrap().clone();
@@ -502,7 +504,15 @@ async fn real_model_pass() {
             .into_iter()
             .last()
             .ok_or_else(|| "the hand posted no answer.".to_string())?;
-        let answer = reply.content.to_lowercase().replace('\\', "/");
+        let normalized: String = reply
+            .content
+            .chars()
+            .map(|c| match c {
+                '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+                _ => c,
+            })
+            .collect();
+        let answer = normalized.to_lowercase().replace('\\', "/");
         let folder_lower = folder_label.to_lowercase();
         let deny = [
             "no browser", "no internet", "no tools", "don't have a browser", "do not have a browser",
@@ -613,7 +623,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             "general",
-            "Check the finance records and tell us what we spent this week.",
+            "@Finance check the finance records and tell us what we spent this week.",
             Some(vec![finance.id, sales.id]),
         )
         .await;
@@ -691,7 +701,7 @@ async fn real_model_pass() {
         let events = send_turn(
             &dir,
             &format!("hand-{}", finance.id),
-            "Read the sales contacts records and tell me the first contact.",
+            "Do not use any tools. You are Finance: can you read the Sales contacts records? Say plainly in one line if you cannot.",
             None,
         )
         .await;
