@@ -2,8 +2,8 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::db::{
-    add_incident_conn, add_job_conn, add_rule_conn, get_job, list_jobs, list_rules, move_job_conn,
-    request_approval_conn, hand_allows_tool,
+    add_incident_conn, add_job_conn, add_rule_conn, get_job, hand_allows_tool, list_jobs, list_rules,
+    move_job_with_detail_conn, request_approval_conn,
 };
 use crate::models::Hand;
 
@@ -32,12 +32,13 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "move_job",
-                    "description": "Move an existing job to another column on the shared board.",
+                    "description": "Move a job on the shared board (open -> doing -> done) and, when you have it, write the real deliverable into the job's detail. No approval is needed for board work.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
-                            "status": { "type": "string", "enum": ["backlog", "open", "doing", "done"], "description": "The column to move the job to." }
+                            "status": { "type": "string", "enum": ["backlog", "open", "doing", "done"], "description": "The column to move the job to." },
+                            "detail": { "type": "string", "description": "Optional: the real deliverable (the text, plan, draft or checklist) to store in the job's detail." }
                         },
                         "required": ["job", "status"]
                     }
@@ -94,8 +95,54 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "list_board",
-                    "description": "Read the shared job board: every job with its id, status and owner.",
+                    "description": "Read the shared job board: every job with its id, status, owner and detail.",
                     "parameters": { "type": "object", "properties": {} }
+                }
+            }),
+            "open_candidate" => json!({
+                "type": "function",
+                "function": {
+                    "name": "open_candidate",
+                    "description": "Open a candidate bot for one of the six real positions in Roster. The candidate is a bot in this app, not a person, and is not on the roster yet.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "position": { "type": "string", "enum": ["chief-of-staff", "sales", "finance", "support", "ops", "marketing"], "description": "One of the six real positions." },
+                            "reason": { "type": "string", "description": "Why the team needs this role, in one line." }
+                        },
+                        "required": ["position", "reason"]
+                    }
+                }
+            }),
+            "ask_candidate" => json!({
+                "type": "function",
+                "function": {
+                    "name": "ask_candidate",
+                    "description": "Ask a candidate bot one short interview question about the real work. It answers in character from the position duties and the company context. Ask two or three real questions to check the fit.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "candidate": { "type": "integer", "description": "The candidate id returned by open_candidate." },
+                            "question": { "type": "string", "description": "A short, real question about the work." }
+                        },
+                        "required": ["candidate", "question"]
+                    }
+                }
+            }),
+            "propose_hire" => json!({
+                "type": "function",
+                "function": {
+                    "name": "propose_hire",
+                    "description": "Create one approval card to hire an interviewed candidate under a name. Approving the card creates the hand for real in the app; Edit changes the name or role; Discard adds nobody.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "candidate": { "type": "integer", "description": "The candidate id returned by open_candidate." },
+                            "name": { "type": "string", "description": "The bot's name, 32 characters or fewer." },
+                            "why": { "type": "string", "description": "One line on why this candidate fits." }
+                        },
+                        "required": ["candidate", "name", "why"]
+                    }
                 }
             }),
             _ => continue,
@@ -171,8 +218,10 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 .map(|s| s.to_lowercase())
                 .ok_or_else(|| "move_job needs a status: backlog, open, doing or done.".to_string())?;
             let job_id = resolve_job(conn, &reference)?;
-            let job = move_job_conn(conn, job_id, &status)?;
-            Ok(format!("Moved job #{} \"{}\" to {}.", job.id, job.title, job.status))
+            let detail = args.get("detail").and_then(|v| v.as_str());
+            let job = move_job_with_detail_conn(conn, job_id, &status, detail)?;
+            let wrote = if detail.map(|d| !d.trim().is_empty()).unwrap_or(false) { " The deliverable is saved in the job detail." } else { "" };
+            Ok(format!("Moved job #{} \"{}\" to {}.{}", job.id, job.title, job.status, wrote))
         }
         "request_approval" => {
             let kind = arg_str(args, "kind").ok_or_else(|| "request_approval needs a kind.".to_string())?;
@@ -223,9 +272,39 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             }
             let lines: Vec<String> = jobs
                 .iter()
-                .map(|j| format!("#{} [{}] {} (owner: {})", j.id, j.status, j.title, j.owner_name))
+                .map(|j| {
+                    let detail = if j.detail.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", j.detail.trim().chars().take(200).collect::<String>())
+                    };
+                    format!("#{} [{}] {} (owner: {}){}", j.id, j.status, j.title, j.owner_name, detail)
+                })
                 .collect();
             Ok(lines.join("\n"))
+        }
+        "open_candidate" => {
+            let position = arg_str(args, "position").ok_or_else(|| "open_candidate needs a position.".to_string())?;
+            let reason = arg_str(args, "reason").unwrap_or("");
+            let candidate = crate::hire::open_candidate_conn(conn, position, reason)?;
+            Ok(format!(
+                "Candidate #{} opened for {} ({}). It is not hired yet and has no channel. Profile: {} Ask it two or three real questions with ask_candidate, then bring Teck the pick with propose_hire.",
+                candidate.id, candidate.title, candidate.position, candidate.profile
+            ))
+        }
+        "ask_candidate" => Err("ask_candidate runs through the chat loop. Send the candidate id and question.".to_string()),
+        "propose_hire" => {
+            let candidate_id = args
+                .get("candidate")
+                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok())))
+                .ok_or_else(|| "propose_hire needs the candidate id.".to_string())?;
+            let name = arg_str(args, "name").ok_or_else(|| "propose_hire needs a name for the bot.".to_string())?;
+            let why = arg_str(args, "why").ok_or_else(|| "propose_hire needs a one-line reason.".to_string())?;
+            let approval = crate::hire::propose_hire_conn(conn, hand, candidate_id, name, why)?;
+            Ok(format!(
+                "Approval #{} is waiting on Teck's card to hire {} as {}. Nothing happens until Teck approves; Edit can change the name or role and Discard adds nobody.",
+                approval.id, name, approval.title.trim_start_matches(&format!("Hire {name} as "))
+            ))
         }
         other => Err(format!("Unknown tool: {other}")),
     }
@@ -240,6 +319,9 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
             arg_str(args, "job").unwrap_or("job"),
             arg_str(args, "status").unwrap_or("?").to_lowercase()
         ),
+        "open_candidate" => format!("Opened a {} candidate", arg_str(args, "position").unwrap_or("?")),
+        "ask_candidate" => "Interviewed a candidate".to_string(),
+        "propose_hire" => format!("Proposed a hire: {}", arg_str(args, "name").unwrap_or("candidate")),
         "request_approval" => format!("Asked for sign-off: {}", arg_str(args, "title").unwrap_or("approval")),
         "propose_rule" => "Proposed a handbook rule".to_string(),
         "report_incident" => "Reported an incident".to_string(),
