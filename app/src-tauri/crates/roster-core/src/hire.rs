@@ -28,12 +28,16 @@ fn candidate_from_row(row: &Row<'_>) -> rusqlite::Result<Candidate> {
         profile: row.get(3)?,
         interview: serde_json::from_str(&interview_raw).unwrap_or_default(),
         created_at: row.get(4)?,
+        stage: row.get(6)?,
+        proposed_by: row.get(7)?,
+        proposed_name: row.get(8)?,
+        proposed_why: row.get(9)?,
     })
 }
 
 pub fn get_candidate_conn(conn: &Connection, id: i64) -> Result<Option<Candidate>, String> {
     conn.query_row(
-        "SELECT id, position, reason, profile, created_at, interview FROM candidates WHERE id = ?1",
+        "SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why FROM candidates WHERE id = ?1",
         params![id],
         candidate_from_row,
     )
@@ -43,7 +47,7 @@ pub fn get_candidate_conn(conn: &Connection, id: i64) -> Result<Option<Candidate
 
 pub fn list_candidates_conn(conn: &Connection) -> Result<Vec<Candidate>, String> {
     let mut stmt = conn
-        .prepare("SELECT id, position, reason, profile, created_at, interview FROM candidates ORDER BY id")
+        .prepare("SELECT id, position, reason, profile, created_at, interview, stage, proposed_by, proposed_name, proposed_why FROM candidates ORDER BY id")
         .map_err(|e| format!("Could not read candidates: {e}"))?;
     let rows = stmt
         .query_map([], candidate_from_row)
@@ -74,7 +78,7 @@ pub fn open_candidate_conn(conn: &Connection, position: &str, reason: &str) -> R
     let profile = candidate_profile(def, reason);
     let now = now_ms();
     conn.execute(
-        "INSERT INTO candidates(position, reason, profile, created_at, interview, hired) VALUES (?1, ?2, ?3, ?4, '[]', 0)",
+        "INSERT INTO candidates(position, reason, profile, created_at, interview, hired, stage) VALUES (?1, ?2, ?3, ?4, '[]', 0, 'open')",
         params![def.id, reason, profile, now],
     )
     .map_err(|e| format!("Could not open the candidate: {e}"))?;
@@ -183,6 +187,9 @@ fn hire_content(draft: &HireDraft) -> String {
         draft.position,
         if draft.why.trim().is_empty() { "(no reason given)" } else { draft.why.trim() }
     );
+    if draft.chief_agreed {
+        out.push_str("Chief of Staff agreed.\n");
+    }
     if let Some(def) = find_position(&draft.position) {
         out.push_str("\nDuties:\n");
         for duty in def.duties {
@@ -241,6 +248,7 @@ pub fn propose_hire_conn(conn: &Connection, hand: &Hand, candidate_id: i64, name
             }
         }
     }
+    let chief_agreed = hand.position == "chief-of-staff";
     let draft = HireDraft {
         candidate_id,
         name: name.to_string(),
@@ -249,6 +257,7 @@ pub fn propose_hire_conn(conn: &Connection, hand: &Hand, candidate_id: i64, name
         why: why.to_string(),
         profile: candidate.profile.clone(),
         interview: candidate.interview.clone(),
+        chief_agreed,
     };
     let title = format!("Hire {} as {}", draft.name, draft.title);
     let content = hire_content(&draft);
@@ -256,7 +265,130 @@ pub fn propose_hire_conn(conn: &Connection, hand: &Hand, candidate_id: i64, name
     let raw = serde_json::to_string(&draft).map_err(|e| format!("Could not save the hire card: {e}"))?;
     conn.execute("UPDATE approvals SET hire_json = ?1 WHERE id = ?2", params![raw, approval.id])
         .map_err(|e| format!("Could not save the hire card: {e}"))?;
+    conn.execute("UPDATE candidates SET stage = 'endorsed' WHERE id = ?1", params![candidate_id])
+        .map_err(|e| format!("Could not update the candidate: {e}"))?;
     get_approval(conn, approval.id)?.ok_or_else(|| "The hire card could not be read back.".to_string())
+}
+
+/// True when a Chief of Staff is on the roster.
+pub fn has_chief_of_staff(conn: &Connection) -> Result<bool, String> {
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM hands WHERE position = 'chief-of-staff'", [], |row| row.get(0))
+        .map_err(|e| format!("Could not read the hands: {e}"))?;
+    Ok(count > 0)
+}
+
+/// What happens when a hand asks for a hire: either a card may go to Teck
+/// right away (no Chief of Staff, or the Chief of Staff asked), or the
+/// proposal waits for the Chief of Staff to endorse or turn it down.
+pub enum HireRequestOutcome {
+    Card(Approval),
+    AwaitingChief { candidate_id: i64, title: String },
+}
+
+pub fn request_hire_conn(
+    conn: &Connection,
+    hand: &Hand,
+    candidate_id: i64,
+    name: &str,
+    why: &str,
+) -> Result<HireRequestOutcome, String> {
+    let candidate = get_candidate_conn(conn, candidate_id)?
+        .ok_or_else(|| format!("Candidate {candidate_id} does not exist. Open one with open_candidate first."))?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the candidate bot a name.".to_string());
+    }
+    let why = why.trim();
+    if why.is_empty() {
+        return Err("Say in one line why this candidate fits.".to_string());
+    }
+    let has_chief = has_chief_of_staff(conn)?;
+    if has_chief && hand.position != "chief-of-staff" {
+        // The team talks first. No card until the Chief of Staff endorses.
+        conn.execute(
+            "UPDATE candidates SET stage = 'awaiting_chief', proposed_by = ?1, proposed_name = ?2, proposed_why = ?3 WHERE id = ?4",
+            params![hand.name, name, why, candidate_id],
+        )
+        .map_err(|e| format!("Could not save the hire proposal: {e}"))?;
+        return Ok(HireRequestOutcome::AwaitingChief {
+            candidate_id,
+            title: candidate.title,
+        });
+    }
+    let approval = propose_hire_conn(conn, hand, candidate_id, name, why)?;
+    Ok(HireRequestOutcome::Card(approval))
+}
+
+/// Chief of Staff endorses or turns down a hire proposal from the team.
+/// Only an endorsed proposal becomes a pending approval card for Teck.
+pub fn endorse_hire_conn(
+    conn: &Connection,
+    hand: &Hand,
+    candidate_id: i64,
+    decision: &str,
+    name: Option<&str>,
+    why: Option<&str>,
+) -> Result<String, String> {
+    if hand.position != "chief-of-staff" {
+        return Err("Only the Chief of Staff endorses or turns down a hire proposal.".to_string());
+    }
+    let candidate = get_candidate_conn(conn, candidate_id)?
+        .ok_or_else(|| format!("Candidate {candidate_id} does not exist."))?;
+    let decision = decision.trim().to_lowercase();
+    match decision.as_str() {
+        "endorse" | "approve" | "yes" => {
+            let picked_name = name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    if candidate.proposed_name.trim().is_empty() {
+                        None
+                    } else {
+                        Some(candidate.proposed_name.clone())
+                    }
+                })
+                .ok_or_else(|| "Give the candidate bot a name in endorse_hire.".to_string())?;
+            let picked_why = why
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    if candidate.proposed_why.trim().is_empty() {
+                        None
+                    } else {
+                        Some(candidate.proposed_why.clone())
+                    }
+                })
+                .unwrap_or_else(|| candidate.reason.clone());
+            let approval = propose_hire_conn(conn, hand, candidate_id, &picked_name, &picked_why)?;
+            Ok(format!(
+                "Approval #{} is waiting on Teck's card to hire {} as {}. The card says the Chief of Staff agreed.",
+                approval.id, picked_name, candidate.title
+            ))
+        }
+        "decline" | "declined" | "no" | "turn down" | "reject" => {
+            conn.execute(
+                "UPDATE candidates SET stage = 'declined', proposed_by = ?1, proposed_why = ?2 WHERE id = ?3",
+                params![hand.name, why.map(|s| s.trim()).unwrap_or("Turned down by the Chief of Staff."), candidate_id],
+            )
+            .map_err(|e| format!("Could not save the decision: {e}"))?;
+            Ok(format!(
+                "Turned down candidate #{} for {}. No card goes to Teck.",
+                candidate_id, candidate.title
+            ))
+        }
+        other => Err(format!(
+            "Unknown decision \"{other}\" for endorse_hire. Use endorse or decline."
+        )),
+    }
+}
+
+/// Candidates waiting for the Chief of Staff, newest first, for the prompt.
+pub fn waiting_for_chief(conn: &Connection) -> Result<Vec<Candidate>, String> {
+    Ok(list_candidates_conn(conn)?
+        .into_iter()
+        .filter(|c| c.stage == "awaiting_chief")
+        .collect())
 }
 
 /// Edit a pending hire card: change the bot's name and/or its role (position).
@@ -304,7 +436,7 @@ pub fn on_hire_approved(conn: &Connection, approval: &Approval, actor: &str) -> 
         .clone()
         .ok_or_else(|| "This hire card has no candidate details. Discard it and ask the hand to propose the hire again.".to_string())?;
     let hand = hire_hand_conn(conn, &draft.name, &draft.position, "")?;
-    conn.execute("UPDATE candidates SET hired = 1 WHERE id = ?1", params![draft.candidate_id])
+    conn.execute("UPDATE candidates SET hired = 1, stage = 'hired' WHERE id = ?1", params![draft.candidate_id])
         .map_err(|e| format!("Could not update the candidate: {e}"))?;
     let first_duty = hand.duties.first().cloned().unwrap_or_else(|| "I am ready for work.".to_string());
     let welcome = format!(

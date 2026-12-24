@@ -5,7 +5,7 @@ use crate::db::{
     add_incident_conn, add_job_conn, add_rule_conn, get_job, hand_allows_tool, list_jobs, list_rules,
     move_job_with_detail_conn, request_approval_conn,
 };
-use crate::models::Hand;
+use crate::models::{Hand, ToolAction};
 
 /// JSON schemas for the tools a hand is allowed to use. Only tools on the
 /// hand's record are advertised to the model.
@@ -133,7 +133,7 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "propose_hire",
-                    "description": "Create one approval card to hire an interviewed candidate under a name. Approving the card creates the hand for real in the app; Edit changes the name or role; Discard adds nobody.",
+                    "description": "Propose an interviewed candidate for a hire under a name with a one-line reason. When the company has a Chief of Staff, any other hand's proposal waits for the Chief of Staff to endorse it in # general before a hire card goes to Teck. The Chief of Staff's own proposal goes straight to Teck as a card that says the Chief of Staff agreed. With no Chief of Staff, any hand's proposal goes straight to Teck. Approving a card creates the hand for real; Edit changes the name or role; Discard adds nobody.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -142,6 +142,23 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                             "why": { "type": "string", "description": "One line on why this candidate fits." }
                         },
                         "required": ["candidate", "name", "why"]
+                    }
+                }
+            }),
+            "endorse_hire" => json!({
+                "type": "function",
+                "function": {
+                    "name": "endorse_hire",
+                    "description": "Chief of Staff only. After the team talks about a hire proposal in # general, endorse it (one hire card goes to Teck and says the Chief of Staff agreed) or turn it down (no card goes to Teck).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "candidate": { "type": "integer", "description": "The candidate id from the proposal." },
+                            "decision": { "type": "string", "enum": ["endorse", "decline"], "description": "Endorse the hire for a card, or turn it down." },
+                            "name": { "type": "string", "description": "The bot's name to put on the card (for endorse)." },
+                            "why": { "type": "string", "description": "One line on why (for endorse or decline)." }
+                        },
+                        "required": ["candidate", "decision", "why"]
                     }
                 }
             }),
@@ -300,11 +317,27 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 .ok_or_else(|| "propose_hire needs the candidate id.".to_string())?;
             let name = arg_str(args, "name").ok_or_else(|| "propose_hire needs a name for the bot.".to_string())?;
             let why = arg_str(args, "why").ok_or_else(|| "propose_hire needs a one-line reason.".to_string())?;
-            let approval = crate::hire::propose_hire_conn(conn, hand, candidate_id, name, why)?;
-            Ok(format!(
-                "Approval #{} is waiting on Teck's card to hire {} as {}. Nothing happens until Teck approves; Edit can change the name or role and Discard adds nobody.",
-                approval.id, name, approval.title.trim_start_matches(&format!("Hire {name} as "))
-            ))
+            match crate::hire::request_hire_conn(conn, hand, candidate_id, name, why)? {
+                crate::hire::HireRequestOutcome::Card(approval) => Ok(format!(
+                    "Approval #{} is waiting on Teck's card to hire {} as {}. The card says the Chief of Staff agreed. Nothing happens until Teck approves; Edit can change the name or role and Discard adds nobody.",
+                    approval.id,
+                    name,
+                    approval.title.trim_start_matches(&format!("Hire {name} as "))
+                )),
+                crate::hire::HireRequestOutcome::AwaitingChief { candidate_id, title } => Ok(format!(
+                    "Proposal for candidate #{candidate_id} ({title}) recorded for the Chief of Staff. Talk about it in # general with your teammates and mention @Chief of Staff so they answer; the Chief of Staff must endorse it with endorse_hire before a card goes to Teck. No card exists yet."
+                )),
+            }
+        }
+        "endorse_hire" => {
+            let candidate_id = args
+                .get("candidate")
+                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok())))
+                .ok_or_else(|| "endorse_hire needs the candidate id.".to_string())?;
+            let decision = arg_str(args, "decision").ok_or_else(|| "endorse_hire needs a decision: endorse or decline.".to_string())?;
+            let name = arg_str(args, "name");
+            let why = arg_str(args, "why");
+            crate::hire::endorse_hire_conn(conn, hand, candidate_id, decision, name, why)
         }
         other => Err(format!("Unknown tool: {other}")),
     }
@@ -322,10 +355,144 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
         "open_candidate" => format!("Opened a {} candidate", arg_str(args, "position").unwrap_or("?")),
         "ask_candidate" => "Interviewed a candidate".to_string(),
         "propose_hire" => format!("Proposed a hire: {}", arg_str(args, "name").unwrap_or("candidate")),
+        "endorse_hire" => {
+            if arg_str(args, "decision").map(|d| d.to_lowercase().starts_with("decline")).unwrap_or(false) {
+                "Turned down a hire proposal".to_string()
+            } else {
+                "Endorsed a hire".to_string()
+            }
+        }
         "request_approval" => format!("Asked for sign-off: {}", arg_str(args, "title").unwrap_or("approval")),
         "propose_rule" => "Proposed a handbook rule".to_string(),
         "report_incident" => "Reported an incident".to_string(),
         "list_board" => "Read the job board".to_string(),
         _ => result.chars().take(80).collect(),
+    }
+}
+
+fn first_number_after(text: &str, marker: &str) -> Option<i64> {
+    let rest = text.split_once(marker)?.1.trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// A short lowercase chip for the chat UI plus what it opens when clicked.
+pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction {
+    if !ok {
+        return ToolAction {
+            kind: "note".to_string(),
+            id: None,
+            label: format!("{} failed", name.replace('_', " ")),
+        };
+    }
+    match name {
+        "add_job" => {
+            let id = first_number_after(result, "Added job #");
+            ToolAction {
+                kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
+                id,
+                label: id.map(|i| format!("added job #{i}")).unwrap_or_else(|| "added a job".to_string()),
+            }
+        }
+        "move_job" => {
+            let id = first_number_after(result, "Moved job #");
+            let status = if result.contains(" to done") {
+                "done"
+            } else if result.contains(" to doing") {
+                "doing"
+            } else if result.contains(" to review") {
+                "review"
+            } else if result.contains(" to open") {
+                "open"
+            } else if result.contains(" to backlog") {
+                "backlog"
+            } else {
+                "next"
+            };
+            ToolAction {
+                kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
+                id,
+                label: match id {
+                    Some(i) => format!("moved job #{i} to {status}"),
+                    None => format!("moved a job to {status}"),
+                },
+            }
+        }
+        "request_approval" => {
+            let id = first_number_after(result, "Approval #");
+            ToolAction {
+                kind: if id.is_some() { "approval".to_string() } else { "note".to_string() },
+                id,
+                label: id.map(|i| format!("sent approval #{i}")).unwrap_or_else(|| "sent an approval".to_string()),
+            }
+        }
+        "propose_hire" => {
+            let id = first_number_after(result, "Approval #");
+            if let Some(i) = id {
+                ToolAction { kind: "approval".to_string(), id: Some(i), label: format!("sent hire card #{i}") }
+            } else {
+                let candidate = first_number_after(result, "candidate #");
+                ToolAction {
+                    kind: "note".to_string(),
+                    id: None,
+                    label: candidate
+                        .map(|c| format!("proposed candidate #{c} to the Chief of Staff"))
+                        .unwrap_or_else(|| "proposed a hire".to_string()),
+                }
+            }
+        }
+        "endorse_hire" => {
+            let id = first_number_after(result, "Approval #");
+            if let Some(i) = id {
+                ToolAction { kind: "approval".to_string(), id: Some(i), label: format!("sent hire card #{i}") }
+            } else if result.contains("Turned down") {
+                let candidate = first_number_after(result, "candidate #");
+                ToolAction {
+                    kind: "note".to_string(),
+                    id: None,
+                    label: candidate
+                        .map(|c| format!("turned down candidate #{c}"))
+                        .unwrap_or_else(|| "turned down a hire".to_string()),
+                }
+            } else {
+                ToolAction { kind: "note".to_string(), id: None, label: "endorsed a hire".to_string() }
+            }
+        }
+        "open_candidate" => {
+            let id = first_number_after(result, "Candidate #");
+            ToolAction {
+                kind: "note".to_string(),
+                id: None,
+                label: id.map(|i| format!("opened candidate #{i}")).unwrap_or_else(|| "opened a candidate".to_string()),
+            }
+        }
+        "ask_candidate" => {
+            let id = args
+                .get("candidate")
+                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok())));
+            ToolAction {
+                kind: "note".to_string(),
+                id: None,
+                label: id.map(|i| format!("interviewed candidate #{i}")).unwrap_or_else(|| "interviewed a candidate".to_string()),
+            }
+        }
+        "propose_rule" => {
+            let id = first_number_after(result, "Rule #");
+            ToolAction {
+                kind: "note".to_string(),
+                id: None,
+                label: id.map(|i| format!("added rule #{i}")).unwrap_or_else(|| "added a rule".to_string()),
+            }
+        }
+        "report_incident" => {
+            let id = first_number_after(result, "Incident #");
+            ToolAction {
+                kind: "note".to_string(),
+                id: None,
+                label: id.map(|i| format!("reported incident #{i}")).unwrap_or_else(|| "reported an incident".to_string()),
+            }
+        }
+        "list_board" => ToolAction { kind: "note".to_string(), id: None, label: "read the board".to_string() },
+        _ => ToolAction { kind: "note".to_string(), id: None, label: "used a tool".to_string() },
     }
 }

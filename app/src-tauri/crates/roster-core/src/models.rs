@@ -41,6 +41,16 @@ pub struct PositionView {
     pub signoff: Vec<String>,
 }
 
+/// One tool action a hand took while writing a message, shown as a small chip.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolAction {
+    /// "job", "approval" or "note".
+    pub kind: String,
+    pub id: Option<i64>,
+    pub label: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -53,6 +63,9 @@ pub struct Message {
     pub hand_id: Option<i64>,
     pub content: String,
     pub created_at: i64,
+    /// Tool chips saved with the message so they stay after the turn ends.
+    #[serde(default)]
+    pub tools: Vec<ToolAction>,
 }
 
 pub const JOB_STATUSES: [&str; 4] = ["backlog", "open", "doing", "done"];
@@ -116,6 +129,9 @@ pub struct HireDraft {
     pub why: String,
     pub profile: String,
     pub interview: Vec<InterviewQa>,
+    /// True when the Chief of Staff endorsed this hire before the card went to Teck.
+    #[serde(default)]
+    pub chief_agreed: bool,
 }
 
 /// A candidate bot opened by a hand. It is not on the roster until a hire
@@ -130,6 +146,15 @@ pub struct Candidate {
     pub profile: String,
     pub interview: Vec<InterviewQa>,
     pub created_at: i64,
+    /// "open", "awaiting_chief", "endorsed", "declined" or "hired".
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub proposed_by: String,
+    #[serde(default)]
+    pub proposed_name: String,
+    #[serde(default)]
+    pub proposed_why: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -259,7 +284,14 @@ pub enum ChatEvent {
     #[serde(rename_all = "camelCase")]
     TurnEnd { request_id: String, hand_id: i64 },
     #[serde(rename_all = "camelCase")]
-    Tool { request_id: String, hand_name: String, summary: String },
+    Tool {
+        request_id: String,
+        hand_name: String,
+        summary: String,
+        label: String,
+        kind: String,
+        target_id: Option<i64>,
+    },
     #[serde(rename_all = "camelCase")]
     Refresh,
     #[serde(rename_all = "camelCase")]

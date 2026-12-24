@@ -11,7 +11,7 @@ pub struct PositionDef {
     pub signoff: &'static [&'static str],
 }
 
-pub const ALL_TOOLS: [&str; 9] = [
+pub const ALL_TOOLS: [&str; 10] = [
     "add_job",
     "move_job",
     "request_approval",
@@ -21,6 +21,7 @@ pub const ALL_TOOLS: [&str; 9] = [
     "open_candidate",
     "ask_candidate",
     "propose_hire",
+    "endorse_hire",
 ];
 
 pub const POSITIONS: [PositionDef; 6] = [
@@ -34,7 +35,7 @@ pub const POSITIONS: [PositionDef; 6] = [
             "Run the morning brief and keep Teck on the two things that matter.",
             "Keep the job board moving and hand work to the right hand.",
             "Turn what the team agrees on into jobs with one owner.",
-            "Grow the team: open candidates, interview them and bring Teck one hire card per pick.",
+            "Grow the team: hear hire proposals in # general and endorse or turn them down before a hire card goes to Teck.",
         ],
         tools: &ALL_TOOLS,
         signoff: &[
