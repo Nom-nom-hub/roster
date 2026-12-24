@@ -1,0 +1,232 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Company {
+    pub name: String,
+    pub does: String,
+    pub off_plate: String,
+    pub folder: String,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hand {
+    pub id: i64,
+    pub name: String,
+    pub position: String,
+    pub title: String,
+    pub tone: String,
+    pub variant: i64,
+    pub duties: Vec<String>,
+    pub tools: Vec<String>,
+    pub signoff: Vec<String>,
+    /// Empty string means "use the company default model".
+    pub model: String,
+    pub hired_at: i64,
+}
+
+/// One of the six positions a hand can be hired into.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionView {
+    pub id: String,
+    pub title: String,
+    pub dept: String,
+    pub tone: String,
+    pub variant: i64,
+    pub duties: Vec<String>,
+    pub tools: Vec<String>,
+    pub signoff: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: i64,
+    /// "general" or "hand-<id>".
+    pub channel: String,
+    /// "user" or "hand".
+    pub role: String,
+    pub author: String,
+    pub hand_id: Option<i64>,
+    pub content: String,
+    pub created_at: i64,
+}
+
+pub const JOB_STATUSES: [&str; 4] = ["backlog", "open", "doing", "done"];
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub id: i64,
+    pub title: String,
+    pub detail: String,
+    /// One of backlog, open, doing, done.
+    pub status: String,
+    pub owner_id: i64,
+    pub owner_name: String,
+    pub owner_tone: String,
+    pub owner_variant: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+pub const APPROVAL_KINDS: [&str; 5] = ["email", "message", "payment", "post", "other"];
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Approval {
+    pub id: i64,
+    pub hand_id: Option<i64>,
+    pub hand_name: String,
+    pub kind: String,
+    pub title: String,
+    pub recipient: Option<String>,
+    /// The exact content that would leave the app. Stored and shown before any sign-off.
+    pub content: String,
+    /// One of pending, approved, discarded.
+    pub status: String,
+    pub created_at: i64,
+    pub decided_at: Option<i64>,
+    pub decided_by: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    /// requested, approved, edited, discarded.
+    pub action: String,
+    pub approval_id: Option<i64>,
+    pub detail: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Rule {
+    pub id: i64,
+    pub text: String,
+    /// "Starter", "Teck" or the name of the hand that proposed it.
+    pub source: String,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Incident {
+    pub id: i64,
+    pub rule_id: Option<i64>,
+    pub rule_text: String,
+    pub hand_name: String,
+    pub detail: String,
+    pub at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+    pub spend_cap_usd: f64,
+    pub spent_usd: f64,
+    pub price_in_per_mtok: f64,
+    pub price_out_per_mtok: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            base_url: "https://api.openai.com/v1".to_string(),
+            model: "gpt-4o-mini".to_string(),
+            api_key: String::new(),
+            spend_cap_usd: 5.0,
+            spent_usd: 0.0,
+            price_in_per_mtok: 0.15,
+            price_out_per_mtok: 0.60,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanyState {
+    pub company: Company,
+    pub hands: Vec<Hand>,
+    pub messages: Vec<Message>,
+    pub jobs: Vec<Job>,
+    pub approvals: Vec<Approval>,
+    pub log: Vec<LogEntry>,
+    pub rules: Vec<Rule>,
+    pub incidents: Vec<Incident>,
+    pub settings: Settings,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewCompany {
+    pub folder: String,
+    pub name: String,
+    pub does: String,
+    pub off_plate: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsInput {
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+    pub spend_cap_usd: f64,
+    pub price_in_per_mtok: f64,
+    pub price_out_per_mtok: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    pub ok: bool,
+    pub message: String,
+    pub reply: String,
+    pub model: String,
+    pub latency_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    /// "current", "available", "none" or "error".
+    pub status: String,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub url: Option<String>,
+    pub message: String,
+}
+
+/// Events sent from the engine to the UI while a hand answers.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ChatEvent {
+    #[serde(rename_all = "camelCase")]
+    Message { request_id: String, message: Message },
+    #[serde(rename_all = "camelCase")]
+    TurnStart { request_id: String, hand_id: i64, hand_name: String },
+    #[serde(rename_all = "camelCase")]
+    Delta { request_id: String, hand_id: i64, text: String },
+    #[serde(rename_all = "camelCase")]
+    TurnEnd { request_id: String, hand_id: i64 },
+    #[serde(rename_all = "camelCase")]
+    Tool { request_id: String, hand_name: String, summary: String },
+    #[serde(rename_all = "camelCase")]
+    Refresh,
+    #[serde(rename_all = "camelCase")]
+    Stopped { request_id: String },
+    #[serde(rename_all = "camelCase")]
+    Error { request_id: String, message: String },
+    #[serde(rename_all = "camelCase")]
+    Done { request_id: String },
+}

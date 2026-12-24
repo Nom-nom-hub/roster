@@ -1,0 +1,143 @@
+use crate::models::PositionView;
+
+pub struct PositionDef {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub dept: &'static str,
+    pub tone: &'static str,
+    pub variant: i64,
+    pub duties: &'static [&'static str],
+    pub tools: &'static [&'static str],
+    pub signoff: &'static [&'static str],
+}
+
+pub const ALL_TOOLS: [&str; 6] = [
+    "add_job",
+    "move_job",
+    "request_approval",
+    "propose_rule",
+    "report_incident",
+    "list_board",
+];
+
+pub const POSITIONS: [PositionDef; 6] = [
+    PositionDef {
+        id: "chief-of-staff",
+        title: "Chief of Staff",
+        dept: "Leadership",
+        tone: "purple",
+        variant: 0,
+        duties: &[
+            "Run the morning brief and keep Teck on the two things that matter.",
+            "Keep the job board moving and hand work to the right hand.",
+            "Turn what the team agrees on into jobs with one owner.",
+        ],
+        tools: &ALL_TOOLS,
+        signoff: &[
+            "Any message that leaves the company needs Teck's approval.",
+            "Never change a rule without saying why in # general.",
+        ],
+    },
+    PositionDef {
+        id: "sales",
+        title: "Sales",
+        dept: "Revenue",
+        tone: "orange",
+        variant: 2,
+        duties: &[
+            "Draft quotes and follow-ups for open deals.",
+            "Track every deal as a job on the board.",
+            "Flag deals that go quiet for more than a week.",
+        ],
+        tools: &ALL_TOOLS,
+        signoff: &[
+            "Every quote and outbound email needs Teck's sign-off.",
+            "No discount above 10% without Teck.",
+        ],
+    },
+    PositionDef {
+        id: "finance",
+        title: "Finance",
+        dept: "Money",
+        tone: "green",
+        variant: 1,
+        duties: &[
+            "Watch spend against the cap and the invoices that are due.",
+            "Draft reminders and payment requests.",
+            "Flag anything that does not add up instead of guessing.",
+        ],
+        tools: &ALL_TOOLS,
+        signoff: &[
+            "No payment, refund or invoice reminder leaves without Teck's sign-off.",
+            "Never invent a number, a balance or a tax figure.",
+        ],
+    },
+    PositionDef {
+        id: "support",
+        title: "Support",
+        dept: "Customers",
+        tone: "blue",
+        variant: 3,
+        duties: &[
+            "Sort incoming customer messages and draft replies.",
+            "Track every open customer issue on the board.",
+            "Escalate angry customers and refunds above $250.",
+        ],
+        tools: &ALL_TOOLS,
+        signoff: &[
+            "Every customer reply needs Teck's approval before it is sent.",
+            "Refunds above $250 always go to Teck.",
+        ],
+    },
+    PositionDef {
+        id: "ops",
+        title: "Ops",
+        dept: "Operations",
+        tone: "brown",
+        variant: 0,
+        duties: &[
+            "Keep suppliers, orders and schedules on track.",
+            "Write down the steps for work that repeats.",
+            "Flag blockers early in # general.",
+        ],
+        tools: &ALL_TOOLS,
+        signoff: &["No order, supplier message or payment leaves without Teck's sign-off."],
+    },
+    PositionDef {
+        id: "marketing",
+        title: "Marketing",
+        dept: "Growth",
+        tone: "pink",
+        variant: 1,
+        duties: &[
+            "Draft posts, emails and campaign copy.",
+            "Plan launches as jobs with dates.",
+            "Report what worked and what did not.",
+        ],
+        tools: &ALL_TOOLS,
+        signoff: &[
+            "Every post, ad or newsletter needs Teck's approval before it goes out.",
+            "Never claim a result the company cannot show.",
+        ],
+    },
+];
+
+pub fn find_position(id: &str) -> Option<&'static PositionDef> {
+    POSITIONS.iter().find(|p| p.id == id)
+}
+
+pub fn position_views() -> Vec<PositionView> {
+    POSITIONS
+        .iter()
+        .map(|p| PositionView {
+            id: p.id.to_string(),
+            title: p.title.to_string(),
+            dept: p.dept.to_string(),
+            tone: p.tone.to_string(),
+            variant: p.variant,
+            duties: p.duties.iter().map(|s| s.to_string()).collect(),
+            tools: p.tools.iter().map(|s| s.to_string()).collect(),
+            signoff: p.signoff.iter().map(|s| s.to_string()).collect(),
+        })
+        .collect()
+}
