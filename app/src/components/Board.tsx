@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import type { CompanyState, Job, JobStatus } from '../types';
 import { api } from '../lib/api';
-import { JOB_COLUMNS, formatTime, formatWhen } from '../lib/format';
+import { JOB_COLUMNS, MOVE_COLUMNS, formatShortDay, formatTime, formatWhen } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
 import { Modal } from './Modal';
 
@@ -40,6 +40,8 @@ export function Board({
   const [dragging, setDragging] = useState<number | null>(null);
   const [overColumn, setOverColumn] = useState<JobStatus | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [restoringId, setRestoringId] = useState<number | null>(null);
   const suppressClick = useRef(false);
 
   // Job detail editor
@@ -78,8 +80,9 @@ export function Board({
     }
   }, [state.hands, ownerId]);
 
-  const active = activeJobs.filter((j) => j.status === 'open' || j.status === 'doing').length;
+  const active = activeJobs.filter((j) => j.status === 'open' || j.status === 'doing' || j.status === 'waiting').length;
   const doneCount = activeJobs.filter((j) => j.status === 'done').length;
+  const archivedJobs = state.archivedJobs ?? [];
 
   const move = async (job: Job, status: JobStatus) => {
     if (job.status === status) return;
@@ -134,6 +137,20 @@ export function Board({
       notify('error', String(err));
     } finally {
       setClearing(false);
+    }
+  };
+
+  const restore = async (job: Job) => {
+    if (restoringId !== null) return;
+    setRestoringId(job.id);
+    try {
+      const next = await api.restoreJob(job.id);
+      onState(next);
+      notify('ok', `Job #${job.id} restored to the board`);
+    } catch (err) {
+      notify('error', String(err));
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -239,6 +256,10 @@ export function Board({
     setOverColumn(null);
     setDragging(null);
     const job = state.jobs.find((j) => j.id === id);
+    if (status === 'waiting') {
+      notify('info', 'Waiting is set by a hand with set_waiting, together with who it waits on.');
+      return;
+    }
     if (job) void move(job, status);
   };
 
@@ -394,6 +415,9 @@ export function Board({
                                 state={job.status === 'doing' ? 'working' : job.status === 'done' ? 'happy' : 'idle'}
                               />
                               <strong>{job.title}</strong>
+                              {job.hasUpdate ? (
+                                <i className="update-dot" title="This job has news for its hand" aria-label="New update for the hand" />
+                              ) : null}
                               {job.status === 'done' ? (
                                 <span className="check-dot" aria-hidden="true">
                                   <Icon name="check" size={11} />
@@ -401,6 +425,11 @@ export function Board({
                               ) : null}
                             </div>
                             {job.detail ? <p className="job-card__detail">{job.detail}</p> : null}
+                            {job.status === 'waiting' ? (
+                              <span className="job-card__waiting">
+                                <Icon name="clock" size={11} /> Waiting on {job.waitingOn || 'someone'}
+                              </span>
+                            ) : null}
                             <div className="job-card__foot">
                               <span className="job-card__owner">
                                 {job.ownerName}
@@ -412,11 +441,12 @@ export function Board({
                                 aria-label={`Column for job ${job.id}: ${job.title}`}
                                 onChange={(e) => void move(job, e.target.value as JobStatus)}
                               >
-                                {JOB_COLUMNS.map((c) => (
+                                {MOVE_COLUMNS.map((c) => (
                                   <option key={c.id} value={c.id}>
                                     {c.label}
                                   </option>
                                 ))}
+                                {job.status === 'waiting' ? <option value="waiting">Waiting</option> : null}
                               </select>
                             </div>
                             {job.status === 'done' ? (
@@ -458,6 +488,47 @@ export function Board({
           <p className="board-foot">
             Drag a card to another column, or use the column menu. Click a card to edit it, set a due date, comment or archive it.
           </p>
+          <div className="archive-box">
+            <button
+              type="button"
+              className="archive-box__toggle"
+              aria-expanded={showArchived}
+              onClick={() => setShowArchived((v) => !v)}
+            >
+              <Icon name="chevron" size={13} className={showArchived ? 'is-open' : ''} />
+              Archived jobs ({archivedJobs.length})
+              <span>{showArchived ? 'Hide' : 'Show archive list'}</span>
+            </button>
+            {showArchived ? (
+              archivedJobs.length === 0 ? (
+                <p className="side-empty">No archived jobs yet. Archived jobs stay here with their reason and can be restored.</p>
+              ) : (
+                <ul className="archive-list">
+                  {archivedJobs.map((job) => (
+                    <li key={job.id} className="archive-row">
+                      <div className="archive-row__text">
+                        <strong>
+                          #{job.id} {job.title}
+                        </strong>
+                        <span>
+                          {job.ownerName}
+                          {job.archiveReason ? ` · ${job.archiveReason}` : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn--light btn--small"
+                        disabled={restoringId !== null}
+                        onClick={() => void restore(job)}
+                      >
+                        <Icon name="refresh" size={12} /> {restoringId === job.id ? 'Restoring…' : 'Restore'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+          </div>
         </>
       )}
 
@@ -487,11 +558,14 @@ export function Board({
               <label className="field">
                 <span className="field__label">Status</span>
                 <select className="field__input" value={editStatus} onChange={(e) => setEditStatus(e.target.value as JobStatus)}>
-                  {JOB_COLUMNS.map((c) => (
+                  {MOVE_COLUMNS.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.label}
                     </option>
                   ))}
+                  {editStatus === 'waiting' || detailJob.status === 'waiting' ? (
+                    <option value="waiting">Waiting</option>
+                  ) : null}
                 </select>
               </label>
               <label className="field">
@@ -549,7 +623,9 @@ export function Board({
                   <li key={comment.id} className="job-comment">
                     <div className="job-comment__meta">
                       <strong>{comment.author}</strong>
-                      <span>{formatTime(comment.createdAt)}</span>
+                      <time dateTime={new Date(comment.createdAt).toISOString()} title={new Date(comment.createdAt).toLocaleString()}>
+                        {formatShortDay(comment.createdAt)} · {formatTime(comment.createdAt)} ({formatWhen(comment.createdAt)})
+                      </time>
                     </div>
                     <p>{comment.content}</p>
                   </li>

@@ -7,7 +7,10 @@ pub mod provider;
 pub mod tools;
 pub mod update;
 
-pub use chat::{is_local_endpoint, mentioned_hands, pick_responders, send_message, EventSink};
+pub use chat::{
+    is_local_endpoint, mentioned_hands, pick_responders, pick_responders_with, send_message,
+    send_message_with_recipients, EventSink, MAX_HAND_REPLIES,
+};
 pub use db::*;
 pub use models::*;
 pub use positions::{position_views, ALL_TOOLS, POSITIONS};

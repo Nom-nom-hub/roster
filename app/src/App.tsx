@@ -26,7 +26,7 @@ export default function App() {
   const [channel, setChannel] = useState('general');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [errors, setErrors] = useState<ChatError[]>([]);
-  const [activeRequest, setActiveRequest] = useState<ActiveRequest | null>(null);
+  const [activeRequests, setActiveRequests] = useState<ActiveRequest[]>([]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [modal, setModal] = useState<null | 'hire' | 'settings'>(null);
@@ -148,7 +148,7 @@ export default function App() {
         case 'stopped': {
           const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
           setDrafts((list) => list.filter((d) => d.requestId !== event.requestId));
-          setActiveRequest((prev) => (prev?.id === event.requestId ? null : prev));
+          setActiveRequests((list) => list.filter((r) => r.id !== event.requestId));
           requestChannel.current.delete(event.requestId);
           notify('info', 'Stopped. What the hand wrote so far is kept.');
           void refresh();
@@ -167,7 +167,7 @@ export default function App() {
         }
         case 'done':
           setDrafts((list) => list.filter((d) => d.requestId !== event.requestId));
-          setActiveRequest((prev) => (prev?.id === event.requestId ? null : prev));
+          setActiveRequests((list) => list.filter((r) => r.id !== event.requestId));
           requestChannel.current.delete(event.requestId);
           void refresh();
           break;
@@ -192,24 +192,26 @@ export default function App() {
   }, [drafts]);
   void handStates;
 
-  const sendMessage = (text: string) => {
-    if (!state || activeRequest || !text.trim()) return;
+  const sendMessage = (text: string, recipients?: number[]) => {
+    if (!state || !text.trim()) return;
     const requestId = makeId();
     const ch = channel;
     requestChannel.current.set(requestId, ch);
-    setActiveRequest({ id: requestId, channel: ch });
-    api.sendMessage(requestId, ch, text).catch((err) => {
+    setActiveRequests((list) => [...list, { id: requestId, channel: ch }]);
+    api.sendMessage(requestId, ch, text, recipients).catch((err) => {
       const message = String(err);
       setErrors((list) => [...list, { id: makeId(), channel: ch, message, at: Date.now() }]);
       notify('error', message);
-      setActiveRequest((prev) => (prev?.id === requestId ? null : prev));
+      setActiveRequests((list) => list.filter((r) => r.id !== requestId));
       requestChannel.current.delete(requestId);
     });
   };
 
-  const stop = () => {
-    if (!activeRequest) return;
-    api.stopChat(activeRequest.id).catch((err) => notify('error', String(err)));
+  const stop = (stopChannel: string) => {
+    const targets = activeRequests.filter((r) => r.channel === stopChannel);
+    for (const target of targets) {
+      api.stopChat(target.id).catch((err) => notify('error', String(err)));
+    }
   };
 
   const openHand = (handId: number) => {
@@ -228,7 +230,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.5'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.6'}`;
     }
   })();
 
@@ -327,6 +329,8 @@ export default function App() {
             setChannel(next);
           }}
           onHire={() => setModal('hire')}
+          onState={setState}
+          notify={notify}
         />
 
         {view === 'chat' ? (
@@ -335,9 +339,11 @@ export default function App() {
             channel={channel}
             drafts={drafts}
             errors={errors}
-            activeRequest={activeRequest}
+            activeRequests={activeRequests}
             onSend={sendMessage}
             onStop={stop}
+            onState={setState}
+            notify={notify}
             onOpenBoard={(jobId) => {
               setFocusJobId(jobId ?? null);
               setView('board');

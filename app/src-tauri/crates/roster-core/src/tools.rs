@@ -3,15 +3,15 @@ use serde_json::{json, Value};
 
 use crate::db::{
     add_comment_conn, add_incident_conn, add_job_conn, add_rule_conn, amend_incident_conn,
-    archive_job_conn, assign_job_conn, clear_done_conn, get_approval, get_job,
-    hand_allows_tool, list_approvals, list_hands, list_incidents, list_jobs, list_messages,
-    list_rules, load_settings, move_job_with_detail_conn, request_approval_conn,
-    retract_approval_conn, search_jobs_conn, update_job_conn,
+    archive_job_conn, assign_job_conn, clear_done_conn, get_approval, get_channel, get_job,
+    hand_allows_tool, insert_message, list_approvals, list_hands, list_incidents, list_jobs, list_messages,
+    list_rules, load_settings, move_job_with_detail_conn, request_approval_conn, request_channel_conn,
+    retract_approval_conn, search_jobs_conn, set_waiting_conn, start_direct_chat_conn, update_job_conn,
 };
 use crate::models::{CustomRoleInput, Hand, JobPatch, ToolAction};
 
 /// One plain line for each live tool, used by the prompt and the tool specs.
-pub const TOOL_LINES: [(&str, &str); 24] = [
+pub const TOOL_LINES: [(&str, &str); 27] = [
     ("add_job", "add a new job to the board; you own it unless you name another hand with owner"),
     ("move_job", "move a job (open -> doing -> done) and write the real deliverable in its detail"),
     ("assign_job", "give a job to the hand whose role owns that work"),
@@ -36,6 +36,9 @@ pub const TOOL_LINES: [(&str, &str); 24] = [
     ("ask_candidate", "ask a candidate one short interview question"),
     ("propose_hire", "propose an interviewed candidate for a hire card"),
     ("endorse_hire", "Chief of Staff only: endorse or decline a hire proposal"),
+    ("set_waiting", "move a job to the real waiting state and say who it waits on"),
+    ("create_channel", "ask the owner to create a new channel; nothing exists until the owner approves"),
+    ("start_direct_chat", "open a direct chat record with another hand; the owner can read every direct chat"),
 ];
 
 pub fn tool_line(name: &str) -> Option<&'static str> {
@@ -91,13 +94,40 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
             ),
             "move_job" => tool_spec(
                 name,
-                "Move a job (open -> doing -> done) and write the real deliverable into the job's detail. No approval is needed for board work.",
+                "Move a job (backlog -> open -> doing -> done) and write the real deliverable into the job's detail. No approval is needed for board work. Moving a job clears any waiting state.",
                 json!({
                     "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
                     "status": { "type": "string", "enum": ["backlog", "open", "doing", "done"], "description": "The column to move the job to." },
                     "detail": { "type": "string", "description": "Optional: the real deliverable (the text, plan, draft or checklist)." }
                 }),
                 &["job", "status"],
+            ),
+            "set_waiting" => tool_spec(
+                name,
+                "Move a job to the real waiting state and say who it waits on: a hand, a client or anything else. The board shows Waiting on <name>. It clears when the job moves again.",
+                json!({
+                    "job": { "type": "string", "description": "The job id or title." },
+                    "waiting_on": { "type": "string", "description": "Who or what the job waits on, for example a hand name or a client." }
+                }),
+                &["job", "waiting_on"],
+            ),
+            "create_channel" => tool_spec(
+                name,
+                "Ask the owner to create a new channel. Nothing is created until the owner approves the card; only the owner can create channels. Give a short lowercase name and one line on what the channel is for.",
+                json!({
+                    "name": { "type": "string", "description": "Channel name, 40 characters or fewer." },
+                    "purpose": { "type": "string", "description": "One short line on what the channel is for." }
+                }),
+                &["name"],
+            ),
+            "start_direct_chat" => tool_spec(
+                name,
+                "Open a direct chat record with another hand when a handoff needs a private word. The owner can read every direct chat between hands, so never put secrets, passwords or credentials in it.",
+                json!({
+                    "hand": { "type": "string", "description": "The other hand's name, role or id." },
+                    "message": { "type": "string", "description": "Optional first message for the other hand. The owner can read it." }
+                }),
+                &["hand"],
             ),
             "edit_job" => tool_spec(
                 name,
@@ -204,9 +234,9 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
             "read_rules" => tool_spec(name, "Read the company handbook and whether proposed rules were accepted.", json!({}), &[]),
             "list_channel" => tool_spec(
                 name,
-                "Read recent chat history for a channel, for example general or hand-3.",
+                "Read recent chat history for a channel, for example general, hand-3 or dm-1-2.",
                 json!({
-                    "channel": { "type": "string", "description": "Channel name, for example general or hand-3." },
+                    "channel": { "type": "string", "description": "Channel id, for example general, hand-3 or dm-1-2." },
                     "limit": { "type": "integer", "description": "How many recent messages, up to 40." }
                 }),
                 &["channel"],
@@ -476,6 +506,37 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 job.id, job.title, job.status, job.owner_name, due
             ))
         }
+        "set_waiting" => {
+            let reference = job_ref(args).ok_or_else(|| "set_waiting needs a job id or title.".to_string())?;
+            let raw = arg_str(args, "waiting_on").ok_or_else(|| "set_waiting needs who the job waits on.".to_string())?;
+            let waiting_on = resolve_hand(conn, raw).map(|h| h.name).unwrap_or_else(|_| raw.to_string());
+            let job_id = resolve_job(conn, &reference)?;
+            let job = set_waiting_conn(conn, job_id, &waiting_on)?;
+            Ok(format!("Job #{} \"{}\" is now waiting on {}.", job.id, job.title, job.waiting_on))
+        }
+        "create_channel" => {
+            let name = arg_str(args, "name").ok_or_else(|| "create_channel needs a name.".to_string())?;
+            let purpose = arg_str(args, "purpose").unwrap_or("");
+            let approval = request_channel_conn(conn, hand.id, &hand.name, name, purpose)?;
+            Ok(format!(
+                "Channel approval #{} is waiting on the owner's card. No channel exists until the owner approves it; the owner can Discard it or Edit it. Check list_approvals to see the decision.",
+                approval.id
+            ))
+        }
+        "start_direct_chat" => {
+            let hand_ref = arg_str(args, "hand").ok_or_else(|| "start_direct_chat needs the other hand's name.".to_string())?;
+            let other = resolve_hand(conn, hand_ref)?;
+            let channel = start_direct_chat_conn(conn, hand, &other)?;
+            let message = arg_str(args, "message").unwrap_or("");
+            if !message.is_empty() {
+                insert_message(conn, &channel.id, "hand", &hand.name, Some(hand.id), message)?;
+            }
+            let wrote = if message.is_empty() { "Say the first word with list_channel or by asking for the chat again with a message." } else { "The first message is saved in the chat record." };
+            Ok(format!(
+                "Direct chat #{} between {} and {} is open as a real chat record. The owner can read every direct chat, so never put secrets in it. {wrote}",
+                channel.id, hand.name, other.name
+            ))
+        }
         "remove_job" => {
             let reference = job_ref(args).ok_or_else(|| "remove_job needs a job id or title.".to_string())?;
             let reason = arg_str(args, "reason").ok_or_else(|| "remove_job needs a short reason.".to_string())?;
@@ -547,7 +608,8 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                     };
                     let due = if j.due_date.is_empty() { String::new() } else { format!(" due {}", j.due_date) };
                     let comments = if j.comments.is_empty() { String::new() } else { format!(" ({} comments)", j.comments.len()) };
-                    format!("#{} [{}] {} (owner: {}{}){}{}", j.id, j.status, j.title, j.owner_name, due, comments, detail)
+                    let waiting = if j.status == "waiting" && !j.waiting_on.is_empty() { format!(" waiting on {}", j.waiting_on) } else { String::new() };
+                    format!("#{} [{}]{} {} (owner: {}{}){}{}", j.id, j.status, waiting, j.title, j.owner_name, due, comments, detail)
                 })
                 .collect();
             Ok(lines.join("\n"))
@@ -566,7 +628,8 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 .iter()
                 .map(|j| {
                     let due = if j.due_date.is_empty() { String::new() } else { format!(" due {}", j.due_date) };
-                    format!("#{} [{}] {} (owner: {}){}", j.id, j.status, j.title, j.owner_name, due)
+                    let waiting = if j.status == "waiting" && !j.waiting_on.is_empty() { format!(" waiting on {}", j.waiting_on) } else { String::new() };
+                    format!("#{} [{}]{} {} (owner: {}){}", j.id, j.status, waiting, j.title, j.owner_name, due)
                 })
                 .collect();
             Ok(lines.join("\n"))
@@ -693,17 +756,9 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
         "list_channel" => {
             let channel = arg_str(args, "channel").unwrap_or("general").to_string();
             let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(20).clamp(1, 40) as usize;
-            if channel.starts_with("hand-") {
-                let target = channel.trim_start_matches("hand-").parse::<i64>().ok();
-                let exists = match target {
-                    Some(id) => crate::db::get_hand(conn, id)?.is_some(),
-                    None => false,
-                };
-                if !exists {
-                    return Err(format!("There is no channel #{channel}. Use general or hand-<id> for a real hand."));
-                }
-            } else if channel != "general" {
-                return Err(format!("Unknown channel \"{channel}\". Use general or hand-<id>."));
+            if get_channel(conn, &channel)?.is_none() {
+                let known: Vec<String> = crate::db::list_channels(conn)?.iter().map(|c| c.id.clone()).collect();
+                return Err(format!("There is no channel #{channel}. Real channels: {}.", known.join(", ")));
             }
             let all = list_messages(conn)?;
             let mut msgs: Vec<_> = all.into_iter().filter(|m| m.channel == channel).collect();
@@ -786,6 +841,13 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
         "remove_job" => format!("Archived job {}", arg_str(args, "job").unwrap_or("?")),
         "clear_done" => "Cleared finished jobs".to_string(),
         "add_comment" => format!("Commented on job {}", arg_str(args, "job").unwrap_or("?")),
+        "set_waiting" => format!(
+            "Waiting on {} for job {}",
+            arg_str(args, "waiting_on").unwrap_or("?"),
+            arg_str(args, "job").unwrap_or("?")
+        ),
+        "create_channel" => format!("Asked to create #{}", arg_str(args, "name").unwrap_or("channel")),
+        "start_direct_chat" => format!("Opened a direct chat with {}", arg_str(args, "hand").unwrap_or("a hand")),
         "search_board" => "Searched the job board".to_string(),
         "list_hands" => "Read the team".to_string(),
         "get_settings" => "Read the spend cap".to_string(),
@@ -917,6 +979,32 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 label: id.map(|i| format!("sent approval #{i}")).unwrap_or_else(|| "sent an approval".to_string()),
             }
         }
+        "create_channel" => {
+            let id = first_number_after(result, "approval #")
+                .or_else(|| first_number_after(result, "Approval #"));
+            ToolAction {
+                kind: if id.is_some() { "approval".to_string() } else { "note".to_string() },
+                id,
+                label: id.map(|i| format!("asked for channel card #{i}")).unwrap_or_else(|| "asked to create a channel".to_string()),
+            }
+        }
+        "set_waiting" => {
+            let id = first_number_after(result, "Job #");
+            let who = result.split_once("waiting on ").map(|(_, rest)| rest.trim_end_matches('.').to_string()).unwrap_or_else(|| "someone".to_string());
+            ToolAction {
+                kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
+                id,
+                label: match id {
+                    Some(i) => format!("job #{i} waiting on {who}"),
+                    None => format!("waiting on {who}"),
+                },
+            }
+        }
+        "start_direct_chat" => ToolAction {
+            kind: "note".to_string(),
+            id: None,
+            label: format!("opened a direct chat with {}", arg_str(args, "hand").unwrap_or("a hand")),
+        },
         "propose_hire" => {
             let id = first_number_after(result, "Approval #");
             if let Some(i) = id {

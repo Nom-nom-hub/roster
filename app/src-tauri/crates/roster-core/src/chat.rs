@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::{
-    hand_allows_tool, insert_message, insert_message_with_tools, latest_user_message_id, list_hands,
-    list_jobs, list_messages, list_rules, load_settings, open_db, record_usage_conn,
+    consume_notifications_conn, get_channel, hand_allows_tool, insert_message, insert_message_with_tools,
+    latest_message_id_conn, latest_user_message_id, list_hands, list_jobs, list_messages, list_rules, load_settings, mark_owner_messages_handled_through_conn,
+    message_handled_conn, open_db, record_usage_conn, take_unhandled_owner_messages_conn,
 };
 use crate::models::{ChatEvent, Company, Hand, Job, Message, Settings, ToolAction};
 use crate::provider::{ChatProvider, ChatRequest, OpenAiCompat, ProviderEvent, ToolCall, WireMessage};
@@ -237,21 +238,55 @@ fn ordered_team(hands: &[Hand]) -> Vec<Hand> {
 /// the order named; a group address makes every hand answer in turn; without
 /// a mention the Chief of Staff answers, or else the first hand hired.
 pub fn pick_responders(hands: &[Hand], channel: &str, text: &str) -> Vec<Hand> {
+    pick_responders_with(hands, channel, text, None)
+}
+
+/// Decide who answers, with optional explicit recipients picked in the composer.
+/// Explicit picks come first in the order given, then @mentions add hands,
+/// then @everyone or a group address adds the whole team. One message starts
+/// at most four hands; direct chats with one hand still go to that hand.
+pub fn pick_responders_with(hands: &[Hand], channel: &str, text: &str, recipients: Option<&[i64]>) -> Vec<Hand> {
     if let Some(rest) = channel.strip_prefix("hand-") {
         if let Ok(id) = rest.parse::<i64>() {
             return hands.iter().filter(|h| h.id == id).cloned().collect();
         }
         return Vec::new();
     }
-    if channel != "general" || hands.is_empty() {
+    // A direct chat between two hands is a record the owner can read; the
+    // owner does not start a hand turn in it.
+    if channel.starts_with("dm-") {
         return Vec::new();
     }
-    let mentioned = mentioned_hands(hands, text);
-    if !mentioned.is_empty() {
-        return mentioned;
+    if hands.is_empty() {
+        return Vec::new();
     }
-    if addresses_group(text) {
-        return ordered_team(hands);
+    let mut picked: Vec<Hand> = Vec::new();
+    if let Some(ids) = recipients {
+        for id in ids {
+            if picked.len() >= MAX_HAND_REPLIES {
+                break;
+            }
+            if let Some(hand) = hands.iter().find(|h| h.id == *id) {
+                if !picked.iter().any(|p| p.id == hand.id) {
+                    picked.push(hand.clone());
+                }
+            }
+        }
+    }
+    for hand in mentioned_hands(hands, text) {
+        if picked.len() >= MAX_HAND_REPLIES {
+            break;
+        }
+        if !picked.iter().any(|p| p.id == hand.id) {
+            picked.push(hand);
+        }
+    }
+    if picked.is_empty() && addresses_group(text) {
+        picked = ordered_team(hands);
+    }
+    if !picked.is_empty() {
+        picked.truncate(MAX_HAND_REPLIES);
+        return picked;
     }
     if let Some(chief) = hands.iter().find(|h| h.position == "chief-of-staff") {
         return vec![chief.clone()];
@@ -284,7 +319,21 @@ fn neutral(text: &str) -> String {
 }
 
 /// Build the hand prompt from live state: live tools, live team, live open jobs.
+/// A real turn consumes unread notifications first and passes them to
+/// system_prompt_with_since so each line is delivered once under
+/// "Since your last turn".
 pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], board_mode: bool) -> String {
+    system_prompt_with_since(folder, hand, channel, hands, board_mode, &[])
+}
+
+pub fn system_prompt_with_since(
+    folder: &Path,
+    hand: &Hand,
+    channel: &str,
+    hands: &[Hand],
+    board_mode: bool,
+    since: &[String],
+) -> String {
     let (company, rules, jobs, incidents) = with_db(folder, |conn| {
         let company = crate::db::load_state_conn(conn, folder).map(|s| s.company)?;
         let rules = list_rules(conn)?;
@@ -331,6 +380,14 @@ pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], 
     }
     out.push_str(&format!("Today is {}.\n\n", now_date()));
 
+    if !since.is_empty() {
+        out.push_str("Since your last turn:\n");
+        for line in since {
+            out.push_str(&format!("- {}\n", neutral(line)));
+        }
+        out.push_str("\n");
+    }
+
     // Tools: generated from the live list for the role, one line each.
     out.push_str("Tools:\n");
     for name in &live_tools {
@@ -355,12 +412,16 @@ pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], 
         let mine = if other.id == hand.id { " (you)" } else { "" };
         out.push_str(&format!("- {} — {} ({}){}\n", other.name, other.title, other.dept, mine));
     }
-    if channel == "general" {
+    if channel == "general" || get_channel_name(folder, channel).is_some() {
+        let room = get_channel_name(folder, channel).unwrap_or_else(|| "general".to_string());
         let names: Vec<String> = hands.iter().map(|h| format!("@{} ({})", h.name, h.title)).collect();
         out.push_str(&format!(
-            "You are in # general. Name a teammate with @Name when you want them to answer or own something; answer when you are named. Teammates: {}. Only write your own messages.\n",
+            "You are in # {room}. Name a teammate with @Name when you want them to answer or own something; answer when you are named. Teammates: {}. Only write your own messages.\n",
             names.join(", ")
         ));
+    }
+    if channel.starts_with("dm-") {
+        out.push_str("This is a direct chat between two hands. The owner can read every line, so never put secrets, passwords or credentials here.\n");
     }
     out.push_str("\n");
 
@@ -462,6 +523,15 @@ pub fn system_prompt(folder: &Path, hand: &Hand, channel: &str, hands: &[Hand], 
         }
     }
     out
+}
+
+fn get_channel_name(folder: &Path, channel: &str) -> Option<String> {
+    if channel == "hand-" || channel.is_empty() {
+        return None;
+    }
+    with_db(folder, |conn| Ok(get_channel(conn, channel)?.map(|c| c.name)))
+        .ok()
+        .flatten()
 }
 
 /// Strip tool-call JSON and code fences from a hand reply. A hand's reply is
@@ -678,11 +748,14 @@ async fn run_hand_turn(
     let mut made_tool_call = false;
     let mut tool_actions: Vec<ToolAction> = Vec::new();
     let mut failed_tools: HashMap<String, usize> = HashMap::new();
+    let since: Vec<String> = with_db(folder, |conn| consume_notifications_conn(conn, hand.id)).unwrap_or_default();
+    let cutoff = with_db(folder, |conn| latest_message_id_conn(conn, channel)).unwrap_or(0);
     let mut messages = match history_messages(folder, channel, hand) {
         Ok(history) => {
+            let _ = with_db(folder, |conn| mark_owner_messages_handled_through_conn(conn, channel, cutoff));
             let mut list = vec![WireMessage {
                 role: "system".to_string(),
-                content: Some(system_prompt(folder, hand, channel, hands, board_mode)),
+                content: Some(system_prompt_with_since(folder, hand, channel, hands, board_mode, &since)),
                 tool_calls: None,
                 tool_call_id: None,
             }];
@@ -722,6 +795,12 @@ async fn run_hand_turn(
     for round in 0..MAX_TOOL_ROUNDS {
         if cancel.is_cancelled() {
             break;
+        }
+        // Steering: a message the owner sent while this hand was thinking is
+        // read before the next model step and answered in this same turn.
+        let pending = with_db(folder, |conn| take_unhandled_owner_messages_conn(conn, channel)).unwrap_or_default();
+        for m in pending {
+            messages.push(WireMessage::user(format!("The owner: {}", m.content)));
         }
         let request = ChatRequest {
             model: model.clone(),
@@ -822,6 +901,17 @@ async fn run_hand_turn(
                 };
                 messages.push(WireMessage::user(format!("System: {nudge}")));
                 continue;
+            }
+            // A message that arrived during this last step still gets an
+            // answer in this turn: add it and run one more model step.
+            if round + 1 < MAX_TOOL_ROUNDS {
+                let pending = with_db(folder, |conn| take_unhandled_owner_messages_conn(conn, channel)).unwrap_or_default();
+                if !pending.is_empty() {
+                    for m in pending {
+                        messages.push(WireMessage::user(format!("The owner: {}", m.content)));
+                    }
+                    continue;
+                }
             }
             break;
         }
@@ -1003,6 +1093,17 @@ async fn run_hand_turn(
     }
 }
 
+fn channel_lock(folder: &Path, channel: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = format!("{}::{}", folder.to_string_lossy(), channel);
+    let mut guard = map.lock().unwrap();
+    guard
+        .entry(key)
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
 /// Send a message from the owner into a channel and stream the answer from the
 /// right hand (or hands). Every event goes to `sink`; the model is never faked.
 pub async fn send_message(
@@ -1012,6 +1113,19 @@ pub async fn send_message(
     request_id: String,
     sink: EventSink,
     cancel: CancellationToken,
+) {
+    send_message_with_recipients(folder, channel, text, request_id, sink, cancel, None).await;
+}
+
+/// Same as send_message, with the explicit hands picked in the composer.
+pub async fn send_message_with_recipients(
+    folder: PathBuf,
+    channel: String,
+    text: String,
+    request_id: String,
+    sink: EventSink,
+    cancel: CancellationToken,
+    recipients: Option<Vec<i64>>,
 ) {
     let text = text.trim().to_string();
     if text.is_empty() {
@@ -1055,9 +1169,13 @@ pub async fn send_message(
         }
     };
 
-    let responders = pick_responders(&hands, &channel, &text);
+    let responders = pick_responders_with(&hands, &channel, &text, recipients.as_deref());
     if responders.is_empty() {
-        let message = if hands.is_empty() {
+        let message = if channel.starts_with("dm-") {
+            "This direct chat is between two hands. The owner can read it but not post in it.".to_string()
+        } else if channel.starts_with("hand-") {
+            "That direct chat has no hand behind it anymore.".to_string()
+        } else if hands.is_empty() {
             "No hands yet. Hire your first hand, then ask again.".to_string()
         } else {
             "That channel has no hand behind it anymore.".to_string()
@@ -1066,6 +1184,16 @@ pub async fn send_message(
             request_id: request_id.clone(),
             message,
         });
+        sink(ChatEvent::Done { request_id });
+        return;
+    }
+
+    // One turn at a time per channel. A message sent while a hand is talking
+    // is saved at once and read by that running turn; this request then waits
+    // here and skips a second answer if the running turn already handled it.
+    let lock = channel_lock(&folder, &channel);
+    let _turn_guard = lock.lock().await;
+    if with_db(&folder, |conn| message_handled_conn(conn, teck_message_id)).unwrap_or(true) {
         sink(ChatEvent::Done { request_id });
         return;
     }

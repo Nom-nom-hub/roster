@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    Approval, Company, CompanyState, CustomRoleInput, Hand, Incident, Job, JobComment, JobPatch,
-    LogEntry, Message, Rule, Settings, SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES, TONES,
+    Approval, Channel, ChannelDraft, Company, CompanyState, CustomRoleInput, Hand, Incident, Job, JobComment, JobPatch,
+    LogEntry, Message, Notification, Rule, Settings, SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES, TONES,
 };
 use crate::positions::{find_position, ALL_TOOLS};
 
@@ -122,12 +122,79 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         ("due_date", "ALTER TABLE jobs ADD COLUMN due_date TEXT NOT NULL DEFAULT ''"),
         ("archived", "ALTER TABLE jobs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),
         ("archive_reason", "ALTER TABLE jobs ADD COLUMN archive_reason TEXT NOT NULL DEFAULT ''"),
+        ("waiting_on", "ALTER TABLE jobs ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''"),
     ] {
         if !job_columns.iter().any(|c| c == name) {
             conn.execute(ddl, [])
                 .map_err(|e| format!("Could not add the job column {name}: {e}"))?;
         }
     }
+    // Old board tables have a CHECK without the waiting state. Rebuild the
+    // table in place so a waiting job can be stored for real.
+    let jobs_sql: String = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'", [], |row| row.get(0))
+        .unwrap_or_default();
+    if !jobs_sql.contains("'waiting'") {
+        conn.execute_batch(
+            r#"
+            PRAGMA foreign_keys = OFF;
+            BEGIN;
+            CREATE TABLE jobs_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL CHECK (status IN ('backlog', 'open', 'doing', 'waiting', 'done')),
+                owner_id INTEGER NOT NULL REFERENCES hands(id),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                due_date TEXT NOT NULL DEFAULT '',
+                archived INTEGER NOT NULL DEFAULT 0,
+                archive_reason TEXT NOT NULL DEFAULT '',
+                waiting_on TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO jobs_new(id, title, detail, status, owner_id, created_at, updated_at, due_date, archived, archive_reason, waiting_on)
+                SELECT id, title, detail, status, owner_id, created_at, updated_at, due_date, archived, archive_reason, waiting_on FROM jobs;
+            DROP TABLE jobs;
+            ALTER TABLE jobs_new RENAME TO jobs;
+            COMMIT;
+            PRAGMA foreign_keys = ON;
+            "#,
+        )
+        .map_err(|e| format!("Could not add the waiting state to the job board: {e}"))?;
+    }
+    if !message_columns.iter().any(|c| c == "handled") {
+        conn.execute("ALTER TABLE messages ADD COLUMN handled INTEGER NOT NULL DEFAULT 0", [])
+            .map_err(|e| format!("Could not add the message handled column: {e}"))?;
+    }
+    let approval_columns = table_columns(conn, "approvals")?;
+    if !approval_columns.iter().any(|c| c == "channel_json") {
+        conn.execute("ALTER TABLE approvals ADD COLUMN channel_json TEXT NOT NULL DEFAULT ''", [])
+            .map_err(|e| format!("Could not add the channel approval column: {e}"))?;
+    }
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS channels (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'channel',
+            hand_ids TEXT NOT NULL DEFAULT '[]',
+            position INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hand_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            line TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            read INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_notifications_hand ON notifications(hand_id, read, id);
+        "#,
+    )
+    .map_err(|e| format!("Could not prepare the channel tables: {e}"))?;
+    ensure_default_channels_conn(conn)?;
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS job_comments (
@@ -243,20 +310,22 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             hand_id INTEGER,
             content TEXT NOT NULL,
             created_at INTEGER NOT NULL,
-            tools_json TEXT NOT NULL DEFAULT ''
+            tools_json TEXT NOT NULL DEFAULT '',
+            handled INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel, id);
         CREATE TABLE IF NOT EXISTS jobs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
             detail TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL CHECK (status IN ('backlog', 'open', 'doing', 'done')),
+            status TEXT NOT NULL CHECK (status IN ('backlog', 'open', 'doing', 'waiting', 'done')),
             owner_id INTEGER NOT NULL REFERENCES hands(id),
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
             due_date TEXT NOT NULL DEFAULT '',
             archived INTEGER NOT NULL DEFAULT 0,
-            archive_reason TEXT NOT NULL DEFAULT ''
+            archive_reason TEXT NOT NULL DEFAULT '',
+            waiting_on TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS job_comments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -279,8 +348,27 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             created_at INTEGER NOT NULL,
             decided_at INTEGER,
             decided_by TEXT,
-            hire_json TEXT NOT NULL DEFAULT ''
+            hire_json TEXT NOT NULL DEFAULT '',
+            channel_json TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS channels (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'channel',
+            hand_ids TEXT NOT NULL DEFAULT '[]',
+            position INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hand_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            line TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            read INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_notifications_hand ON notifications(hand_id, read, id);
         CREATE TABLE IF NOT EXISTS candidates (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             position TEXT NOT NULL,
@@ -408,6 +496,7 @@ pub fn create_company_with_owner(
         )
         .map_err(|e| format!("Could not save the starter rules: {e}"))?;
     }
+    ensure_default_channels_conn(&conn)?;
     load_state_conn(&conn, folder)
 }
 
@@ -570,12 +659,24 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         due_date: row.get(11)?,
         archived: row.get::<_, i64>(12)? != 0,
         archive_reason: row.get(13)?,
+        waiting_on: row.get(14)?,
+        has_update: false,
         comments: Vec::new(),
     })
 }
 
-const JOB_SELECT: &str = "SELECT j.id, j.title, j.detail, j.status, j.owner_id, h.name, h.title, h.tone, h.variant, j.created_at, j.updated_at, j.due_date, j.archived, j.archive_reason
+const JOB_SELECT: &str = "SELECT j.id, j.title, j.detail, j.status, j.owner_id, h.name, h.title, h.tone, h.variant, j.created_at, j.updated_at, j.due_date, j.archived, j.archive_reason, j.waiting_on
      FROM jobs j JOIN hands h ON h.id = j.owner_id";
+
+fn target_has_unread(conn: &Connection, kind: &str, target_id: i64) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notifications WHERE kind = ?1 AND target_id = ?2 AND read = 0)",
+        params![kind, target_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|v| v != 0)
+    .unwrap_or(false)
+}
 
 fn comments_for_job(conn: &Connection, job_id: i64) -> Result<Vec<JobComment>, String> {
     let mut stmt = conn
@@ -609,6 +710,25 @@ pub fn list_jobs(conn: &Connection) -> Result<Vec<Job>, String> {
         .map_err(|e| format!("Could not read the job board: {e}"))?;
     for job in &mut jobs {
         job.comments = comments_for_job(conn, job.id)?;
+        job.has_update = target_has_unread(conn, "job", job.id);
+    }
+    Ok(jobs)
+}
+
+/// Every archived job, newest first, for the small archive list in the UI.
+pub fn list_archived_jobs(conn: &Connection) -> Result<Vec<Job>, String> {
+    let mut stmt = conn
+        .prepare(&format!("{JOB_SELECT} WHERE j.archived = 1 ORDER BY j.updated_at DESC, j.id DESC"))
+        .map_err(|e| format!("Could not read the archive: {e}"))?;
+    let rows = stmt
+        .query_map([], job_from_row)
+        .map_err(|e| format!("Could not read the archive: {e}"))?;
+    let mut jobs = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the archive: {e}"))?;
+    for job in &mut jobs {
+        job.comments = comments_for_job(conn, job.id)?;
+        job.has_update = target_has_unread(conn, "job", job.id);
     }
     Ok(jobs)
 }
@@ -621,6 +741,7 @@ pub fn get_job(conn: &Connection, id: i64) -> Result<Option<Job>, String> {
     match job {
         Some(mut job) => {
             job.comments = comments_for_job(conn, id)?;
+            job.has_update = target_has_unread(conn, "job", job.id);
             Ok(Some(job))
         }
         None => Ok(None),
@@ -633,6 +754,12 @@ fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
         None
     } else {
         serde_json::from_str(&hire_raw).ok()
+    };
+    let channel_raw: String = row.get(12)?;
+    let channel: Option<ChannelDraft> = if channel_raw.trim().is_empty() {
+        None
+    } else {
+        serde_json::from_str(&channel_raw).ok()
     };
     Ok(Approval {
         id: row.get(0)?,
@@ -647,11 +774,13 @@ fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
         decided_at: row.get(9)?,
         decided_by: row.get(10)?,
         hire,
+        channel,
+        has_update: false,
     })
 }
 
 const APPROVAL_COLS: &str =
-    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by, hire_json";
+    "id, hand_id, hand_name, kind, title, recipient, content, status, created_at, decided_at, decided_by, hire_json, channel_json";
 
 pub fn list_approvals(conn: &Connection) -> Result<Vec<Approval>, String> {
     let mut stmt = conn
@@ -660,18 +789,28 @@ pub fn list_approvals(conn: &Connection) -> Result<Vec<Approval>, String> {
     let rows = stmt
         .query_map([], approval_from_row)
         .map_err(|e| format!("Could not read the approvals: {e}"))?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| format!("Could not read the approvals: {e}"))
+    let mut list = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the approvals: {e}"))?;
+    for approval in &mut list {
+        approval.has_update = target_has_unread(conn, "approval", approval.id);
+    }
+    Ok(list)
 }
 
 pub fn get_approval(conn: &Connection, id: i64) -> Result<Option<Approval>, String> {
-    conn.query_row(
-        &format!("SELECT {APPROVAL_COLS} FROM approvals WHERE id = ?1"),
-        params![id],
-        approval_from_row,
-    )
-    .optional()
-    .map_err(|e| format!("Could not read the approval: {e}"))
+    let mut approval: Option<Approval> = conn
+        .query_row(
+            &format!("SELECT {APPROVAL_COLS} FROM approvals WHERE id = ?1"),
+            params![id],
+            approval_from_row,
+        )
+        .optional()
+        .map_err(|e| format!("Could not read the approval: {e}"))?;
+    if let Some(a) = &mut approval {
+        a.has_update = target_has_unread(conn, "approval", a.id);
+    }
+    Ok(approval)
 }
 
 pub fn list_log(conn: &Connection) -> Result<Vec<LogEntry>, String> {
@@ -774,6 +913,9 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
         rules: list_rules(conn)?,
         incidents: list_incidents(conn)?,
         settings: load_settings(conn)?,
+        channels: list_channels(conn)?,
+        archived_jobs: list_archived_jobs(conn)?,
+        notifications: list_notifications(conn)?,
     })
 }
 
@@ -781,6 +923,326 @@ pub fn load_state_conn(conn: &Connection, folder: &Path) -> Result<CompanyState,
 pub fn load_state(folder: &Path) -> Result<CompanyState, String> {
     let conn = open_db(folder)?;
     load_state_conn(&conn, folder)
+}
+
+/* --------------------------------------------------------------- channels */
+
+fn channel_from_row(row: &Row<'_>) -> rusqlite::Result<Channel> {
+    let hand_ids_raw: String = row.get(3)?;
+    Ok(Channel {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: row.get(2)?,
+        hand_ids: serde_json::from_str(&hand_ids_raw).unwrap_or_default(),
+        position: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+pub fn list_channels(conn: &Connection) -> Result<Vec<Channel>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, kind, hand_ids, position, created_at FROM channels ORDER BY position, created_at, id")
+        .map_err(|e| format!("Could not read the channels: {e}"))?;
+    let rows = stmt
+        .query_map([], channel_from_row)
+        .map_err(|e| format!("Could not read the channels: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the channels: {e}"))
+}
+
+pub fn get_channel(conn: &Connection, id: &str) -> Result<Option<Channel>, String> {
+    conn.query_row(
+        "SELECT id, name, kind, hand_ids, position, created_at FROM channels WHERE id = ?1",
+        params![id],
+        channel_from_row,
+    )
+    .optional()
+    .map_err(|e| format!("Could not read the channel: {e}"))
+}
+
+/// Make sure # general and one direct chat per hand exist. Safe to call often.
+pub fn ensure_default_channels_conn(conn: &Connection) -> Result<(), String> {
+    let now = now_ms();
+    let has_general: bool = conn
+        .query_row("SELECT EXISTS(SELECT 1 FROM channels WHERE id = 'general')", [], |row| row.get::<_, i64>(0))
+        .map(|v| v != 0)
+        .unwrap_or(false);
+    if !has_general {
+        conn.execute(
+            "INSERT INTO channels(id, name, kind, hand_ids, position, created_at) VALUES ('general', 'general', 'channel', '[]', 0, ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("Could not create # general: {e}"))?;
+    }
+    let hands = list_hands(conn)?;
+    let max_pos: i64 = conn
+        .query_row("SELECT COALESCE(MAX(position), 0) FROM channels", [], |row| row.get(0))
+        .unwrap_or(0);
+    let mut next_pos = max_pos + 1;
+    for hand in hands {
+        let id = format!("hand-{}", hand.id);
+        let exists: bool = conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM channels WHERE id = ?1)", params![id], |row| row.get::<_, i64>(0))
+            .map(|v| v != 0)
+            .unwrap_or(false);
+        if !exists {
+            let ids = serde_json::to_string(&vec![hand.id]).unwrap_or_else(|_| "[]".to_string());
+            conn.execute(
+                "INSERT INTO channels(id, name, kind, hand_ids, position, created_at) VALUES (?1, ?2, 'direct', ?3, ?4, ?5)",
+                params![id, hand.name, ids, next_pos, now],
+            )
+            .map_err(|e| format!("Could not create the direct chat for {}: {e}", hand.name))?;
+            next_pos += 1;
+        } else {
+            conn.execute("UPDATE channels SET name = ?1 WHERE id = ?2 AND kind = 'direct'", params![hand.name, id])
+                .map_err(|e| format!("Could not update the direct chat name: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn channel_slug(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() { "channel".to_string() } else { slug }
+}
+
+/// Add an owner channel. The id is stable and the name is unique.
+pub fn add_channel_conn(conn: &Connection, name: &str, kind: &str) -> Result<Channel, String> {
+    let clean = name.trim().trim_start_matches('#').trim();
+    if clean.is_empty() {
+        return Err("Give the channel a name.".to_string());
+    }
+    if clean.chars().count() > 40 {
+        return Err("Keep the channel name to 40 characters or fewer.".to_string());
+    }
+    let channels = list_channels(conn)?;
+    if channels.iter().any(|c| c.name.eq_ignore_ascii_case(clean)) {
+        return Err(format!("A channel named \"{clean}\" already exists."));
+    }
+    let base = format!("ch-{}", channel_slug(clean));
+    let mut id = base.clone();
+    let mut n = 2;
+    while channels.iter().any(|c| c.id == id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    let position = channels.iter().map(|c| c.position).max().unwrap_or(0) + 1;
+    conn.execute(
+        "INSERT INTO channels(id, name, kind, hand_ids, position, created_at) VALUES (?1, ?2, ?3, '[]', ?4, ?5)",
+        params![id, clean, kind, position, now_ms()],
+    )
+    .map_err(|e| format!("Could not add the channel: {e}"))?;
+    get_channel(conn, &id)?.ok_or_else(|| "The new channel could not be read back.".to_string())
+}
+
+pub fn rename_channel_conn(conn: &Connection, id: &str, name: &str) -> Result<Channel, String> {
+    let current = get_channel(conn, id)?.ok_or_else(|| format!("Channel {id} does not exist."))?;
+    if current.kind != "channel" {
+        return Err("Direct chats are named after their hands and cannot be renamed.".to_string());
+    }
+    let clean = name.trim().trim_start_matches('#').trim();
+    if clean.is_empty() {
+        return Err("Give the channel a name.".to_string());
+    }
+    if clean.chars().count() > 40 {
+        return Err("Keep the channel name to 40 characters or fewer.".to_string());
+    }
+    if list_channels(conn)?.iter().any(|c| c.id != id && c.name.eq_ignore_ascii_case(clean)) {
+        return Err(format!("A channel named \"{clean}\" already exists."));
+    }
+    conn.execute("UPDATE channels SET name = ?1 WHERE id = ?2", params![clean, id])
+        .map_err(|e| format!("Could not rename the channel: {e}"))?;
+    get_channel(conn, id)?.ok_or_else(|| "The channel could not be read back.".to_string())
+}
+
+/// Delete an owner channel and every message in it. # general and direct
+/// chats with hands stay.
+pub fn delete_channel_conn(conn: &Connection, id: &str) -> Result<(), String> {
+    let current = get_channel(conn, id)?.ok_or_else(|| format!("Channel {id} does not exist."))?;
+    if current.kind != "channel" {
+        return Err("Direct chats cannot be deleted.".to_string());
+    }
+    if current.id == "general" {
+        return Err("# general is the main room and cannot be deleted.".to_string());
+    }
+    conn.execute("DELETE FROM messages WHERE channel = ?1", params![id])
+        .map_err(|e| format!("Could not delete the channel messages: {e}"))?;
+    conn.execute("DELETE FROM channels WHERE id = ?1", params![id])
+        .map_err(|e| format!("Could not delete the channel: {e}"))?;
+    Ok(())
+}
+
+pub fn reorder_channels_conn(conn: &Connection, ids: &[String]) -> Result<(), String> {
+    let current = list_channels(conn)?;
+    for id in ids {
+        if !current.iter().any(|c| c.id == *id) {
+            return Err(format!("Channel {id} does not exist."));
+        }
+    }
+    let mut order: Vec<String> = ids.to_vec();
+    for c in &current {
+        if !order.iter().any(|id| id == &c.id) {
+            order.push(c.id.clone());
+        }
+    }
+    for (index, id) in order.iter().enumerate() {
+        conn.execute("UPDATE channels SET position = ?1 WHERE id = ?2", params![index as i64 + 1, id])
+            .map_err(|e| format!("Could not reorder the channels: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Find or create the direct chat record between two hands.
+pub fn start_direct_chat_conn(conn: &Connection, from: &Hand, to: &Hand) -> Result<Channel, String> {
+    if from.id == to.id {
+        return Err("A hand cannot open a direct chat with itself.".to_string());
+    }
+    let low = from.id.min(to.id);
+    let high = from.id.max(to.id);
+    let id = format!("dm-{low}-{high}");
+    if let Some(existing) = get_channel(conn, &id)? {
+        return Ok(existing);
+    }
+    let (first, second) = if from.id < to.id { (from, to) } else { (to, from) };
+    let name = format!("{} & {}", first.name, second.name);
+    let ids = serde_json::to_string(&vec![low, high]).unwrap_or_else(|_| "[]".to_string());
+    let position = list_channels(conn)?.iter().map(|c| c.position).max().unwrap_or(0) + 1;
+    conn.execute(
+        "INSERT INTO channels(id, name, kind, hand_ids, position, created_at) VALUES (?1, ?2, 'hand', ?3, ?4, ?5)",
+        params![id, name, ids, position, now_ms()],
+    )
+    .map_err(|e| format!("Could not open the direct chat: {e}"))?;
+    get_channel(conn, &id)?.ok_or_else(|| "The direct chat could not be read back.".to_string())
+}
+
+/// Empty the visible chat without waking any hand.
+pub fn clear_chat_conn(conn: &Connection, channel: &str) -> Result<usize, String> {
+    if get_channel(conn, channel)?.is_none() {
+        return Err(format!("Channel {channel} does not exist."));
+    }
+    let removed = conn
+        .execute("DELETE FROM messages WHERE channel = ?1", params![channel])
+        .map_err(|e| format!("Could not clear the chat: {e}"))?;
+    Ok(removed)
+}
+
+/* ----------------------------------------------------------- notifications */
+
+fn notification_from_row(row: &Row<'_>) -> rusqlite::Result<Notification> {
+    Ok(Notification {
+        id: row.get(0)?,
+        hand_id: row.get(1)?,
+        kind: row.get(2)?,
+        target_id: row.get(3)?,
+        line: row.get(4)?,
+        created_at: row.get(5)?,
+        read: row.get::<_, i64>(6)? != 0,
+    })
+}
+
+pub fn list_notifications(conn: &Connection) -> Result<Vec<Notification>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, hand_id, kind, target_id, line, created_at, read FROM notifications ORDER BY id")
+        .map_err(|e| format!("Could not read the notifications: {e}"))?;
+    let rows = stmt
+        .query_map([], notification_from_row)
+        .map_err(|e| format!("Could not read the notifications: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the notifications: {e}"))
+}
+
+pub fn add_notification_conn(conn: &Connection, hand_id: i64, kind: &str, target_id: i64, line: &str) -> Result<Notification, String> {
+    conn.execute(
+        "INSERT INTO notifications(hand_id, kind, target_id, line, created_at, read) VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+        params![hand_id, kind, target_id, line, now_ms()],
+    )
+    .map_err(|e| format!("Could not save the notification: {e}"))?;
+    let id = conn.last_insert_rowid();
+    conn.query_row(
+        "SELECT id, hand_id, kind, target_id, line, created_at, read FROM notifications WHERE id = ?1",
+        params![id],
+        notification_from_row,
+    )
+    .map_err(|e| format!("Could not read the notification: {e}"))
+}
+
+/// Unread notification lines for one hand, oldest first.
+pub fn unread_notifications_for_hand(conn: &Connection, hand_id: i64) -> Result<Vec<Notification>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, hand_id, kind, target_id, line, created_at, read FROM notifications WHERE hand_id = ?1 AND read = 0 ORDER BY id")
+        .map_err(|e| format!("Could not read the notifications: {e}"))?;
+    let rows = stmt
+        .query_map(params![hand_id], notification_from_row)
+        .map_err(|e| format!("Could not read the notifications: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the notifications: {e}"))
+}
+
+/// Read and consume the unread notifications for a hand at the start of a turn.
+pub fn consume_notifications_conn(conn: &Connection, hand_id: i64) -> Result<Vec<String>, String> {
+    let list = unread_notifications_for_hand(conn, hand_id)?;
+    let lines: Vec<String> = list.iter().map(|n| n.line.clone()).collect();
+    for n in &list {
+        conn.execute("UPDATE notifications SET read = 1 WHERE id = ?1", params![n.id])
+            .map_err(|e| format!("Could not mark the notification read: {e}"))?;
+    }
+    Ok(lines)
+}
+
+fn notify_job_changes_conn(conn: &Connection, before: &Job, after: &Job) -> Result<(), String> {
+    if before.archived || after.archived {
+        return Ok(());
+    }
+    let mut owners: Vec<i64> = vec![after.owner_id];
+    if before.owner_id != after.owner_id {
+        owners.push(before.owner_id);
+    }
+    if before.status != after.status {
+        let line = if after.status == "waiting" {
+            format!("Job #{} \"{}\" is now waiting on {}.", after.id, after.title, after.waiting_on)
+        } else {
+            format!("Job #{} \"{}\": status changed from {} to {}.", after.id, after.title, before.status, after.status)
+        };
+        for owner in &owners {
+            add_notification_conn(conn, *owner, "job", after.id, &line)?;
+        }
+    } else if before.waiting_on != after.waiting_on && after.status == "waiting" {
+        let line = format!("Job #{} \"{}\" now waits on {}.", after.id, after.title, after.waiting_on);
+        for owner in &owners {
+            add_notification_conn(conn, *owner, "job", after.id, &line)?;
+        }
+    }
+    if before.owner_id != after.owner_id {
+        let line = format!(
+            "Job #{} \"{}\": owner changed from {} to {}.",
+            after.id, after.title, before.owner_name, after.owner_name
+        );
+        for owner in &owners {
+            add_notification_conn(conn, *owner, "job", after.id, &line)?;
+        }
+    }
+    if before.due_date != after.due_date {
+        let old_due = if before.due_date.is_empty() { "none" } else { before.due_date.as_str() };
+        let new_due = if after.due_date.is_empty() { "none" } else { after.due_date.as_str() };
+        let line = format!("Job #{} \"{}\": due date changed from {} to {}.", after.id, after.title, old_due, new_due);
+        for owner in &owners {
+            add_notification_conn(conn, *owner, "job", after.id, &line)?;
+        }
+    }
+    Ok(())
 }
 
 /* ------------------------------------------------------------------ hands */
@@ -918,6 +1380,7 @@ pub fn hire_hand_with_role_conn(
     )
     .map_err(|e| format!("Could not hire the hand: {e}"))?;
     let id = conn.last_insert_rowid();
+    ensure_default_channels_conn(conn)?;
     get_hand(conn, id)?.ok_or_else(|| "The new hand could not be read back.".to_string())
 }
 
@@ -966,9 +1429,7 @@ pub fn add_job_conn(conn: &Connection, title: &str, detail: &str, owner_id: i64)
 }
 
 pub fn assign_job_conn(conn: &Connection, job_id: i64, owner_id: i64) -> Result<Job, String> {
-    if get_job(conn, job_id)?.is_none() {
-        return Err(format!("Job {job_id} does not exist."));
-    }
+    let before = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
     if get_hand(conn, owner_id)?.is_none() {
         return Err("A job needs one hand owner.".to_string());
     }
@@ -977,7 +1438,9 @@ pub fn assign_job_conn(conn: &Connection, job_id: i64, owner_id: i64) -> Result<
         params![owner_id, now_ms(), job_id],
     )
     .map_err(|e| format!("Could not assign the job: {e}"))?;
-    get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
+    let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
+    notify_job_changes_conn(conn, &before, &after)?;
+    Ok(after)
 }
 
 pub fn move_job_conn(conn: &Connection, job_id: i64, status: &str) -> Result<Job, String> {
@@ -989,8 +1452,9 @@ pub fn move_job_with_detail_conn(conn: &Connection, job_id: i64, status: &str, d
     if !JOB_STATUSES.contains(&status) {
         return Err(format!("Unknown job status: {status}"));
     }
-    if get_job(conn, job_id)?.is_none() {
-        return Err(format!("Job {job_id} does not exist."));
+    let before = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
+    if status == "waiting" && before.status != "waiting" {
+        return Err("Use set_waiting to move a job to waiting and say who it waits on.".to_string());
     }
     let clean_detail = detail.map(|d| d.trim()).filter(|d| !d.is_empty());
     if let Some(text) = clean_detail {
@@ -999,18 +1463,41 @@ pub fn move_job_with_detail_conn(conn: &Connection, job_id: i64, status: &str, d
         }
     }
     let now = now_ms();
+    let waiting_on = if status == "waiting" { before.waiting_on.clone() } else { String::new() };
     match clean_detail {
         Some(text) => conn.execute(
-            "UPDATE jobs SET status = ?1, detail = ?2, updated_at = ?3 WHERE id = ?4",
-            params![status, text, now, job_id],
+            "UPDATE jobs SET status = ?1, detail = ?2, updated_at = ?3, waiting_on = ?4 WHERE id = ?5",
+            params![status, text, now, waiting_on, job_id],
         ),
         None => conn.execute(
-            "UPDATE jobs SET status = ?1, updated_at = ?2 WHERE id = ?3",
-            params![status, now, job_id],
+            "UPDATE jobs SET status = ?1, updated_at = ?2, waiting_on = ?3 WHERE id = ?4",
+            params![status, now, waiting_on, job_id],
         ),
     }
     .map_err(|e| format!("Could not move the job: {e}"))?;
-    get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
+    let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
+    notify_job_changes_conn(conn, &before, &after)?;
+    Ok(after)
+}
+
+/// Put a job in the real waiting state and record who it waits on.
+pub fn set_waiting_conn(conn: &Connection, job_id: i64, waiting_on: &str) -> Result<Job, String> {
+    let before = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
+    let who = waiting_on.trim().trim_start_matches('@');
+    if who.is_empty() {
+        return Err("Say who the job waits on.".to_string());
+    }
+    if who.chars().count() > 80 {
+        return Err("Keep the waiting name to 80 characters or fewer.".to_string());
+    }
+    conn.execute(
+        "UPDATE jobs SET status = 'waiting', waiting_on = ?1, updated_at = ?2 WHERE id = ?3",
+        params![who, now_ms(), job_id],
+    )
+    .map_err(|e| format!("Could not set the job waiting: {e}"))?;
+    let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
+    notify_job_changes_conn(conn, &before, &after)?;
+    Ok(after)
 }
 
 fn validate_due_date(raw: &str) -> Result<String, String> {
@@ -1071,10 +1558,14 @@ pub fn update_job_conn(conn: &Connection, job_id: i64, patch: &JobPatch) -> Resu
             if !JOB_STATUSES.contains(&clean.as_str()) {
                 return Err(format!("Unknown job status \"{clean}\". Use one of: {}.", JOB_STATUSES.join(", ")));
             }
+            if clean == "waiting" && current.status != "waiting" {
+                return Err("Use set_waiting to move a job to waiting and say who it waits on.".to_string());
+            }
             clean
         }
         None => current.status.clone(),
     };
+    let waiting_on = if status == "waiting" { current.waiting_on.clone() } else { String::new() };
     let owner_id = match patch.owner_id {
         Some(id) => {
             if get_hand(conn, id)?.is_none() {
@@ -1089,10 +1580,26 @@ pub fn update_job_conn(conn: &Connection, job_id: i64, patch: &JobPatch) -> Resu
         None => current.due_date.clone(),
     };
     conn.execute(
-        "UPDATE jobs SET title = ?1, detail = ?2, status = ?3, owner_id = ?4, due_date = ?5, updated_at = ?6 WHERE id = ?7",
-        params![title, detail, status, owner_id, due_date, now_ms(), job_id],
+        "UPDATE jobs SET title = ?1, detail = ?2, status = ?3, owner_id = ?4, due_date = ?5, updated_at = ?6, waiting_on = ?7 WHERE id = ?8",
+        params![title, detail, status, owner_id, due_date, now_ms(), waiting_on, job_id],
     )
     .map_err(|e| format!("Could not update the job: {e}"))?;
+    let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
+    notify_job_changes_conn(conn, &current, &after)?;
+    Ok(after)
+}
+
+/// Put an archived job back on the board, with its comments and owner.
+pub fn restore_job_conn(conn: &Connection, job_id: i64) -> Result<Job, String> {
+    let before = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
+    if !before.archived {
+        return Err("That job is already on the board.".to_string());
+    }
+    conn.execute(
+        "UPDATE jobs SET archived = 0, archive_reason = '', updated_at = ?1 WHERE id = ?2",
+        params![now_ms(), job_id],
+    )
+    .map_err(|e| format!("Could not restore the job: {e}"))?;
     get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
 }
 
@@ -1315,6 +1822,23 @@ pub fn decide_approval_conn(
             if current.kind == "hire" {
                 crate::hire::on_hire_approved(conn, &current, actor)?;
             }
+            // A channel card creates the channel only now, after sign-off.
+            if current.kind == "channel" {
+                let draft = current
+                    .channel
+                    .clone()
+                    .ok_or_else(|| "This channel card has no channel name. Discard it and ask the hand to request the channel again.".to_string())?;
+                add_channel_conn(conn, &draft.name, "channel")?;
+            }
+            if let Some(hand_id) = current.hand_id {
+                add_notification_conn(
+                    conn,
+                    hand_id,
+                    "approval",
+                    id,
+                    &format!("Approval #{} \"{}\" was approved by {}.", id, current.title, actor),
+                )?;
+            }
             log_approval_conn(
                 conn,
                 actor,
@@ -1354,6 +1878,15 @@ pub fn decide_approval_conn(
                 params![now, actor, id],
             )
             .map_err(|e| format!("Could not discard: {e}"))?;
+            if let Some(hand_id) = current.hand_id {
+                add_notification_conn(
+                    conn,
+                    hand_id,
+                    "approval",
+                    id,
+                    &format!("Approval #{} \"{}\" was discarded by {}.", id, current.title, actor),
+                )?;
+            }
             log_approval_conn(
                 conn,
                 actor,
@@ -1380,6 +1913,104 @@ pub fn delete_approval_conn(conn: &Connection, id: i64, actor: &str) -> Result<(
         &format!("Deleted {} \"{}\" from {}", current.kind, current.title, current.hand_name),
     )?;
     Ok(())
+}
+
+/// A hand asks the owner to create a channel. No channel exists until the
+/// owner approves the card.
+pub fn request_channel_conn(
+    conn: &Connection,
+    hand_id: i64,
+    hand_name: &str,
+    name: &str,
+    purpose: &str,
+) -> Result<Approval, String> {
+    let clean = name.trim().trim_start_matches('#').trim();
+    if clean.is_empty() {
+        return Err("Give the channel a name.".to_string());
+    }
+    if clean.chars().count() > 40 {
+        return Err("Keep the channel name to 40 characters or fewer.".to_string());
+    }
+    if list_channels(conn)?.iter().any(|c| c.name.eq_ignore_ascii_case(clean)) {
+        return Err(format!("A channel named \"{clean}\" already exists."));
+    }
+    let purpose = purpose.trim();
+    let draft = ChannelDraft {
+        name: clean.to_string(),
+        purpose: purpose.to_string(),
+    };
+    let content = if purpose.is_empty() {
+        format!("Create a new channel called #{clean}.")
+    } else {
+        format!("Create a new channel called #{clean}: {purpose}")
+    };
+    let raw = serde_json::to_string(&draft).map_err(|e| format!("Could not save the channel card: {e}"))?;
+    let title = format!("Create channel #{clean}");
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO approvals(hand_id, hand_name, kind, title, recipient, content, status, created_at, channel_json)
+         VALUES (?1, ?2, 'channel', ?3, NULL, ?4, 'pending', ?5, ?6)",
+        params![hand_id, hand_name, title, content, now, raw],
+    )
+    .map_err(|e| format!("Could not request the channel: {e}"))?;
+    let id = conn.last_insert_rowid();
+    log_approval_conn(
+        conn,
+        hand_name,
+        "requested",
+        Some(id),
+        &format!("Asked the owner to create channel #{clean}"),
+    )?;
+    get_approval(conn, id)?.ok_or_else(|| "The approval could not be read back.".to_string())
+}
+
+/* --------------------------------------------------------------- steering */
+
+/// Take every unhandled owner message in a channel, oldest first, and mark it
+/// handled. A running hand turn calls this before each model step so a message
+/// sent mid-turn is read at the next step and answered in the same turn.
+pub fn take_unhandled_owner_messages_conn(conn: &Connection, channel: &str) -> Result<Vec<Message>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, channel, role, author, hand_id, content, created_at, tools_json FROM messages WHERE channel = ?1 AND role = 'user' AND handled = 0 ORDER BY id")
+        .map_err(|e| format!("Could not read the messages: {e}"))?;
+    let rows = stmt
+        .query_map(params![channel], message_from_row)
+        .map_err(|e| format!("Could not read the messages: {e}"))?;
+    let messages = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the messages: {e}"))?;
+    for m in &messages {
+        conn.execute("UPDATE messages SET handled = 1 WHERE id = ?1", params![m.id])
+            .map_err(|e| format!("Could not mark the message handled: {e}"))?;
+    }
+    Ok(messages)
+}
+
+/// Largest message id in a channel, so a turn marks only what its history saw.
+pub fn latest_message_id_conn(conn: &Connection, channel: &str) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel = ?1",
+        params![channel],
+        |row| row.get(0),
+    )
+    .map_err(|e| format!("Could not read the messages: {e}"))
+}
+
+/// Mark owner messages the turn's history already included as handled.
+pub fn mark_owner_messages_handled_through_conn(conn: &Connection, channel: &str, through_id: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE messages SET handled = 1 WHERE channel = ?1 AND role = 'user' AND handled = 0 AND id <= ?2",
+        params![channel, through_id],
+    )
+    .map_err(|e| format!("Could not mark the messages handled: {e}"))?;
+    Ok(())
+}
+
+pub fn message_handled_conn(conn: &Connection, id: i64) -> Result<bool, String> {
+    conn.query_row("SELECT handled FROM messages WHERE id = ?1", params![id], |row| row.get::<_, i64>(0))
+        .optional()
+        .map(|v| v.unwrap_or(1) != 0)
+        .map_err(|e| format!("Could not read the message: {e}"))
 }
 
 /// A hand pulls back or amends its own pending card. Decided cards are locked.
@@ -1761,6 +2392,61 @@ pub fn archive_job(folder: &Path, job_id: i64, reason: &str) -> Result<CompanySt
 pub fn clear_done(folder: &Path) -> Result<CompanyState, String> {
     with_conn(folder, |conn| {
         clear_done_conn(conn)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn restore_job(folder: &Path, job_id: i64) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        restore_job_conn(conn, job_id)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn add_channel(folder: &Path, name: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        add_channel_conn(conn, name, "channel")?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn rename_channel(folder: &Path, id: &str, name: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        rename_channel_conn(conn, id, name)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn delete_channel(folder: &Path, id: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        delete_channel_conn(conn, id)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn reorder_channels(folder: &Path, ids: &[String]) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        reorder_channels_conn(conn, ids)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn clear_chat(folder: &Path, channel: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        clear_chat_conn(conn, channel)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn start_direct_chat(folder: &Path, from_id: i64, to_id: i64, message: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        let from = get_hand(conn, from_id)?.ok_or_else(|| "The hand does not exist.".to_string())?;
+        let to = get_hand(conn, to_id)?.ok_or_else(|| "The hand does not exist.".to_string())?;
+        let channel = start_direct_chat_conn(conn, &from, &to)?;
+        let text = message.trim();
+        if !text.is_empty() {
+            insert_message(conn, &channel.id, "hand", &from.name, Some(from.id), text)?;
+        }
         load_state_conn(conn, folder)
     })
 }

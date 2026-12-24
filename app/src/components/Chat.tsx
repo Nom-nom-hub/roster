@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { ChatError, CompanyState, Draft, Hand, Message, ToolChip } from '../types';
+import { api } from '../lib/api';
 import { firstName, formatDay, formatTime } from '../lib/format';
 import { HandMarkdown } from '../lib/markdown';
 import { useReducedMotion } from '../hooks';
@@ -48,9 +49,11 @@ export function Chat({
   channel,
   drafts,
   errors,
-  activeRequest,
+  activeRequests,
   onSend,
   onStop,
+  onState,
+  notify,
   onOpenBoard,
   onOpenApproval,
   onOpenHire,
@@ -61,9 +64,11 @@ export function Chat({
   channel: string;
   drafts: Draft[];
   errors: ChatError[];
-  activeRequest: ActiveRequest | null;
-  onSend: (text: string) => void;
-  onStop: () => void;
+  activeRequests: ActiveRequest[];
+  onSend: (text: string, recipients?: number[]) => void;
+  onStop: (channel: string) => void;
+  onState: (state: CompanyState) => void;
+  notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
   onOpenBoard: (jobId?: number) => void;
   onOpenApproval: (approvalId: number) => void;
   onOpenHire: () => void;
@@ -72,30 +77,60 @@ export function Chat({
 }) {
   const reduced = useReducedMotion();
   const [text, setText] = useState('');
+  const [recipients, setRecipients] = useState<number[]>([]);
+  const [clearing, setClearing] = useState(false);
+  const [steerNote, setSteerNote] = useState('');
   const feedRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const handId = channel.startsWith('hand-') ? Number(channel.slice(5)) : null;
   const hand: Hand | undefined = handId !== null ? state.hands.find((h) => h.id === handId) : undefined;
+  const channelRecord = state.channels?.find((c) => c.id === channel);
+  const isHandDm = channelRecord?.kind === 'hand' || channel.startsWith('dm-');
+  const isDirectHand = handId !== null;
+  const isRoom = !isHandDm && !isDirectHand;
   const channelMessages = useMemo(() => state.messages.filter((m) => m.channel === channel), [state.messages, channel]);
   const channelDrafts = drafts.filter((d) => d.channel === channel);
   const channelErrors = errors.filter((e) => e.channel === channel);
-  const streaming = activeRequest !== null && activeRequest.channel === channel;
+  const activeHere = activeRequests.filter((r) => r.channel === channel);
+  const streaming = activeHere.length > 0;
+  const currentDraft = channelDrafts.length > 0 ? channelDrafts[channelDrafts.length - 1] : null;
+  const currentHandName = currentDraft?.handName ?? '';
   const noKey = !state.settings.apiKey.trim() && !isLocal(state.settings.baseUrl);
-  const title = channel === 'general' ? '# general' : hand ? `# ${firstName(hand.name)}` : '# channel';
+  const title =
+    channel === 'general'
+      ? '# general'
+      : isHandDm
+        ? `# ${channelRecord?.name ?? 'hand chat'}`
+        : hand
+          ? `# ${firstName(hand.name)}`
+          : channelRecord
+            ? `# ${channelRecord.name}`
+            : '# channel';
   const subtitle =
     channel === 'general'
       ? state.hands.length === 0
         ? 'The whole company answers here once you hire a hand'
         : `The whole company · ${state.hands.length} ${state.hands.length === 1 ? 'hand' : 'hands'}`
-      : hand
-        ? `${hand.title} · ${hand.name}`
-        : 'This hand is no longer on the team';
+      : isHandDm
+        ? 'Direct chat between hands · the owner can read every line'
+        : hand
+          ? `${hand.title} · ${hand.name}`
+          : channelRecord
+            ? `Channel · pick who answers with the recipient chips`
+            : 'This hand is no longer on the team';
 
-  // Reset the composer text when switching channels so a message cannot land in the wrong place.
+  // Reset the composer text and recipient picks when switching channels so a message cannot land in the wrong place.
   useEffect(() => {
     setText('');
+    setRecipients([]);
+    setSteerNote('');
   }, [channel]);
+
+  // Clear the steering note once the turn ends.
+  useEffect(() => {
+    if (!streaming) setSteerNote('');
+  }, [streaming]);
 
   // Follow new messages, streaming text and errors down the feed.
   const scrollKey = `${channel}|${channelMessages.length}|${channelDrafts.map((d) => d.text.length + d.tools.length).join(',')}|${channelErrors.length}`;
@@ -115,9 +150,14 @@ export function Chat({
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || activeRequest) return;
-    onSend(trimmed);
+    if (!trimmed || isHandDm) return;
+    const wasBusy = streaming;
+    const busyHand = currentHandName;
+    onSend(trimmed, isDirectHand ? undefined : recipients.length > 0 ? recipients : undefined);
     setText('');
+    if (wasBusy) {
+      setSteerNote(`Sent. ${busyHand ? firstName(busyHand) : 'The hand'} will read it at the next step.`);
+    }
     requestAnimationFrame(() => {
       if (inputRef.current) {
         inputRef.current.style.height = 'auto';
@@ -156,31 +196,64 @@ export function Chat({
     });
   };
 
-  const mentionable: Hand[] = channel === 'general' ? state.hands : hand ? [hand] : [];
-  const selectedHands = channel === 'general' ? mentionedIn(state.hands, text) : hand ? [hand] : [];
-  const groupTalk = channel === 'general' && isGroupAddress(text);
-  const targetLabel =
-    channel === 'general'
-      ? groupTalk
-        ? 'Everyone in # general'
+  const toggleRecipient = (id: number) => {
+    setRecipients((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+  const allSelected = state.hands.length > 0 && state.hands.every((h) => recipients.includes(h.id));
+  const toggleEveryone = () => {
+    setRecipients(allSelected ? [] : state.hands.map((h) => h.id));
+  };
+
+  const clearChat = async () => {
+    if (clearing) return;
+    const ok = window.confirm(`Clear this chat? All visible messages in ${title} will be emptied. No hand is woken.`);
+    if (!ok) return;
+    setClearing(true);
+    try {
+      const next = await api.clearChat(channel);
+      onState(next);
+      notify('info', 'Chat cleared. No hand was woken.');
+    } catch (err) {
+      notify('error', String(err));
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const mentionable: Hand[] = isRoom ? state.hands : hand ? [hand] : [];
+  const mentionedHands = isRoom ? mentionedIn(state.hands, text) : hand ? [hand] : [];
+  const recipientHands = state.hands.filter((h) => recipients.includes(h.id));
+  const selectedHands = isRoom
+    ? [...recipientHands, ...mentionedHands.filter((m) => !recipientHands.some((r) => r.id === m.id))]
+    : mentionedHands;
+  const groupTalk = isRoom && isGroupAddress(text);
+  const targetLabel = isRoom
+    ? allSelected && recipients.length > 0
+      ? 'Everyone here'
+      : groupTalk
+        ? 'Everyone here'
         : selectedHands.length > 0
           ? selectedHands.map((h) => h.name).join(', ')
           : state.hands.length > 0
             ? 'The room · the Chief of Staff answers by default'
             : 'No hands yet'
-      : hand
-        ? `${hand.name} · ${hand.title}`
-        : 'This channel is empty';
+    : hand
+      ? `${hand.name} · ${hand.title}`
+      : 'This channel is empty';
 
-  const placeholder = activeRequest
-    ? `${drafts[0]?.handName ? firstName(drafts[0].handName) : 'The team'} is answering. Press Stop to interrupt.`
-    : channel === 'general'
-      ? state.hands.length > 1
-        ? 'Message # general… Use @name or a button below to reach a hand'
-        : 'Message # general…'
-      : hand
-        ? `Message ${firstName(hand.name)}…`
-        : 'Message this channel…';
+  const placeholder = isHandDm
+    ? 'Read-only: direct chat between hands'
+    : streaming
+      ? 'Type while they answer. They read it at their next step…'
+      : channel === 'general'
+        ? state.hands.length > 1
+          ? 'Message # general… Use @name, the recipient chips or @everyone'
+          : 'Message # general…'
+        : hand
+          ? `Message ${firstName(hand.name)}…`
+          : channelRecord
+            ? `Message # ${channelRecord.name}… Pick who answers below`
+            : 'Message this channel…';
 
   let lastDay = '';
   let prevMessage: Message | null = null;
@@ -212,6 +285,25 @@ export function Chat({
           <strong>{title}</strong>
           <span>{subtitle}</span>
         </div>
+        <div className="channel-head__actions">
+          {streaming ? (
+            <span className="chat-progress" role="status">
+              <i className="chat-progress__dot" aria-hidden="true" />
+              {currentHandName ? `${firstName(currentHandName)} is answering…` : 'A hand is answering…'}
+            </span>
+          ) : null}
+          {!isHandDm ? (
+            <button
+              type="button"
+              className="btn btn--ghost btn--small"
+              onClick={() => void clearChat()}
+              disabled={clearing || channelMessages.length === 0}
+              title="Empty the visible chat. No hand is woken."
+            >
+              <Icon name="trash" size={12} /> {clearing ? 'Clearing…' : 'Clear chat'}
+            </button>
+          ) : null}
+        </div>
         {channel === 'general' ? (
           <div className="channel-head__faces" aria-hidden="true">
             {state.hands.slice(0, 3).map((h) => (
@@ -224,10 +316,15 @@ export function Chat({
             <BotFace bot={{ name: hand.name, tone: hand.tone, variant: hand.variant }} size={24} live />
             <span>{hand.title}</span>
           </div>
+        ) : isHandDm ? (
+          <div className="channel-head__faces" aria-hidden="true">
+            <Icon name="lock" size={14} />
+            <span>Read only</span>
+          </div>
         ) : null}
       </header>
 
-      {noKey && state.hands.length > 0 ? (
+      {noKey && state.hands.length > 0 && !isHandDm ? (
         <div className="inline-banner" role="status">
           <Icon name="alert" size={15} />
           <span>
@@ -262,7 +359,7 @@ export function Chat({
                   <>
                     <strong>A room for the whole team</strong>
                     <p>
-                      Ask the team for something, or name a hand with @ to reach them. Hands can name each other too, so the room keeps talking
+                      Ask the team for something, or pick hands with the recipient chips or @name. Hands can name each other too, so the room keeps talking
                       until the work is answered.
                     </p>
                     <div className="empty-feed__roster">
@@ -292,6 +389,12 @@ export function Chat({
                   </>
                 )}
               </>
+            ) : isHandDm ? (
+              <div className="empty-feed__single">
+                <Icon name="lock" size={28} />
+                <strong>Direct chat between hands</strong>
+                <p>This is a real chat record between two hands. The owner can read every line, so no secrets belong here.</p>
+              </div>
             ) : hand ? (
               <div className={`empty-feed__single tone-${hand.tone}`}>
                 <BotFace bot={{ name: hand.name, tone: hand.tone, variant: hand.variant }} size={56} live />
@@ -304,6 +407,17 @@ export function Chat({
                     <li key={duty}>{duty}</li>
                   ))}
                 </ul>
+              </div>
+            ) : channelRecord ? (
+              <div className="empty-feed__single">
+                <span className="rail-channel__hash" aria-hidden="true">#</span>
+                <strong>#{channelRecord.name} is empty</strong>
+                <p>Pick one or more hands with the recipient chips below, or use @Name or @everyone. Each addressed hand answers in order.</p>
+                <div className="empty-feed__prompts">
+                  <button type="button" className="prompt-chip" onClick={() => fillPrompt('Work your board.')}>
+                    Work your board
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -355,57 +469,102 @@ export function Chat({
         ))}
       </div>
 
-      <div className="composer-dock">
-        <div className="composer-target">
-          <span className="composer-target__label">To</span>
-          <span className="composer-target__value">
-            {selectedHands.map((h) => (
-              <i key={h.id} className={`composer-target__chip tone-${h.tone}`}>
-                @{firstName(h.name)}
-              </i>
-            ))}
-            {selectedHands.length === 0 || groupTalk ? <span>{targetLabel}</span> : null}
-          </span>
-          {mentionable.length > 0 ? (
-            <div className="composer-mentions" aria-label="Mention a hand">
-              {mentionable.map((h) => (
+      {isHandDm ? (
+        <div className="dm-readonly">
+          <Icon name="lock" size={14} />
+          <span>Direct chat between hands. The owner can read every line; only the two hands write here.</span>
+        </div>
+      ) : (
+        <div className="composer-dock">
+          {isRoom && state.hands.length > 0 ? (
+            <div className="recipient-row" aria-label="Choose who answers">
+              <span className="composer-target__label">Who answers</span>
+              <div className="recipient-chips">
+                {state.hands.map((h) => {
+                  const on = recipients.includes(h.id);
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      className={`recipient-chip tone-${h.tone} ${on ? 'is-on' : ''}`}
+                      aria-pressed={on}
+                      onClick={() => toggleRecipient(h.id)}
+                      title={`${h.name} · ${h.title}`}
+                    >
+                      {on ? <Icon name="check" size={10} strokeWidth={2.4} /> : null}
+                      @{firstName(h.name)}
+                    </button>
+                  );
+                })}
                 <button
-                  key={h.id}
                   type="button"
-                  className={`mention-btn tone-${h.tone}`}
-                  onClick={() => insertMention(h)}
-                  title={`Mention ${h.name} · ${h.title}`}
+                  className={`recipient-chip recipient-chip--all ${allSelected ? 'is-on' : ''}`}
+                  aria-pressed={allSelected}
+                  onClick={toggleEveryone}
+                  title="Every hand answers in turn, up to four"
                 >
-                  @{firstName(h.name)}
+                  {allSelected ? <Icon name="check" size={10} strokeWidth={2.4} /> : null}
+                  Everyone
                 </button>
-              ))}
+              </div>
             </div>
           ) : null}
-        </div>
-        <form className={`composer ${streaming ? 'is-streaming' : ''}`} onSubmit={submit}>
-          <textarea
-            ref={inputRef}
-            className="composer__input"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              grow();
-            }}
-            onKeyDown={onKeyDown}
-            placeholder={placeholder}
-            rows={1}
-            aria-label={placeholder}
-            maxLength={6000}
-          />
-          <span className="composer__hint" aria-hidden="true">
-            Enter ↵
-          </span>
-          {activeRequest ? (
-            <button type="button" className="composer__stop" onClick={onStop} aria-label="Stop the answer">
-              <Icon name="stop" size={13} />
-              <span>Stop</span>
-            </button>
-          ) : (
+          <div className="composer-target">
+            <span className="composer-target__label">To</span>
+            <span className="composer-target__value">
+              {recipientHands.map((h) => (
+                <i key={`r-${h.id}`} className={`composer-target__chip tone-${h.tone}`}>
+                  @{firstName(h.name)}
+                </i>
+              ))}
+              {mentionedHands.filter((m) => !recipientHands.some((r) => r.id === m.id)).map((h) => (
+                <i key={`m-${h.id}`} className={`composer-target__chip tone-${h.tone}`}>
+                  @{firstName(h.name)}
+                </i>
+              ))}
+              {selectedHands.length === 0 || groupTalk ? <span>{targetLabel}</span> : null}
+              {selectedHands.length > 0 && allSelected && recipients.length > 0 ? <span> · everyone</span> : null}
+            </span>
+            {mentionable.length > 0 && !isDirectHand ? (
+              <div className="composer-mentions" aria-label="Mention a hand">
+                {mentionable.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className={`mention-btn tone-${h.tone}`}
+                    onClick={() => insertMention(h)}
+                    title={`Mention ${h.name} · ${h.title}`}
+                  >
+                    @{firstName(h.name)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <form className={`composer ${streaming ? 'is-streaming' : ''}`} onSubmit={submit}>
+            <textarea
+              ref={inputRef}
+              className="composer__input"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                grow();
+              }}
+              onKeyDown={onKeyDown}
+              placeholder={placeholder}
+              rows={1}
+              aria-label={placeholder}
+              maxLength={6000}
+            />
+            <span className="composer__hint" aria-hidden="true">
+              Enter ↵
+            </span>
+            {streaming ? (
+              <button type="button" className="composer__stop" onClick={() => onStop(channel)} aria-label="Stop the answer">
+                <Icon name="stop" size={13} />
+                <span>Stop</span>
+              </button>
+            ) : null}
             <button
               type="submit"
               className="composer__send"
@@ -415,9 +574,14 @@ export function Chat({
             >
               <Icon name="arrow" size={15} />
             </button>
-          )}
-        </form>
-      </div>
+          </form>
+          {streaming && steerNote ? (
+            <p className="steer-note" role="status">
+              <Icon name="check" size={11} strokeWidth={2.4} /> {steerNote}
+            </p>
+          ) : null}
+        </div>
+      )}
     </section>
   );
 }
