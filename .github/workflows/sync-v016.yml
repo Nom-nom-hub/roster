@@ -17,7 +17,7 @@ jobs:
       - name: Apply v0.0.16 patch
         run: |
           sed 's/~//g' .github/v016/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v016.patch
-          git apply --index /tmp/v016.patch
+          git apply --index --exclude=.github/workflows/app-windows.yml /tmp/v016.patch
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.0.16: tool-round fallback, real paths, 22-check real model pass, playbook dry run, cost per day"
           git rm -r .github/v016 .github/workflows/sync-v016.yml
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "chore: sync v0.0.16 patch onto branch"
