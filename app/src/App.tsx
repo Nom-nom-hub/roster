@@ -9,6 +9,7 @@ import { Board } from './components/Board';
 import { SidePanel } from './components/SidePanel';
 import { HireModal } from './components/HireModal';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdateModal } from './components/UpdateModal';
 import { Icon, RosterMark } from './components/BotFace';
 
 interface Toast {
@@ -27,6 +28,7 @@ export default function App() {
   const [errors, setErrors] = useState<ChatError[]>([]);
   const [activeRequest, setActiveRequest] = useState<ActiveRequest | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
   const [modal, setModal] = useState<null | 'hire' | 'settings'>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [newHandId, setNewHandId] = useState<number | null>(null);
@@ -58,28 +60,33 @@ export default function App() {
     }
   }, []);
 
-  // Startup: open the company and run a visible update check.
+  // Startup and every six hours: open the company and run a visible update check.
   useEffect(() => {
     void load();
     let alive = true;
-    api
-      .checkUpdate()
-      .then((info) => {
-        if (alive) setUpdate(info);
-      })
-      .catch((err) => {
-        if (alive) {
-          setUpdate({
-            status: 'error',
-            currentVersion: '',
-            latestVersion: null,
-            url: null,
-            message: `Update check failed: ${String(err)}`,
-          });
-        }
-      });
+    const check = () => {
+      api
+        .checkUpdate()
+        .then((info) => {
+          if (alive) setUpdate(info);
+        })
+        .catch((err) => {
+          if (alive) {
+            setUpdate({
+              status: 'error',
+              currentVersion: '',
+              latestVersion: null,
+              url: null,
+              message: `Update check failed: ${String(err)}`,
+            });
+          }
+        });
+    };
+    check();
+    const timer = window.setInterval(check, 6 * 60 * 60 * 1000);
     return () => {
       alive = false;
+      window.clearInterval(timer);
     };
   }, [load]);
 
@@ -221,7 +228,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.3'}`;
+        return `Update check: offline · v${update.currentVersion || '0.0.4'}`;
     }
   })();
 
@@ -280,14 +287,26 @@ export default function App() {
           {!inTauri ? <span className="mini-pill mini-pill--purple">Browser preview</span> : null}
         </div>
         <div className="topbar__right">
-          <span
-            className={`update-chip update-chip--${update?.status ?? 'checking'}`}
-            title={update?.message ?? 'Checking GitHub Releases for a newer version.'}
-            role="status"
-          >
-            <i className="update-chip__dot" />
-            <span>{updateLabel}</span>
-          </span>
+          {update?.status === 'available' ? (
+            <button
+              type="button"
+              className="update-chip update-chip--available update-chip--button"
+              title={update.message}
+              onClick={() => setUpdateOpen(true)}
+            >
+              <i className="update-chip__dot" />
+              <span>Update v{update.latestVersion}</span>
+            </button>
+          ) : (
+            <span
+              className={`update-chip update-chip--${update?.status ?? 'checking'}`}
+              title={update?.message ?? 'Checking GitHub Releases for a newer version.'}
+              role="status"
+            >
+              <i className="update-chip__dot" />
+              <span>{updateLabel}</span>
+            </span>
+          )}
           <button type="button" className="btn btn--light btn--small" onClick={() => setModal('settings')}>
             <Icon name="sliders" size={14} /> Settings
           </button>
@@ -363,6 +382,10 @@ export default function App() {
 
       {modal === 'settings' ? (
         <SettingsModal state={state} onState={setState} onClose={() => setModal(null)} notify={notify} />
+      ) : null}
+
+      {updateOpen && update?.status === 'available' ? (
+        <UpdateModal update={update} preview={!inTauri} onClose={() => setUpdateOpen(false)} notify={notify} />
       ) : null}
 
       <div className="toasts" aria-live="polite" aria-atomic="false">

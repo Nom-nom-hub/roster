@@ -280,6 +280,11 @@ export function SidePanel({
                         onChange={(e) => setHirePosition(e.target.value)}
                         aria-label={`Edit role for ${approval.title}`}
                       >
+                        {!positions.some((p) => p.id === (approval.hire?.position ?? '')) ? (
+                          <option value={approval.hire?.position ?? ''}>
+                            {approval.hire?.title ?? 'Custom role'} · {approval.hire?.dept || 'Custom role'}
+                          </option>
+                        ) : null}
                         {positions.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.title} · {p.dept}
@@ -327,7 +332,10 @@ export function SidePanel({
                       </div>
                       <div className="hire-card__row">
                         <span>Role</span>
-                        <b>{approval.hire.title}</b>
+                        <b>
+                          {approval.hire.title}
+                          {approval.hire.dept ? ` · ${approval.hire.dept}` : ''}
+                        </b>
                       </div>
                       {approval.hire.chiefAgreed ? (
                         <div className="hire-card__chief">

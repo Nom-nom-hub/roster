@@ -4,6 +4,7 @@ import type {
   Bootstrap,
   ChatEvent,
   CompanyState,
+  CustomRoleInput,
   JobStatus,
   NewCompany,
   SettingsInput,
@@ -18,7 +19,7 @@ export interface RosterApi {
   defaultCompanyDir(name: string): Promise<string>;
   createCompany(input: NewCompany): Promise<CompanyState>;
   loadState(): Promise<CompanyState>;
-  hireHand(name: string, position: string, model: string): Promise<CompanyState>;
+  hireHand(name: string, position: string, model: string, custom?: CustomRoleInput | null): Promise<CompanyState>;
   addJob(title: string, detail: string, ownerId: number): Promise<CompanyState>;
   moveJob(jobId: number, status: JobStatus): Promise<CompanyState>;
   approveApproval(id: number): Promise<CompanyState>;
@@ -31,6 +32,9 @@ export interface RosterApi {
   saveSettings(input: SettingsInput): Promise<CompanyState>;
   testProvider(input: SettingsInput): Promise<TestResult>;
   checkUpdate(): Promise<UpdateInfo>;
+  downloadUpdate(url: string): Promise<string>;
+  installUpdate(setupPath: string): Promise<void>;
+  openExternal(url: string): Promise<void>;
   sendMessage(requestId: string, channel: string, text: string): Promise<void>;
   stopChat(requestId: string): Promise<void>;
   onChatEvent(handler: (event: ChatEvent) => void): () => void;
@@ -44,7 +48,7 @@ const tauriApi: RosterApi = {
   defaultCompanyDir: (name) => invoke<string>('default_company_dir_for', { name }),
   createCompany: (input) => invoke<CompanyState>('create_company', { input }),
   loadState: () => invoke<CompanyState>('load_state'),
-  hireHand: (name, position, model) => invoke<CompanyState>('hire_hand', { name, position, model }),
+  hireHand: (name, position, model, custom) => invoke<CompanyState>('hire_hand', { name, position, model, custom: custom ?? null }),
   addJob: (title, detail, ownerId) => invoke<CompanyState>('add_job', { title, detail, ownerId }),
   moveJob: (jobId, status) => invoke<CompanyState>('move_job', { jobId, status }),
   approveApproval: (id) => invoke<CompanyState>('approve_approval', { id }),
@@ -57,6 +61,9 @@ const tauriApi: RosterApi = {
   saveSettings: (input) => invoke<CompanyState>('save_settings', { input }),
   testProvider: (input) => invoke<TestResult>('test_provider', { input }),
   checkUpdate: () => invoke<UpdateInfo>('check_update'),
+  downloadUpdate: (url) => invoke<string>('download_update', { url }),
+  installUpdate: (setupPath) => invoke<void>('install_update', { setupPath }),
+  openExternal: (url) => invoke<void>('open_external', { url }),
   sendMessage: (requestId, channel, text) => invoke<void>('send_message', { requestId, channel, text }),
   stopChat: (requestId) => invoke<void>('stop_chat', { requestId }),
   onChatEvent: (handler) => {

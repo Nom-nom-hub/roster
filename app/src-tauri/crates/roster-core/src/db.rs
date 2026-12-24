@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    Approval, Company, CompanyState, Hand, Incident, Job, LogEntry, Message, Rule, Settings,
-    SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES,
+    Approval, Company, CompanyState, CustomRoleInput, Hand, Incident, Job, LogEntry, Message, Rule,
+    Settings, SettingsInput, ToolAction, APPROVAL_KINDS, JOB_STATUSES, TONES,
 };
 use crate::positions::{find_position, ALL_TOOLS};
 
@@ -70,11 +70,17 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
             stage TEXT NOT NULL DEFAULT 'open',
             proposed_by TEXT NOT NULL DEFAULT '',
             proposed_name TEXT NOT NULL DEFAULT '',
-            proposed_why TEXT NOT NULL DEFAULT ''
+            proposed_why TEXT NOT NULL DEFAULT '',
+            role_json TEXT NOT NULL DEFAULT ''
         );
         "#,
     )
     .map_err(|e| format!("Could not prepare the candidates table: {e}"))?;
+    let hand_columns = table_columns(conn, "hands")?;
+    if !hand_columns.iter().any(|c| c == "dept") {
+        conn.execute("ALTER TABLE hands ADD COLUMN dept TEXT NOT NULL DEFAULT ''", [])
+            .map_err(|e| format!("Could not add the hand department column: {e}"))?;
+    }
     let columns = table_columns(conn, "approvals")?;
     if !columns.iter().any(|c| c == "hire_json") {
         conn.execute("ALTER TABLE approvals ADD COLUMN hire_json TEXT NOT NULL DEFAULT ''", [])
@@ -86,6 +92,7 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         ("proposed_by", "ALTER TABLE candidates ADD COLUMN proposed_by TEXT NOT NULL DEFAULT ''"),
         ("proposed_name", "ALTER TABLE candidates ADD COLUMN proposed_name TEXT NOT NULL DEFAULT ''"),
         ("proposed_why", "ALTER TABLE candidates ADD COLUMN proposed_why TEXT NOT NULL DEFAULT ''"),
+        ("role_json", "ALTER TABLE candidates ADD COLUMN role_json TEXT NOT NULL DEFAULT ''"),
     ] {
         if !candidate_columns.iter().any(|c| c == name) {
             conn.execute(ddl, [])
@@ -124,6 +131,7 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             name TEXT NOT NULL,
             position TEXT NOT NULL,
             title TEXT NOT NULL,
+            dept TEXT NOT NULL DEFAULT '',
             tone TEXT NOT NULL,
             variant INTEGER NOT NULL,
             duties TEXT NOT NULL,
@@ -177,7 +185,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             stage TEXT NOT NULL DEFAULT 'open',
             proposed_by TEXT NOT NULL DEFAULT '',
             proposed_name TEXT NOT NULL DEFAULT '',
-            proposed_why TEXT NOT NULL DEFAULT ''
+            proposed_why TEXT NOT NULL DEFAULT '',
+            role_json TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS approval_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -286,23 +295,31 @@ fn parse_list(raw: String) -> Vec<String> {
 }
 
 fn hand_from_row(row: &Row<'_>) -> rusqlite::Result<Hand> {
+    let position: String = row.get(2)?;
+    let stored_dept: String = row.get(4)?;
+    let dept = if stored_dept.trim().is_empty() {
+        find_position(&position).map(|p| p.dept.to_string()).unwrap_or_else(|| "Team".to_string())
+    } else {
+        stored_dept
+    };
     Ok(Hand {
         id: row.get(0)?,
         name: row.get(1)?,
-        position: row.get(2)?,
+        position,
         title: row.get(3)?,
-        tone: row.get(4)?,
-        variant: row.get(5)?,
-        duties: parse_list(row.get(6)?),
-        tools: parse_list(row.get(7)?),
-        signoff: parse_list(row.get(8)?),
-        model: row.get(9)?,
-        hired_at: row.get(10)?,
+        dept,
+        tone: row.get(5)?,
+        variant: row.get(6)?,
+        duties: parse_list(row.get(7)?),
+        tools: parse_list(row.get(8)?),
+        signoff: parse_list(row.get(9)?),
+        model: row.get(10)?,
+        hired_at: row.get(11)?,
     })
 }
 
 const HAND_COLS: &str =
-    "id, name, position, title, tone, variant, duties, tools, signoff, model, hired_at";
+    "id, name, position, title, dept, tone, variant, duties, tools, signoff, model, hired_at";
 
 pub fn list_hands(conn: &Connection) -> Result<Vec<Hand>, String> {
     let mut stmt = conn
@@ -421,14 +438,15 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         status: row.get(3)?,
         owner_id: row.get(4)?,
         owner_name: row.get(5)?,
-        owner_tone: row.get(6)?,
-        owner_variant: row.get(7)?,
-        created_at: row.get(8)?,
-        updated_at: row.get(9)?,
+        owner_title: row.get(6)?,
+        owner_tone: row.get(7)?,
+        owner_variant: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
     })
 }
 
-const JOB_SELECT: &str = "SELECT j.id, j.title, j.detail, j.status, j.owner_id, h.name, h.tone, h.variant, j.created_at, j.updated_at
+const JOB_SELECT: &str = "SELECT j.id, j.title, j.detail, j.status, j.owner_id, h.name, h.title, h.tone, h.variant, j.created_at, j.updated_at
      FROM jobs j JOIN hands h ON h.id = j.owner_id";
 
 pub fn list_jobs(conn: &Connection) -> Result<Vec<Job>, String> {
@@ -611,7 +629,40 @@ fn name_hash(input: &str) -> i64 {
     hash.abs()
 }
 
+pub fn custom_position_id(title: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in title.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "custom-role".to_string()
+    } else {
+        format!("custom-{slug}")
+    }
+}
+
 pub fn hire_hand_conn(conn: &Connection, name: &str, position: &str, model: &str) -> Result<Hand, String> {
+    hire_hand_with_role_conn(conn, name, position, model, None)
+}
+
+/// Hire a hand into a built-in position (`role` is None) or a custom role.
+pub fn hire_hand_with_role_conn(
+    conn: &Connection,
+    name: &str,
+    position: &str,
+    model: &str,
+    role: Option<&CustomRoleInput>,
+) -> Result<Hand, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Give the hand a name.".to_string());
@@ -619,20 +670,105 @@ pub fn hire_hand_conn(conn: &Connection, name: &str, position: &str, model: &str
     if name.chars().count() > 32 {
         return Err("Keep the name to 32 characters or fewer.".to_string());
     }
-    let def = find_position(position).ok_or_else(|| format!("Unknown position: {position}"))?;
-    let variant = (def.variant + name_hash(name) % 2) % 4;
-    let duties = serde_json::to_string(&def.duties).unwrap_or_else(|_| "[]".to_string());
-    let tools = serde_json::to_string(&def.tools).unwrap_or_else(|_| "[]".to_string());
-    let signoff = serde_json::to_string(&def.signoff).unwrap_or_else(|_| "[]".to_string());
+    let (position_id, title, dept, tone, base_variant, duties_v, tools_v, signoff_v) = match role {
+        None => {
+            let def = find_position(position).ok_or_else(|| format!("Unknown position: {position}"))?;
+            (
+                def.id.to_string(),
+                def.title.to_string(),
+                def.dept.to_string(),
+                def.tone.to_string(),
+                def.variant,
+                def.duties.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                def.tools.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                def.signoff.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            )
+        }
+        Some(input) => {
+            let title = input.title.trim();
+            if title.is_empty() {
+                return Err("Give the custom role a title.".to_string());
+            }
+            if title.chars().count() > 64 {
+                return Err("Keep the role title to 64 characters or fewer.".to_string());
+            }
+            let dept = if input.dept.trim().is_empty() { "Team" } else { input.dept.trim() };
+            if dept.chars().count() > 40 {
+                return Err("Keep the department to 40 characters or fewer.".to_string());
+            }
+            let tone = if input.tone.trim().is_empty() { "blue" } else { input.tone.trim() };
+            if !TONES.contains(&tone) {
+                return Err(format!("Unknown colour \"{tone}\". Use one of: {}.", TONES.join(", ")));
+            }
+            let mut duties: Vec<String> = input
+                .duties
+                .iter()
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty())
+                .collect();
+            if duties.is_empty() {
+                duties.push(format!("Own {title} work on the board and report clearly."));
+            }
+            if duties.len() > 8 {
+                return Err("Keep the duty list to 8 lines or fewer.".to_string());
+            }
+            if let Some(long) = duties.iter().find(|d| d.chars().count() > 160) {
+                return Err(format!("Keep each duty to 160 characters or fewer: {}", long.chars().take(40).collect::<String>()));
+            }
+            let mut tools: Vec<String> = Vec::new();
+            for tool in &input.tools {
+                let clean = tool.trim();
+                if clean.is_empty() {
+                    continue;
+                }
+                if !ALL_TOOLS.contains(&clean) {
+                    return Err(format!("Unknown tool \"{clean}\". Use only real Roster tools."));
+                }
+                if !tools.iter().any(|t| t == clean) {
+                    tools.push(clean.to_string());
+                }
+            }
+            if tools.is_empty() {
+                tools = ALL_TOOLS.iter().map(|t| t.to_string()).collect();
+            }
+            let signoff = vec!["Anything that leaves the company needs Teck's approval.".to_string()];
+            let position_id = if find_position(position).is_some() && position.trim().is_empty() == false {
+                position.to_string()
+            } else if position.trim().starts_with("custom-") {
+                position.trim().to_string()
+            } else {
+                custom_position_id(title)
+            };
+            (position_id, title.to_string(), dept.to_string(), tone.to_string(), 0, duties, tools, signoff)
+        }
+    };
+    let variant = (base_variant + name_hash(name) % 2) % 4;
+    let duties = serde_json::to_string(&duties_v).unwrap_or_else(|_| "[]".to_string());
+    let tools = serde_json::to_string(&tools_v).unwrap_or_else(|_| "[]".to_string());
+    let signoff = serde_json::to_string(&signoff_v).unwrap_or_else(|_| "[]".to_string());
     let now = now_ms();
     conn.execute(
-        "INSERT INTO hands(name, position, title, tone, variant, duties, tools, signoff, model, hired_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![name, def.id, def.title, def.tone, variant, duties, tools, signoff, model.trim(), now],
+        "INSERT INTO hands(name, position, title, dept, tone, variant, duties, tools, signoff, model, hired_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![name, position_id, title, dept, tone, variant, duties, tools, signoff, model.trim(), now],
     )
     .map_err(|e| format!("Could not hire the hand: {e}"))?;
     let id = conn.last_insert_rowid();
     get_hand(conn, id)?.ok_or_else(|| "The new hand could not be read back.".to_string())
+}
+
+/// Folder-level hire with an optional custom role (used by the Hire dialog and tests).
+pub fn hire_hand_with_role(
+    folder: &Path,
+    name: &str,
+    position: &str,
+    model: &str,
+    role: Option<&CustomRoleInput>,
+) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        hire_hand_with_role_conn(conn, name, position, model, role)?;
+        load_state_conn(conn, folder)
+    })
 }
 
 /* ------------------------------------------------------------------- jobs */
@@ -656,6 +792,21 @@ pub fn add_job_conn(conn: &Connection, title: &str, detail: &str, owner_id: i64)
     .map_err(|e| format!("Could not add the job: {e}"))?;
     let id = conn.last_insert_rowid();
     get_job(conn, id)?.ok_or_else(|| "The new job could not be read back.".to_string())
+}
+
+pub fn assign_job_conn(conn: &Connection, job_id: i64, owner_id: i64) -> Result<Job, String> {
+    if get_job(conn, job_id)?.is_none() {
+        return Err(format!("Job {job_id} does not exist."));
+    }
+    if get_hand(conn, owner_id)?.is_none() {
+        return Err("A job needs one hand owner.".to_string());
+    }
+    conn.execute(
+        "UPDATE jobs SET owner_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![owner_id, now_ms(), job_id],
+    )
+    .map_err(|e| format!("Could not assign the job: {e}"))?;
+    get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())
 }
 
 pub fn move_job_conn(conn: &Connection, job_id: i64, status: &str) -> Result<Job, String> {

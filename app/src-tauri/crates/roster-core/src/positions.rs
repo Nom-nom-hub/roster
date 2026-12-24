@@ -11,9 +11,10 @@ pub struct PositionDef {
     pub signoff: &'static [&'static str],
 }
 
-pub const ALL_TOOLS: [&str; 10] = [
+pub const ALL_TOOLS: [&str; 11] = [
     "add_job",
     "move_job",
+    "assign_job",
     "request_approval",
     "propose_rule",
     "report_incident",

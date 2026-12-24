@@ -2,10 +2,10 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::db::{
-    add_incident_conn, add_job_conn, add_rule_conn, get_job, hand_allows_tool, list_jobs, list_rules,
-    move_job_with_detail_conn, request_approval_conn,
+    add_incident_conn, add_job_conn, add_rule_conn, assign_job_conn, get_job, hand_allows_tool,
+    list_hands, list_jobs, list_rules, move_job_with_detail_conn, request_approval_conn,
 };
-use crate::models::{Hand, ToolAction};
+use crate::models::{CustomRoleInput, Hand, ToolAction};
 
 /// JSON schemas for the tools a hand is allowed to use. Only tools on the
 /// hand's record are advertised to the model.
@@ -17,14 +17,30 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "add_job",
-                    "description": "Add a job to the shared job board. You become the owner of the job. Use this for work the team agrees on.",
+                    "description": "Add a job to the shared job board. You become the owner unless you name another hand with owner (for example the Ops hand for ops work). Use this for work the team agrees on.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "title": { "type": "string", "description": "Short job title, 140 characters or fewer." },
-                            "detail": { "type": "string", "description": "Optional detail about what done looks like." }
+                            "detail": { "type": "string", "description": "Optional detail about what done looks like." },
+                            "owner": { "type": "string", "description": "Optional hand name or role to own the job. Leave empty to own it yourself." }
                         },
                         "required": ["title"]
+                    }
+                }
+            }),
+            "assign_job" => json!({
+                "type": "function",
+                "function": {
+                    "name": "assign_job",
+                    "description": "Assign a job on the shared board to the hand whose role owns that work (ops work to the Ops hand, and so on). No approval is needed. Do not ask Teck who should own which job; decide by role and tell him in one line.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
+                            "owner": { "type": "string", "description": "The hand's name, role or title (for example \"Jan\", \"Ops\" or \"Developer\")." }
+                        },
+                        "required": ["job", "owner"]
                     }
                 }
             }),
@@ -103,14 +119,19 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "open_candidate",
-                    "description": "Open a candidate bot for one of the six real positions in Roster. The candidate is a bot in this app, not a person, and is not on the roster yet.",
+                    "description": "Open a candidate bot for a role in Roster. Use one of the six built-in positions (chief-of-staff, sales, finance, support, ops, marketing) when one fits, otherwise invent the role that fits (for example Developer, QA or Designer) by setting title, dept, duties, tone and tools. The candidate is a bot in this app, not a person, and is not on the roster yet.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "position": { "type": "string", "enum": ["chief-of-staff", "sales", "finance", "support", "ops", "marketing"], "description": "One of the six real positions." },
-                            "reason": { "type": "string", "description": "Why the team needs this role, in one line." }
+                            "position": { "type": "string", "description": "A built-in position id (chief-of-staff, sales, finance, support, ops, marketing) or a custom role title such as Developer, QA or Designer." },
+                            "reason": { "type": "string", "description": "Why the team needs this role, in one line." },
+                            "title": { "type": "string", "description": "Custom role title, for example Developer, QA or Designer. Set this to make a custom role." },
+                            "dept": { "type": "string", "description": "Custom role department, for example Engineering or Product." },
+                            "duties": { "type": "array", "items": { "type": "string" }, "description": "A short list of 2 to 4 real duties for the custom role." },
+                            "tone": { "type": "string", "enum": ["brown", "orange", "red", "green", "blue", "purple", "pink"], "description": "A colour from the Roster palette." },
+                            "tools": { "type": "array", "items": { "type": "string", "enum": ["add_job", "move_job", "assign_job", "request_approval", "propose_rule", "report_incident", "list_board", "open_candidate", "ask_candidate", "propose_hire", "endorse_hire"] }, "description": "The tool set on the custom role's record. Leave empty for all tools." }
                         },
-                        "required": ["position", "reason"]
+                        "required": ["reason"]
                     }
                 }
             }),
@@ -133,13 +154,19 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "propose_hire",
-                    "description": "Propose an interviewed candidate for a hire under a name with a one-line reason. When the company has a Chief of Staff, any other hand's proposal waits for the Chief of Staff to endorse it in # general before a hire card goes to Teck. The Chief of Staff's own proposal goes straight to Teck as a card that says the Chief of Staff agreed. With no Chief of Staff, any hand's proposal goes straight to Teck. Approving a card creates the hand for real; Edit changes the name or role; Discard adds nobody.",
+                    "description": "Propose an interviewed candidate for a hire under a name with a one-line reason. You may also set a custom role's title, dept, duties, tone and tools here. When the company has a Chief of Staff, any other hand's proposal waits for the Chief of Staff to endorse it in # general before a hire card goes to Teck. The Chief of Staff's own proposal goes straight to Teck as a card that says the Chief of Staff agreed. With no Chief of Staff, any hand's proposal goes straight to Teck. Approving a card creates the hand for real; Edit changes the name or role; Discard adds nobody.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "candidate": { "type": "integer", "description": "The candidate id returned by open_candidate." },
                             "name": { "type": "string", "description": "The bot's name, 32 characters or fewer." },
-                            "why": { "type": "string", "description": "One line on why this candidate fits." }
+                            "why": { "type": "string", "description": "One line on why this candidate fits." },
+                            "position": { "type": "string", "description": "Optional custom role title or built-in position id to set or refine the role." },
+                            "title": { "type": "string", "description": "Optional custom role title, for example Developer, QA or Designer." },
+                            "dept": { "type": "string", "description": "Optional custom role department." },
+                            "duties": { "type": "array", "items": { "type": "string" }, "description": "Optional short list of duties for the custom role." },
+                            "tone": { "type": "string", "enum": ["brown", "orange", "red", "green", "blue", "purple", "pink"], "description": "Optional colour from the Roster palette." },
+                            "tools": { "type": "array", "items": { "type": "string", "enum": ["add_job", "move_job", "assign_job", "request_approval", "propose_rule", "report_incident", "list_board", "open_candidate", "ask_candidate", "propose_hire", "endorse_hire"] }, "description": "Optional tool set for the custom role." }
                         },
                         "required": ["candidate", "name", "why"]
                     }
@@ -171,6 +198,95 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty())
+}
+
+fn arg_str_array(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| item.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Read a custom role from tool arguments when any role field is present.
+fn role_from_args(args: &Value) -> Option<CustomRoleInput> {
+    let mut title = arg_str(args, "title").unwrap_or("").to_string();
+    let dept = arg_str(args, "dept").unwrap_or("").to_string();
+    let duties = arg_str_array(args, "duties");
+    let tone = arg_str(args, "tone").unwrap_or("").to_string();
+    let tools = arg_str_array(args, "tools");
+    let other_fields = !dept.is_empty() || !duties.is_empty() || !tone.is_empty() || !tools.is_empty();
+    if title.is_empty() {
+        if let Some(position) = arg_str(args, "position") {
+            if crate::positions::find_position(position).is_none() {
+                if other_fields {
+                    title = crate::hire::title_case(position);
+                } else {
+                    // Let open_candidate's position path title-case the custom role.
+                    return None;
+                }
+            }
+        }
+    }
+    if title.is_empty() && !other_fields {
+        return None;
+    }
+    Some(CustomRoleInput { title, dept, duties, tone, tools })
+}
+
+fn normalize_hand_token(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('@')
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .to_lowercase()
+}
+
+/// Resolve a hand by id, name, first name, role or title.
+fn resolve_hand(conn: &Connection, reference: &str) -> Result<Hand, String> {
+    let cleaned = reference.trim().trim_start_matches('#');
+    let hands = list_hands(conn)?;
+    if hands.is_empty() {
+        return Err("There are no hands on the team yet.".to_string());
+    }
+    if let Ok(id) = cleaned.parse::<i64>() {
+        if let Some(hand) = hands.iter().find(|h| h.id == id) {
+            return Ok(hand.clone());
+        }
+    }
+    let token = normalize_hand_token(cleaned);
+    let matches = |hand: &Hand| {
+        let full = hand.name.to_lowercase().replace(' ', "");
+        let first = hand.name.split_whitespace().next().unwrap_or("").to_lowercase();
+        let title_dash = hand.title.to_lowercase().replace(' ', "-");
+        let title_plain = hand.title.to_lowercase().replace(' ', "");
+        let dept = hand.dept.to_lowercase().replace(' ', "");
+        [
+            normalize_hand_token(&hand.name),
+            full,
+            first,
+            normalize_hand_token(&hand.title),
+            title_dash,
+            title_plain,
+            hand.position.to_lowercase(),
+            hand.position.trim_start_matches("custom-").to_string(),
+            dept,
+        ]
+        .iter()
+        .any(|candidate| candidate == &token)
+    };
+    if let Some(hand) = hands.iter().find(|h| matches(h)) {
+        return Ok(hand.clone());
+    }
+    let known: Vec<String> = hands.iter().map(|h| format!("{} ({})", h.name, h.title)).collect();
+    Err(format!(
+        "No hand matches \"{reference}\". Hands on the team: {}",
+        known.join("; ")
+    ))
 }
 
 /// Resolve a job reference (id or title, exact or partial) to a job id.
@@ -222,8 +338,27 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
         "add_job" => {
             let title = arg_str(args, "title").ok_or_else(|| "add_job needs a title.".to_string())?;
             let detail = arg_str(args, "detail").unwrap_or("");
-            let job = add_job_conn(conn, title, detail, hand.id)?;
-            Ok(format!("Added job #{} \"{}\" to the board with {} as owner.", job.id, job.title, hand.name))
+            let owner = match arg_str(args, "owner") {
+                Some(reference) => resolve_hand(conn, reference)?,
+                None => hand.clone(),
+            };
+            let job = add_job_conn(conn, title, detail, owner.id)?;
+            Ok(format!("Added job #{} \"{}\" to the board with {} as owner.", job.id, job.title, owner.name))
+        }
+        "assign_job" => {
+            let reference = match args.get("job") {
+                Some(Value::Number(n)) => n.to_string(),
+                Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => return Err("assign_job needs a job id or title.".to_string()),
+            };
+            let owner_ref = arg_str(args, "owner").ok_or_else(|| "assign_job needs an owner hand name or role.".to_string())?;
+            if normalize_hand_token(owner_ref) == "teck" {
+                return Err("Teck's own jobs stay with Teck. Pick a hand for this job.".to_string());
+            }
+            let job_id = resolve_job(conn, &reference)?;
+            let owner = resolve_hand(conn, owner_ref)?;
+            let job = assign_job_conn(conn, job_id, owner.id)?;
+            Ok(format!("Assigned job #{} \"{}\" to {} ({}).", job.id, job.title, owner.name, owner.title))
         }
         "move_job" => {
             let reference = match args.get("job") {
@@ -301,11 +436,12 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
             Ok(lines.join("\n"))
         }
         "open_candidate" => {
-            let position = arg_str(args, "position").ok_or_else(|| "open_candidate needs a position.".to_string())?;
+            let position = arg_str(args, "position").unwrap_or("");
             let reason = arg_str(args, "reason").unwrap_or("");
-            let candidate = crate::hire::open_candidate_conn(conn, position, reason)?;
+            let role = role_from_args(args);
+            let candidate = crate::hire::open_candidate_with_role_conn(conn, position, reason, role.as_ref())?;
             Ok(format!(
-                "Candidate #{} opened for {} ({}). It is not hired yet and has no channel. Profile: {} Ask it two or three real questions with ask_candidate, then bring Teck the pick with propose_hire.",
+                "Candidate #{} opened for {} ({}). It is not hired yet and has no channel. Profile: {} Ask it two real questions with ask_candidate, then bring Teck the pick with propose_hire.",
                 candidate.id, candidate.title, candidate.position, candidate.profile
             ))
         }
@@ -317,6 +453,10 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
                 .ok_or_else(|| "propose_hire needs the candidate id.".to_string())?;
             let name = arg_str(args, "name").ok_or_else(|| "propose_hire needs a name for the bot.".to_string())?;
             let why = arg_str(args, "why").ok_or_else(|| "propose_hire needs a one-line reason.".to_string())?;
+            if let Some(role) = role_from_args(args) {
+                let hint = arg_str(args, "position").unwrap_or("");
+                crate::hire::update_candidate_role_conn(conn, candidate_id, hint, &role)?;
+            }
             match crate::hire::request_hire_conn(conn, hand, candidate_id, name, why)? {
                 crate::hire::HireRequestOutcome::Card(approval) => Ok(format!(
                     "Approval #{} is waiting on Teck's card to hire {} as {}. The card says the Chief of Staff agreed. Nothing happens until Teck approves; Edit can change the name or role and Discard adds nobody.",
@@ -347,12 +487,20 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
 pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
     match name {
         "add_job" => format!("Added job: {}", arg_str(args, "title").unwrap_or("untitled")),
+        "assign_job" => format!(
+            "Assigned job {} to {}",
+            arg_str(args, "job").unwrap_or("job"),
+            arg_str(args, "owner").unwrap_or("a hand")
+        ),
         "move_job" => format!(
             "Moved \"{}\" to {}",
             arg_str(args, "job").unwrap_or("job"),
             arg_str(args, "status").unwrap_or("?").to_lowercase()
         ),
-        "open_candidate" => format!("Opened a {} candidate", arg_str(args, "position").unwrap_or("?")),
+        "open_candidate" => format!(
+            "Opened a {} candidate",
+            arg_str(args, "title").or_else(|| arg_str(args, "position")).unwrap_or("?")
+        ),
         "ask_candidate" => "Interviewed a candidate".to_string(),
         "propose_hire" => format!("Proposed a hire: {}", arg_str(args, "name").unwrap_or("candidate")),
         "endorse_hire" => {
@@ -415,6 +563,19 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 label: match id {
                     Some(i) => format!("moved job #{i} to {status}"),
                     None => format!("moved a job to {status}"),
+                },
+            }
+        }
+        "assign_job" => {
+            let id = first_number_after(result, "Assigned job #");
+            let owner = result.split_once(" to ").map(|(_, rest)| rest.split(" (").next().unwrap_or(rest).trim().to_string()).unwrap_or_default();
+            ToolAction {
+                kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
+                id,
+                label: match id {
+                    Some(i) if !owner.is_empty() => format!("assigned job #{i} to {owner}"),
+                    Some(i) => format!("assigned job #{i}"),
+                    None => "assigned a job".to_string(),
                 },
             }
         }

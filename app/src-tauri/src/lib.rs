@@ -138,9 +138,15 @@ fn load_state(app: AppHandle) -> Result<core::CompanyState, String> {
 }
 
 #[tauri::command]
-fn hire_hand(app: AppHandle, name: String, position: String, model: String) -> Result<core::CompanyState, String> {
+fn hire_hand(
+    app: AppHandle,
+    name: String,
+    position: String,
+    model: String,
+    custom: Option<core::CustomRoleInput>,
+) -> Result<core::CompanyState, String> {
     let folder = company_dir(&app)?;
-    core::hire_hand(&folder, &name, &position, &model)
+    core::hire_hand_with_role(&folder, &name, &position, &model, custom.as_ref())
 }
 
 #[tauri::command]
@@ -214,6 +220,90 @@ async fn check_update() -> Result<core::UpdateInfo, String> {
 }
 
 #[tauri::command]
+async fn download_update(url: String) -> Result<String, String> {
+    if !url.starts_with(core::update::RELEASE_DOWNLOAD_PREFIX) {
+        return Err("The update link is not a Roster release file.".to_string());
+    }
+    let dest = std::env::temp_dir().join("roster-update-setup.exe");
+    core::update::download_update_file(&url, &dest).await?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn install_update(app: AppHandle, setup_path: String) -> Result<(), String> {
+    let setup = PathBuf::from(&setup_path);
+    let name = setup
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if name != "roster-update-setup.exe" || !setup.is_file() {
+        return Err("The downloaded update file is missing. Download the update again.".to_string());
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("Could not find the Roster app: {e}"))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let batch = std::env::temp_dir().join("roster-update-install.cmd");
+        let script = format!(
+            "@echo off\r\nping 127.0.0.1 -n 4 >nul\r\nstart /wait \"\" \"{}\" /S\r\nstart \"\" \"{}\"\r\n",
+            setup.display(),
+            exe.display()
+        );
+        std::fs::write(&batch, script).map_err(|e| format!("Could not prepare the installer: {e}"))?;
+        Command::new("cmd")
+            .args(["/C", batch.to_string_lossy().as_ref()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("Could not start the installer: {e}"))?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, exe);
+        Err("In-app updates install on Windows only.".to_string())
+    }
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let url = url.trim();
+    if !url.starts_with("https://github.com/Nom-nom-hub/roster/releases") {
+        return Err("Only Roster release links can be opened.".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::process::Command;
+        Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| format!("Could not open your browser: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Could not open your browser: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Could not open your browser: {e}"))?;
+        Ok(())
+    }
+}
+
+#[tauri::command]
 fn send_message(
     app: AppHandle,
     chats: State<'_, Chats>,
@@ -273,6 +363,9 @@ pub fn run() {
             save_settings,
             test_provider,
             check_update,
+            download_update,
+            install_update,
+            open_external,
             send_message,
             stop_chat
         ])
