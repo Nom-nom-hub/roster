@@ -1,7 +1,7 @@
 export type Tone = 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'pink';
 export type FaceState = 'idle' | 'working' | 'thinking' | 'happy' | 'tired';
 export type JobStatus = 'backlog' | 'open' | 'doing' | 'done';
-export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other';
+export type ApprovalKind = 'email' | 'message' | 'payment' | 'post' | 'other' | 'hire';
 
 export interface Company {
   name: string;
@@ -59,6 +59,21 @@ export interface Job {
   updatedAt: number;
 }
 
+export interface InterviewQa {
+  question: string;
+  answer: string;
+}
+
+export interface HireDraft {
+  candidateId: number;
+  name: string;
+  position: string;
+  title: string;
+  why: string;
+  profile: string;
+  interview: InterviewQa[];
+}
+
 export interface Approval {
   id: number;
   handId: number | null;
@@ -71,6 +86,7 @@ export interface Approval {
   createdAt: number;
   decidedAt: number | null;
   decidedBy: string | null;
+  hire?: HireDraft | null;
 }
 
 export interface LogEntry {
