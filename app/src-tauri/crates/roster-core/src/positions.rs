@@ -11,7 +11,7 @@ pub struct PositionDef {
     pub signoff: &'static [&'static str],
 }
 
-pub const ALL_TOOLS: [&str; 29] = [
+pub const ALL_TOOLS: [&str; 45] = [
     "add_job",
     "move_job",
     "assign_job",
@@ -41,7 +41,39 @@ pub const ALL_TOOLS: [&str; 29] = [
     "set_waiting",
     "create_channel",
     "start_direct_chat",
+    "sales_records",
+    "save_contact",
+    "save_deal",
+    "support_records",
+    "save_ticket",
+    "add_ticket_note",
+    "escalate_ticket",
+    "log_refund",
+    "finance_records",
+    "save_spend",
+    "save_invoice",
+    "ops_records",
+    "save_supplier",
+    "save_order",
+    "save_schedule",
+    "set_blocker",
 ];
+
+/// The role that owns a record tool, or None for a shared tool.
+pub fn record_tool_role(tool: &str) -> Option<&'static str> {
+    match tool {
+        "sales_records" | "save_contact" | "save_deal" => Some("sales"),
+        "support_records" | "save_ticket" | "add_ticket_note" | "escalate_ticket" | "log_refund" => Some("support"),
+        "finance_records" | "save_spend" | "save_invoice" => Some("finance"),
+        "ops_records" | "save_supplier" | "save_order" | "save_schedule" | "set_blocker" => Some("ops"),
+        _ => None,
+    }
+}
+
+/// True when the tool reads or writes a role's own work records.
+pub fn is_record_tool(tool: &str) -> bool {
+    record_tool_role(tool).is_some()
+}
 
 pub const POSITIONS: [PositionDef; 6] = [
     PositionDef {

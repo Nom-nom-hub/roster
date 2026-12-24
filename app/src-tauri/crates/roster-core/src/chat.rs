@@ -405,6 +405,7 @@ pub fn system_prompt_with_since(
     out.push_str("- Hands divide work by role: assign_job or edit_job owner to the hand whose role owns it, and tell the owner in one line. Only jobs the owner says are their own stay with them.\n");
     out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that would leave the app in request_approval; nothing is sent until the owner approves.\n");
     out.push_str("- A card shows the owner your exact words, and the owner can edit them before deciding; the edited text is the final one. Only a real card that the owner approved counts as a decision: a draft, a plan or a chat line is not approval.\n");
+    out.push_str("- Keep your role's real records in your own role record tools, not only in chat. Read them before you act, never invent a record, and never touch another role's records.\n");
     out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Keep team talk to one or two sentences. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n\n");
 
     // Team.

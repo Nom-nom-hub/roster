@@ -31,7 +31,7 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 
-const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat'];
+const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat', 'sales_records', 'save_contact', 'save_deal', 'support_records', 'save_ticket', 'add_ticket_note', 'escalate_ticket', 'log_refund', 'finance_records', 'save_spend', 'save_invoice', 'ops_records', 'save_supplier', 'save_order', 'save_schedule', 'set_blocker'];
 const RELEASES_API = 'https://api.github.com/repos/Nom-nom-hub/roster/releases/latest';
 const RELEASES_PAGE = 'https://github.com/Nom-nom-hub/roster/releases';
 
@@ -132,6 +132,15 @@ function load(): CompanyState | null {
     state.archivedJobs = state.jobs.filter((j) => j.archived);
     state.notifications = state.notifications ?? [];
     state.audit = state.audit ?? [];
+    state.sales = { contacts: state.sales?.contacts ?? [], deals: state.sales?.deals ?? [] };
+    state.support = { tickets: (state.support?.tickets ?? []).map((t) => ({ ...t, escalated: t.escalated ?? false, escalationApprovalId: t.escalationApprovalId ?? null, notes: t.notes ?? [] })), refunds: state.support?.refunds ?? [] };
+    state.finance = { spend: state.finance?.spend ?? [], invoices: state.finance?.invoices ?? [] };
+    state.ops = {
+      suppliers: state.ops?.suppliers ?? [],
+      orders: state.ops?.orders ?? [],
+      schedules: state.ops?.schedules ?? [],
+      blocker: state.ops?.blocker ?? { line: '', updatedAt: 0, updatedBy: '' },
+    };
     return state;
   } catch {
     return null;
@@ -225,6 +234,15 @@ export function createPreviewApi(): RosterApi {
       archivedJobs: (state.jobs ?? []).filter((j) => j.archived),
       notifications: state.notifications ?? [],
       audit: state.audit ?? [],
+      sales: { contacts: state.sales?.contacts ?? [], deals: state.sales?.deals ?? [] },
+      support: { tickets: state.support?.tickets ?? [], refunds: state.support?.refunds ?? [] },
+      finance: { spend: state.finance?.spend ?? [], invoices: state.finance?.invoices ?? [] },
+      ops: {
+        suppliers: state.ops?.suppliers ?? [],
+        orders: state.ops?.orders ?? [],
+        schedules: state.ops?.schedules ?? [],
+        blocker: state.ops?.blocker ?? { line: '', updatedAt: 0, updatedBy: '' },
+      },
     };
     save(next);
     return next;
@@ -254,7 +272,7 @@ export function createPreviewApi(): RosterApi {
     inTauri: false,
     async bootstrap(): Promise<Bootstrap> {
       return {
-        version: '0.0.7',
+        version: '0.0.8',
         state: load(),
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -287,6 +305,10 @@ export function createPreviewApi(): RosterApi {
         archivedJobs: [],
         notifications: [],
         audit: [],
+        sales: { contacts: [], deals: [] },
+        support: { tickets: [], refunds: [] },
+        finance: { spend: [], invoices: [] },
+        ops: { suppliers: [], orders: [], schedules: [], blocker: { line: '', updatedAt: 0, updatedBy: '' } },
       };
       return commit(state);
     },
@@ -804,7 +826,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.7';
+      const current = '0.0.8';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {

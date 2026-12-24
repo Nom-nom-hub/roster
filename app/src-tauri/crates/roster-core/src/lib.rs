@@ -4,6 +4,7 @@ pub mod hire;
 pub mod models;
 pub mod positions;
 pub mod provider;
+pub mod records;
 pub mod tools;
 pub mod update;
 

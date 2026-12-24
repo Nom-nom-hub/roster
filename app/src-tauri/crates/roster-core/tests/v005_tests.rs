@@ -266,8 +266,9 @@ fn company_database_in_0001_shape_gets_live_tools_and_open_candidate_works() {
     let state = load_state(&dir).expect("old database opens and migrates");
     let jan = state.hands[0].clone();
     assert_eq!(jan.name, "Jan");
-    assert_eq!(jan.tools.len(), ALL_TOOLS.len(), "every old hand gets the full current tool set");
-    for tool in ALL_TOOLS {
+    let expected_tools = effective_tools(&jan.position);
+    assert_eq!(jan.tools, expected_tools, "every old hand gets the current live tool set for its position");
+    for tool in &expected_tools {
         assert!(jan.tools.iter().any(|t| t == tool), "missing live tool {tool}");
     }
     assert_eq!(state.jobs[0].detail, "A detail with stray quote-bracket at the end");
@@ -287,8 +288,8 @@ fn company_database_in_0001_shape_gets_live_tools_and_open_candidate_works() {
     assert!(opened.contains("Developer"), "unexpected: {opened}");
 
     let prompt = system_prompt(&dir, &jan, "general", &state.hands, false);
-    for tool in ALL_TOOLS {
-        assert!(prompt.contains(tool), "prompt must list {tool}");
+    for tool in effective_tools(&jan.position) {
+        assert!(prompt.contains(&tool), "prompt must list {tool}");
     }
     assert!(!prompt.contains("Tools enabled on your record"));
     assert!(!prompt.contains("on your record"));
@@ -350,8 +351,8 @@ fn prompt_is_short_live_and_has_no_closed_jobs_or_repeated_rules() {
     assert!(prompt.contains("Open job number 1"));
     assert!(!prompt.contains("Open job number 20"), "open jobs are capped at 15");
     assert!(prompt.contains("(+5 more; use list_board)"));
-    for tool in ALL_TOOLS {
-        assert!(prompt.contains(tool), "all live tools must be present: {tool}");
+    for tool in effective_tools(&jan.position) {
+        assert!(prompt.contains(&tool), "all live tools must be present: {tool}");
     }
     assert!(prompt.contains("Custom roles are allowed"));
     assert!(prompt.contains("quick picks, not a limit"));

@@ -12,7 +12,7 @@ use crate::db::{
 use crate::models::{CardFact, CustomRoleInput, Hand, JobPatch, ToolAction, APPROVAL_KINDS};
 
 /// One plain line for each live tool, used by the prompt and the tool specs.
-pub const TOOL_LINES: [(&str, &str); 29] = [
+pub const TOOL_LINES: [(&str, &str); 45] = [
     ("add_job", "add a new job to the board; you own it unless you name another hand with owner"),
     ("move_job", "move a job (open -> doing -> done) and write the real deliverable in its detail"),
     ("assign_job", "give a job to the hand whose role owns that work"),
@@ -42,6 +42,22 @@ pub const TOOL_LINES: [(&str, &str); 29] = [
     ("set_waiting", "move a job to the real waiting state and say who it waits on"),
     ("create_channel", "ask the owner to create a new channel; nothing exists until the owner approves"),
     ("start_direct_chat", "open a direct chat record with another hand; the owner can read every direct chat"),
+    ("sales_records", "Sales only: read your contacts and deals (with stage, value, quote and follow-up dates)"),
+    ("save_contact", "Sales only: add or update a contact with company, email, phone, last contact and next follow-up date"),
+    ("save_deal", "Sales only: add or update a deal with contact, stage, value, next follow-up date and quote text"),
+    ("support_records", "Support only: read your tickets with their notes and refunds"),
+    ("save_ticket", "Support only: open a ticket or change its subject, requester, opened date or status"),
+    ("add_ticket_note", "Support only: add a note to a ticket's thread"),
+    ("escalate_ticket", "Support only: escalate a ticket to the owner with an approval card holding the exact reply text"),
+    ("log_refund", "Support only: log a refund under $250; $250 or more stops and raises an approval card"),
+    ("finance_records", "Finance only: read spend entries, invoices and the current month's spend total"),
+    ("save_spend", "Finance only: add or update a spend entry with vendor, amount, date and category"),
+    ("save_invoice", "Finance only: add or update an invoice with number, client, amount and payment status"),
+    ("ops_records", "Ops only: read suppliers, orders, schedules and the blocker flag"),
+    ("save_supplier", "Ops only: add or update a supplier with contact and terms"),
+    ("save_order", "Ops only: add or update an order with supplier, item, expected date and status"),
+    ("save_schedule", "Ops only: add or update a schedule entry with date, time and owner"),
+    ("set_blocker", "Ops only: set or clear the one-line blocker flag"),
 ];
 
 pub fn tool_line(name: &str) -> Option<&'static str> {
@@ -325,6 +341,151 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                 }),
                 &["candidate", "decision", "why"],
             ),
+            "sales_records" => tool_spec(name, "Sales only: read your contacts and deals.", json!({}), &[]),
+            "save_contact" => tool_spec(
+                name,
+                "Sales only: add a contact or update one. Give id to update an existing contact, or leave it out to add a new one.",
+                json!({
+                    "id": { "type": "integer", "description": "Contact id to update. Leave out to add a new contact." },
+                    "name": { "type": "string", "description": "Contact name." },
+                    "company": { "type": "string", "description": "Company name." },
+                    "email": { "type": "string", "description": "Email address." },
+                    "phone": { "type": "string", "description": "Phone number." },
+                    "last_contact": { "type": "string", "description": "Last contact date as YYYY-MM-DD, or empty." },
+                    "next_follow_up": { "type": "string", "description": "Next follow-up date as YYYY-MM-DD, or empty." },
+                    "notes": { "type": "string", "description": "Short notes." }
+                }),
+                &[],
+            ),
+            "save_deal" => tool_spec(
+                name,
+                "Sales only: add a deal or update one, including moving its stage. Stage is new, talking, quoted, won or lost. Give id to update an existing deal.",
+                json!({
+                    "id": { "type": "integer", "description": "Deal id to update. Leave out to add a new deal." },
+                    "title": { "type": "string", "description": "Deal title." },
+                    "contact": { "type": "integer", "description": "The contact id the deal belongs to." },
+                    "stage": { "type": "string", "enum": ["new", "talking", "quoted", "won", "lost"] },
+                    "value": { "type": "number", "description": "Deal value in dollars." },
+                    "next_follow_up": { "type": "string", "description": "Next follow-up date as YYYY-MM-DD, or empty." },
+                    "quote": { "type": "string", "description": "The exact quote text, when one was given." }
+                }),
+                &[],
+            ),
+            "support_records" => tool_spec(name, "Support only: read your tickets with notes and refunds.", json!({}), &[]),
+            "save_ticket" => tool_spec(
+                name,
+                "Support only: open a ticket or update one. Status is open, waiting or solved. Give id to update an existing ticket.",
+                json!({
+                    "id": { "type": "integer", "description": "Ticket id to update. Leave out to open a new ticket." },
+                    "subject": { "type": "string", "description": "Short ticket subject." },
+                    "requester": { "type": "string", "description": "Who asked for help." },
+                    "opened_date": { "type": "string", "description": "Opened date as YYYY-MM-DD. Defaults to today." },
+                    "status": { "type": "string", "enum": ["open", "waiting", "solved"] }
+                }),
+                &[],
+            ),
+            "add_ticket_note" => tool_spec(
+                name,
+                "Support only: add a note to a ticket's thread.",
+                json!({
+                    "ticket": { "type": "integer", "description": "The ticket id." },
+                    "content": { "type": "string", "description": "The note text." }
+                }),
+                &["ticket", "content"],
+            ),
+            "escalate_ticket" => tool_spec(
+                name,
+                "Support only: escalate a ticket to the owner. Raises a real approval card (kind other) with the exact reply text. Nothing is sent until the owner approves.",
+                json!({
+                    "ticket": { "type": "integer", "description": "The ticket id." },
+                    "reply": { "type": "string", "description": "The exact reply text the owner should approve." },
+                    "facts": { "type": "array", "items": { "type": "object", "properties": { "label": { "type": "string" }, "value": { "type": "string" } }, "required": ["label", "value"] }, "description": "Any extra facts the reply uses." }
+                }),
+                &["ticket", "reply"],
+            ),
+            "log_refund" => tool_spec(
+                name,
+                "Support only: log a refund under $250 on a ticket. A refund or credit of $250 or more stops: it raises an approval card for the owner and is not logged or promised until the owner approves.",
+                json!({
+                    "ticket": { "type": "integer", "description": "The ticket id." },
+                    "amount": { "type": "number", "description": "Refund amount in dollars." },
+                    "note": { "type": "string", "description": "The exact reply text for the customer." }
+                }),
+                &["ticket", "amount", "note"],
+            ),
+            "finance_records" => tool_spec(name, "Finance only: read spend entries, invoices and the current month's spend total.", json!({}), &[]),
+            "save_spend" => tool_spec(
+                name,
+                "Finance only: add a spend entry or update one. Give id to update an existing entry.",
+                json!({
+                    "id": { "type": "integer", "description": "Spend id to update. Leave out to add a new entry." },
+                    "vendor": { "type": "string", "description": "Who was paid." },
+                    "amount": { "type": "number", "description": "Amount in dollars." },
+                    "date": { "type": "string", "description": "Date as YYYY-MM-DD. Defaults to today." },
+                    "category": { "type": "string", "description": "Category, for example Software or Office." },
+                    "note": { "type": "string", "description": "Short note." }
+                }),
+                &[],
+            ),
+            "save_invoice" => tool_spec(
+                name,
+                "Finance only: add an invoice or update one, including its payment status. Status is unpaid, paid or overdue. Give id to update an existing invoice.",
+                json!({
+                    "id": { "type": "integer", "description": "Invoice id to update. Leave out to add a new invoice." },
+                    "number": { "type": "string", "description": "Invoice number." },
+                    "client": { "type": "string", "description": "Client name." },
+                    "amount": { "type": "number", "description": "Amount in dollars." },
+                    "status": { "type": "string", "enum": ["unpaid", "paid", "overdue"] },
+                    "due_date": { "type": "string", "description": "Due date as YYYY-MM-DD, or empty." }
+                }),
+                &[],
+            ),
+            "ops_records" => tool_spec(name, "Ops only: read suppliers, orders, schedules and the blocker flag.", json!({}), &[]),
+            "save_supplier" => tool_spec(
+                name,
+                "Ops only: add a supplier or update one. Give id to update an existing supplier.",
+                json!({
+                    "id": { "type": "integer", "description": "Supplier id to update. Leave out to add a new supplier." },
+                    "name": { "type": "string", "description": "Supplier name." },
+                    "contact": { "type": "string", "description": "Contact person, email or phone." },
+                    "terms": { "type": "string", "description": "Payment or delivery terms." }
+                }),
+                &[],
+            ),
+            "save_order" => tool_spec(
+                name,
+                "Ops only: add an order or update one. Status is planned, ordered, shipped, received or cancelled.",
+                json!({
+                    "id": { "type": "integer", "description": "Order id to update. Leave out to add a new order." },
+                    "supplier": { "type": "string", "description": "Supplier name." },
+                    "item": { "type": "string", "description": "What was ordered." },
+                    "expected_date": { "type": "string", "description": "Expected date as YYYY-MM-DD, or empty." },
+                    "status": { "type": "string", "enum": ["planned", "ordered", "shipped", "received", "cancelled"] },
+                    "note": { "type": "string", "description": "Short note." }
+                }),
+                &[],
+            ),
+            "save_schedule" => tool_spec(
+                name,
+                "Ops only: add a schedule entry or update one.",
+                json!({
+                    "id": { "type": "integer", "description": "Schedule id to update. Leave out to add a new entry." },
+                    "title": { "type": "string", "description": "What is scheduled." },
+                    "date": { "type": "string", "description": "Date as YYYY-MM-DD." },
+                    "time": { "type": "string", "description": "Time of day, for example 09:30." },
+                    "owner": { "type": "string", "description": "Who runs it." },
+                    "note": { "type": "string", "description": "Short note." }
+                }),
+                &[],
+            ),
+            "set_blocker" => tool_spec(
+                name,
+                "Ops only: set the one-line blocker flag, or clear it with an empty line.",
+                json!({
+                    "line": { "type": "string", "description": "One line of what is blocking. Empty clears the flag." }
+                }),
+                &["line"],
+            ),
             _ => continue,
         };
         specs.push(spec);
@@ -353,6 +514,13 @@ fn arg_i64(args: &Value, key: &str) -> Option<i64> {
     args.get(key).and_then(|v| {
         v.as_i64()
             .or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok()))
+    })
+}
+
+fn arg_f64(args: &Value, key: &str) -> Option<f64> {
+    args.get(key).and_then(|v| {
+        v.as_f64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('$').replace(',', "").parse().ok()))
     })
 }
 
@@ -548,6 +716,15 @@ pub fn dispatch_tool(conn: &Connection, hand: &Hand, name: &str, args: &Value) -
 /// Same as dispatch_tool, with the chat the hand is talking in so a card it
 /// raises knows which chat it belongs to.
 pub fn dispatch_tool_at(conn: &Connection, hand: &Hand, name: &str, args: &Value, current_channel: &str) -> Result<String, String> {
+    if let Some(role) = crate::positions::record_tool_role(name) {
+        if hand.position != role {
+            let role_title = crate::positions::find_position(role).map(|p| p.title).unwrap_or(role);
+            return Err(format!(
+                "Refused: the {name} tool reads and writes {role_title} records only. You are {} ({}), so you can read and write only your own role's records. Do not touch another role's records.",
+                hand.title, hand.position
+            ));
+        }
+    }
     if !hand_allows_tool(hand, name) {
         return Err(format!(
             "The {} tool is not part of this build for the {} role. Pick a tool from your live tool list.",
@@ -1011,6 +1188,294 @@ pub fn dispatch_tool_at(conn: &Connection, hand: &Hand, name: &str, args: &Value
             let why = arg_str(args, "why");
             crate::hire::endorse_hire_conn(conn, hand, candidate_id, decision, name, why)
         }
+        "sales_records" => {
+            let records = crate::records::list_sales_records(conn)?;
+            let today = crate::records::today_date();
+            if records.contacts.is_empty() && records.deals.is_empty() {
+                return Ok("No sales records yet. Use save_contact and save_deal to add real ones.".to_string());
+            }
+            let mut lines = Vec::new();
+            for c in &records.contacts {
+                lines.push(format!(
+                    "Contact #{}: {} ({}) email {} phone {} — last contact: {} — next follow-up: {}{}",
+                    c.id,
+                    c.name,
+                    if c.company.is_empty() { "no company" } else { &c.company },
+                    if c.email.is_empty() { "-" } else { &c.email },
+                    if c.phone.is_empty() { "-" } else { &c.phone },
+                    if c.last_contact.is_empty() { "not set" } else { &c.last_contact },
+                    if c.next_follow_up.is_empty() { "not set" } else { &c.next_follow_up },
+                    if crate::records::is_overdue("new", &c.next_follow_up, &today) { " (overdue)" } else { "" }
+                ));
+            }
+            for d in &records.deals {
+                lines.push(format!(
+                    "Deal #{}: {} — contact #{} {} — stage {} — value ${:.2} — next follow-up: {}{}{}",
+                    d.id,
+                    d.title,
+                    d.contact_id,
+                    d.contact_name,
+                    d.stage,
+                    d.value,
+                    if d.next_follow_up.is_empty() { "not set" } else { &d.next_follow_up },
+                    if crate::records::is_overdue(&d.stage, &d.next_follow_up, &today) { " (overdue)" } else { "" },
+                    if d.quote.is_empty() { String::new() } else { format!(" — quote: {}", d.quote) }
+                ));
+            }
+            Ok(lines.join("\n"))
+        }
+        "save_contact" => {
+            let id = arg_i64(args, "id");
+            let contact = crate::records::save_contact_conn(
+                conn,
+                &hand.name,
+                Some(hand.id),
+                id,
+                arg_str(args, "name"),
+                arg_str(args, "company"),
+                arg_str(args, "email"),
+                arg_str(args, "phone"),
+                arg_str(args, "last_contact"),
+                arg_str(args, "next_follow_up"),
+                arg_str(args, "notes"),
+            )?;
+            let verb = if id.is_some() { "Updated" } else { "Saved" };
+            Ok(format!("{} contact #{} {} ({}). Next follow-up: {}.", verb, contact.id, contact.name, if contact.company.is_empty() { "no company" } else { &contact.company }, if contact.next_follow_up.is_empty() { "not set" } else { &contact.next_follow_up }))
+        }
+        "save_deal" => {
+            let id = arg_i64(args, "id");
+            let contact_id = match arg_i64(args, "contact") {
+                Some(cid) => Some(cid),
+                None => match arg_str(args, "contact") {
+                    Some(name) => crate::records::list_contacts(conn)?
+                        .into_iter()
+                        .find(|c| c.name.eq_ignore_ascii_case(name) || c.name.to_lowercase().contains(&name.to_lowercase()))
+                        .map(|c| c.id),
+                    None => None,
+                },
+            };
+            let deal = crate::records::save_deal_conn(
+                conn,
+                &hand.name,
+                Some(hand.id),
+                id,
+                arg_str(args, "title"),
+                contact_id,
+                arg_str(args, "stage"),
+                arg_f64(args, "value"),
+                arg_str(args, "next_follow_up"),
+                arg_str(args, "quote"),
+            )?;
+            let verb = if id.is_some() { "Updated" } else { "Saved" };
+            let overdue = if crate::records::is_overdue(&deal.stage, &deal.next_follow_up, &crate::records::today_date()) { " This deal is overdue for follow-up." } else { "" };
+            Ok(format!(
+                "{} deal #{} \"{}\" for {}: stage {}, value ${:.2}, next follow-up {}.{}",
+                verb, deal.id, deal.title, deal.contact_name, deal.stage, deal.value,
+                if deal.next_follow_up.is_empty() { "not set" } else { &deal.next_follow_up }, overdue
+            ))
+        }
+        "support_records" => {
+            let records = crate::records::list_support_records(conn)?;
+            if records.tickets.is_empty() && records.refunds.is_empty() {
+                return Ok("No support records yet. Use save_ticket to open a real ticket.".to_string());
+            }
+            let mut lines = Vec::new();
+            for t in &records.tickets {
+                lines.push(format!(
+                    "Ticket #{} [{}] {} — requester {} — opened {} — {} notes{}",
+                    t.id,
+                    t.status,
+                    t.subject,
+                    t.requester,
+                    if t.opened_date.is_empty() { "not set" } else { &t.opened_date },
+                    t.notes.len(),
+                    if t.escalated { format!(" — escalated on approval card #{}", t.escalation_approval_id.unwrap_or(0)) } else { String::new() }
+                ));
+                for n in &t.notes {
+                    lines.push(format!("  note #{} ({}): {}", n.id, n.author, n.content));
+                }
+            }
+            for r in &records.refunds {
+                lines.push(format!(
+                    "Refund #{} on ticket #{}: ${:.2} by {} — {}",
+                    r.id, r.ticket_id, r.amount, r.actor, r.note
+                ));
+            }
+            Ok(lines.join("\n"))
+        }
+        "save_ticket" => {
+            let id = arg_i64(args, "id");
+            let ticket = crate::records::save_ticket_conn(
+                conn,
+                &hand.name,
+                Some(hand.id),
+                id,
+                arg_str(args, "subject"),
+                arg_str(args, "requester"),
+                arg_str(args, "opened_date"),
+                arg_str(args, "status"),
+            )?;
+            let verb = if id.is_some() { "Updated" } else { "Opened" };
+            Ok(format!(
+                "{} ticket #{} \"{}\" [{}] for {}, opened {}.",
+                verb, ticket.id, ticket.subject, ticket.status, ticket.requester,
+                if ticket.opened_date.is_empty() { "not set" } else { &ticket.opened_date }
+            ))
+        }
+        "add_ticket_note" => {
+            let ticket_id = arg_i64(args, "ticket").ok_or_else(|| "add_ticket_note needs the ticket id.".to_string())?;
+            let content = arg_str(args, "content").ok_or_else(|| "add_ticket_note needs the note text.".to_string())?;
+            let note = crate::records::add_ticket_note_conn(conn, &hand.name, Some(hand.id), ticket_id, content)?;
+            Ok(format!("Note #{} added to ticket #{ticket_id}.", note.id))
+        }
+        "escalate_ticket" => {
+            let ticket_id = arg_i64(args, "ticket").ok_or_else(|| "escalate_ticket needs the ticket id.".to_string())?;
+            let reply = arg_str(args, "reply")
+                .or_else(|| arg_str(args, "content"))
+                .ok_or_else(|| "escalate_ticket needs the exact reply text for the owner to approve.".to_string())?;
+            let facts = facts_from_args(args);
+            let (ticket, approval) = crate::records::escalate_ticket_conn(conn, hand, ticket_id, reply, &facts)?;
+            Ok(format!(
+                "Ticket #{} \"{}\" was escalated. Approval card #{} (kind other) is waiting on the owner with the exact reply text. Nothing has been sent; wait for the owner's decision.",
+                ticket.id, ticket.subject, approval.id
+            ))
+        }
+        "log_refund" => {
+            let ticket_id = arg_i64(args, "ticket").ok_or_else(|| "log_refund needs the ticket id.".to_string())?;
+            let amount = arg_f64(args, "amount").ok_or_else(|| "log_refund needs an amount in dollars.".to_string())?;
+            let note = arg_str(args, "note")
+                .or_else(|| arg_str(args, "reply"))
+                .ok_or_else(|| "log_refund needs the exact reply text for the customer.".to_string())?;
+            let refund = crate::records::log_refund_conn(conn, hand, ticket_id, amount, note)?;
+            Ok(format!(
+                "Logged refund #{} of ${:.2} on ticket #{}. Under $250, so no approval was needed.",
+                refund.id, refund.amount, refund.ticket_id
+            ))
+        }
+        "finance_records" => {
+            let records = crate::records::list_finance_records(conn)?;
+            let month = crate::records::current_month();
+            let total = crate::records::month_spend_total(conn, &month)?;
+            if records.spend.is_empty() && records.invoices.is_empty() {
+                return Ok(format!("No finance records yet. Spend this month ({month}): $0.00. Use save_spend and save_invoice to add real ones."));
+            }
+            let mut lines = vec![format!("Spend this month ({month}): ${total:.2}.")];
+            for s in &records.spend {
+                lines.push(format!(
+                    "Spend #{}: {} ${:.2} on {} ({}){}",
+                    s.id, s.vendor, s.amount, s.date,
+                    if s.category.is_empty() { "no category" } else { &s.category },
+                    if s.note.is_empty() { String::new() } else { format!(" — {}", s.note) }
+                ));
+            }
+            for i in &records.invoices {
+                lines.push(format!(
+                    "Invoice #{}: {} for {} ${:.2} [{}] — due {}",
+                    i.id, i.number, i.client, i.amount, i.status,
+                    if i.due_date.is_empty() { "not set" } else { &i.due_date }
+                ));
+            }
+            Ok(lines.join("\n"))
+        }
+        "save_spend" => {
+            let id = arg_i64(args, "id");
+            let spend = crate::records::save_spend_conn(
+                conn,
+                &hand.name,
+                Some(hand.id),
+                id,
+                arg_str(args, "vendor"),
+                arg_f64(args, "amount"),
+                arg_str(args, "date"),
+                arg_str(args, "category"),
+                arg_str(args, "note"),
+            )?;
+            let verb = if id.is_some() { "Updated" } else { "Logged" };
+            Ok(format!("{} spend #{}: {} ${:.2} on {}. This month so far: ${:.2}.", verb, spend.id, spend.vendor, spend.amount, spend.date, crate::records::month_spend_total(conn, &crate::records::current_month())?))
+        }
+        "save_invoice" => {
+            let id = arg_i64(args, "id");
+            let invoice = crate::records::save_invoice_conn(
+                conn,
+                &hand.name,
+                Some(hand.id),
+                id,
+                arg_str(args, "number"),
+                arg_str(args, "client"),
+                arg_f64(args, "amount"),
+                arg_str(args, "status"),
+                arg_str(args, "due_date"),
+            )?;
+            let verb = if id.is_some() { "Updated" } else { "Saved" };
+            Ok(format!("{} invoice #{} {} for {}: ${:.2} [{}].", verb, invoice.id, invoice.number, invoice.client, invoice.amount, invoice.status))
+        }
+        "ops_records" => {
+            let records = crate::records::list_ops_records(conn)?;
+            if records.suppliers.is_empty() && records.orders.is_empty() && records.schedules.is_empty() && records.blocker.line.is_empty() {
+                return Ok("No ops records yet. Use save_supplier, save_order and save_schedule to add real ones.".to_string());
+            }
+            let mut lines = Vec::new();
+            if !records.blocker.line.is_empty() {
+                lines.push(format!("BLOCKED: {} (set by {})", records.blocker.line, records.blocker.updated_by));
+            }
+            for s in &records.suppliers {
+                lines.push(format!("Supplier #{}: {} — contact {} — terms {}", s.id, s.name, if s.contact.is_empty() { "-" } else { &s.contact }, if s.terms.is_empty() { "-" } else { &s.terms }));
+            }
+            for o in &records.orders {
+                lines.push(format!("Order #{}: {} from {} [{}] — expected {}{}", o.id, o.item, o.supplier, o.status, if o.expected_date.is_empty() { "not set" } else { &o.expected_date }, if o.note.is_empty() { String::new() } else { format!(" — {}", o.note) }));
+            }
+            for s in &records.schedules {
+                lines.push(format!("Schedule #{}: {} on {}{} — owner {}{}", s.id, s.title, s.date, if s.time.is_empty() { String::new() } else { format!(" at {}", s.time) }, if s.owner.is_empty() { "-" } else { &s.owner }, if s.note.is_empty() { String::new() } else { format!(" — {}", s.note) }));
+            }
+            Ok(lines.join("\n"))
+        }
+        "save_supplier" => {
+            let id = arg_i64(args, "id");
+            let supplier = crate::records::save_supplier_conn(conn, &hand.name, Some(hand.id), id, arg_str(args, "name"), arg_str(args, "contact"), arg_str(args, "terms"))?;
+            let verb = if id.is_some() { "Updated" } else { "Saved" };
+            Ok(format!("{} supplier #{} {}.", verb, supplier.id, supplier.name))
+        }
+        "save_order" => {
+            let id = arg_i64(args, "id");
+            let order = crate::records::save_order_conn(
+                conn,
+                &hand.name,
+                Some(hand.id),
+                id,
+                arg_str(args, "supplier"),
+                arg_str(args, "item"),
+                arg_str(args, "expected_date"),
+                arg_str(args, "status"),
+                arg_str(args, "note"),
+            )?;
+            let verb = if id.is_some() { "Updated" } else { "Saved" };
+            Ok(format!("{} order #{} \"{}\" from {} [{}], expected {}.", verb, order.id, order.item, order.supplier, order.status, if order.expected_date.is_empty() { "not set" } else { &order.expected_date }))
+        }
+        "save_schedule" => {
+            let id = arg_i64(args, "id");
+            let schedule = crate::records::save_schedule_conn(
+                conn,
+                &hand.name,
+                Some(hand.id),
+                id,
+                arg_str(args, "title"),
+                arg_str(args, "date"),
+                arg_str(args, "time"),
+                arg_str(args, "owner"),
+                arg_str(args, "note"),
+            )?;
+            let verb = if id.is_some() { "Updated" } else { "Saved" };
+            Ok(format!("{} schedule #{} \"{}\" on {}.", verb, schedule.id, schedule.title, schedule.date))
+        }
+        "set_blocker" => {
+            let line = args.get("line").and_then(|v| v.as_str()).unwrap_or("");
+            let blocker = crate::records::set_blocker_conn(conn, &hand.name, Some(hand.id), line)?;
+            if blocker.line.is_empty() {
+                Ok("Ops blocker cleared. Nothing is flagged as blocking now.".to_string())
+            } else {
+                Ok(format!("Ops blocker set: {}", blocker.line))
+            }
+        }
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -1068,6 +1533,22 @@ pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
         "propose_rule" => "Proposed a handbook rule".to_string(),
         "report_incident" => "Reported an incident".to_string(),
         "list_board" => "Read the job board".to_string(),
+        "sales_records" => "Read sales records".to_string(),
+        "save_contact" => format!("Saved contact: {}", arg_str(args, "name").unwrap_or("contact")),
+        "save_deal" => format!("Saved deal: {}", arg_str(args, "title").unwrap_or("deal")),
+        "support_records" => "Read support records".to_string(),
+        "save_ticket" => format!("Saved ticket: {}", arg_str(args, "subject").unwrap_or("ticket")),
+        "add_ticket_note" => "Added a ticket note".to_string(),
+        "escalate_ticket" => "Escalated a ticket to the owner".to_string(),
+        "log_refund" => "Logged a small refund".to_string(),
+        "finance_records" => "Read finance records".to_string(),
+        "save_spend" => format!("Saved spend: {}", arg_str(args, "vendor").unwrap_or("spend")),
+        "save_invoice" => format!("Saved invoice: {}", arg_str(args, "number").unwrap_or("invoice")),
+        "ops_records" => "Read ops records".to_string(),
+        "save_supplier" => format!("Saved supplier: {}", arg_str(args, "name").unwrap_or("supplier")),
+        "save_order" => format!("Saved order: {}", arg_str(args, "item").unwrap_or("order")),
+        "save_schedule" => format!("Saved schedule: {}", arg_str(args, "title").unwrap_or("schedule")),
+        "set_blocker" => "Set the ops blocker flag".to_string(),
         _ => result.chars().take(80).collect(),
     }
 }
@@ -1285,6 +1766,32 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
         "list_approvals" => ToolAction { kind: "note".to_string(), id: None, label: "read approval history".to_string() },
         "read_rules" => ToolAction { kind: "note".to_string(), id: None, label: "read the handbook".to_string() },
         "list_channel" => ToolAction { kind: "note".to_string(), id: None, label: "read a channel".to_string() },
+        "sales_records" => ToolAction { kind: "note".to_string(), id: None, label: "read sales records".to_string() },
+        "save_contact" => ToolAction { kind: "note".to_string(), id: None, label: "saved a contact".to_string() },
+        "save_deal" => ToolAction { kind: "note".to_string(), id: None, label: "saved a deal".to_string() },
+        "support_records" => ToolAction { kind: "note".to_string(), id: None, label: "read support records".to_string() },
+        "save_ticket" => ToolAction { kind: "note".to_string(), id: None, label: "saved a ticket".to_string() },
+        "add_ticket_note" => ToolAction { kind: "note".to_string(), id: None, label: "added a ticket note".to_string() },
+        "escalate_ticket" => {
+            let id = first_number_after(result, "Approval #");
+            ToolAction {
+                kind: if id.is_some() { "approval".to_string() } else { "note".to_string() },
+                id,
+                label: id.map(|i| format!("raised approval card #{i}")).unwrap_or_else(|| "escalated a ticket".to_string()),
+            }
+        }
+        "log_refund" => ToolAction { kind: "note".to_string(), id: None, label: "logged a refund".to_string() },
+        "finance_records" => ToolAction { kind: "note".to_string(), id: None, label: "read finance records".to_string() },
+        "save_spend" => ToolAction { kind: "note".to_string(), id: None, label: "saved a spend entry".to_string() },
+        "save_invoice" => ToolAction { kind: "note".to_string(), id: None, label: "saved an invoice".to_string() },
+        "ops_records" => ToolAction { kind: "note".to_string(), id: None, label: "read ops records".to_string() },
+        "save_supplier" => ToolAction { kind: "note".to_string(), id: None, label: "saved a supplier".to_string() },
+        "save_order" => ToolAction { kind: "note".to_string(), id: None, label: "saved an order".to_string() },
+        "save_schedule" => ToolAction { kind: "note".to_string(), id: None, label: "saved a schedule".to_string() },
+        "set_blocker" => {
+            let label = if result.contains("cleared") { "cleared the ops blocker" } else { "set the ops blocker" };
+            ToolAction { kind: "note".to_string(), id: None, label: label.to_string() }
+        }
         _ => ToolAction { kind: "note".to_string(), id: None, label: "used a tool".to_string() },
     }
 }

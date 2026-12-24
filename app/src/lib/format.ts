@@ -6,6 +6,31 @@ export function formatMoney(value: number, decimals = 2): string {
   return frac ? `${sign}$${grouped}.${frac}` : `${sign}$${grouped}`;
 }
 
+/** Money with a currency symbol and exactly two decimals: $1,234.50, -$5.00. */
+export function money(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return formatMoney(safe, 2);
+}
+
+/** YYYY-MM-DD to a readable day such as Dec 24, 2026. Empty stays plain. */
+export function readableDate(day: string): string {
+  const clean = (day ?? '').trim();
+  if (!clean) return 'Not set';
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (!parts) return clean;
+  const date = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]));
+  if (Number.isNaN(date.getTime())) return clean;
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** Today's local date as YYYY-MM-DD. */
+export function todayIso(): string {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
 export function formatTime(ms: number): string {
   const d = new Date(ms);
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -94,6 +119,22 @@ export const TOOL_LABEL: Record<string, string> = {
   set_waiting: 'Mark a job waiting',
   create_channel: 'Request a channel',
   start_direct_chat: 'Start a hand-to-hand chat',
+  sales_records: 'Read sales records',
+  save_contact: 'Add or update a contact',
+  save_deal: 'Add or update a deal',
+  support_records: 'Read support records',
+  save_ticket: 'Add or update a ticket',
+  add_ticket_note: 'Add a ticket note',
+  escalate_ticket: 'Escalate a ticket to the owner',
+  log_refund: 'Log a small refund',
+  finance_records: 'Read finance records',
+  save_spend: 'Add a spend entry',
+  save_invoice: 'Add or update an invoice',
+  ops_records: 'Read ops records',
+  save_supplier: 'Add or update a supplier',
+  save_order: 'Add or update an order',
+  save_schedule: 'Add or update a schedule',
+  set_blocker: 'Set or clear the blocker',
 };
 
 export const ALL_TOOLS = [
@@ -126,6 +167,22 @@ export const ALL_TOOLS = [
   'set_waiting',
   'create_channel',
   'start_direct_chat',
+  'sales_records',
+  'save_contact',
+  'save_deal',
+  'support_records',
+  'save_ticket',
+  'add_ticket_note',
+  'escalate_ticket',
+  'log_refund',
+  'finance_records',
+  'save_spend',
+  'save_invoice',
+  'ops_records',
+  'save_supplier',
+  'save_order',
+  'save_schedule',
+  'set_blocker',
 ] as const;
 
 export const TONE_OPTIONS: Array<{ id: 'brown' | 'orange' | 'red' | 'green' | 'blue' | 'purple' | 'pink'; label: string }> = [
