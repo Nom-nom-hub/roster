@@ -302,7 +302,8 @@ async fn hanging_model_call_times_out_and_posts_the_plain_line() {
     let (events, elapsed) = run.await;
     std::env::remove_var("ROSTER_MODEL_TIMEOUT_MS");
 
-    assert!(elapsed < Duration::from_secs(5), "the model call must time out quickly, took {elapsed:?}");
+    // One timeout, then one silent retry, then the plain line.
+    assert!(elapsed < Duration::from_secs(10), "the model call must time out quickly, even with the silent retry, took {elapsed:?}");
     let list = events.lock().unwrap().clone();
     assert!(
         list.iter().any(|e| matches!(e, ChatEvent::Message { message, .. } if message.content == MODEL_FAILED_LINE)),
