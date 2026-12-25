@@ -693,6 +693,12 @@ fn get_meta(conn: &Connection, key: &str) -> Result<String, String> {
         .map(|value| value.unwrap_or_default())
 }
 
+fn remove_meta(conn: &Connection, key: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM meta WHERE key = ?1", params![key])
+        .map_err(|e| format!("Could not save company details: {e}"))?;
+    Ok(())
+}
+
 /// Create a new company folder with a fresh database, starter rules and default settings.
 pub fn create_company(folder: &Path, name: &str, does: &str, off_plate: &str) -> Result<CompanyState, String> {
     create_company_with_owner(folder, name, does, off_plate, "")
@@ -1404,6 +1410,11 @@ pub fn ensure_default_channels_conn(conn: &Connection) -> Result<(), String> {
     let mut next_pos = max_pos + 1;
     for hand in hands {
         let id = format!("hand-{}", hand.id);
+        // A direct chat the owner deleted stays deleted across reloads and
+        // service restarts. The hand, its folder, jobs and records stay.
+        if get_meta(conn, &format!("chat_deleted:{id}")).map(|v| !v.is_empty()).unwrap_or(false) {
+            continue;
+        }
         let exists: bool = conn
             .query_row("SELECT EXISTS(SELECT 1 FROM channels WHERE id = ?1)", params![id], |row| row.get::<_, i64>(0))
             .map(|v| v != 0)
@@ -1529,14 +1540,14 @@ pub fn delete_channel_as_conn(
     if current.kind != "channel" {
         return Err("Direct chats cannot be deleted.".to_string());
     }
+    let channel_count = list_channels(conn)?.iter().filter(|c| c.kind == "channel").count();
+    if channel_count <= 1 {
+        return Err("This is the last channel and cannot be deleted.".to_string());
+    }
     if current.id == "general" {
         return Err("# general is the main room and cannot be deleted.".to_string());
     }
-    let removed_messages: i64 = conn
-        .query_row("SELECT COUNT(*) FROM messages WHERE channel = ?1", params![id], |row| row.get(0))
-        .unwrap_or(0);
-    conn.execute("DELETE FROM messages WHERE channel = ?1", params![id])
-        .map_err(|e| format!("Could not delete the channel messages: {e}"))?;
+    let removed_messages = purge_chat_messages_conn(conn, id)? as i64;
     conn.execute("DELETE FROM channels WHERE id = ?1", params![id])
         .map_err(|e| format!("Could not delete the channel: {e}"))?;
     audit_conn(
@@ -1595,15 +1606,96 @@ pub fn start_direct_chat_conn(conn: &Connection, from: &Hand, to: &Hand) -> Resu
     get_channel(conn, &id)?.ok_or_else(|| "The direct chat could not be read back.".to_string())
 }
 
+/// Remove every message in one chat and the chat history rows that quoted it.
+/// Never touches hands, jobs, folders, records, inbox items or model calls.
+fn purge_chat_messages_conn(conn: &Connection, channel: &str) -> Result<usize, String> {
+    let removed = conn
+        .execute("DELETE FROM messages WHERE channel = ?1", params![channel])
+        .map_err(|e| format!("Could not remove the chat messages: {e}"))?;
+    conn.execute(
+        "DELETE FROM audit_log WHERE kind = 'message' AND ref_kind = 'chat' AND ref_id = ?1",
+        params![channel],
+    )
+    .map_err(|e| format!("Could not remove the chat history: {e}"))?;
+    Ok(removed)
+}
+
 /// Empty the visible chat without waking any hand.
 pub fn clear_chat_conn(conn: &Connection, channel: &str) -> Result<usize, String> {
     if get_channel(conn, channel)?.is_none() {
         return Err(format!("Channel {channel} does not exist."));
     }
-    let removed = conn
-        .execute("DELETE FROM messages WHERE channel = ?1", params![channel])
-        .map_err(|e| format!("Could not clear the chat: {e}"))?;
-    Ok(removed)
+    purge_chat_messages_conn(conn, channel)
+}
+
+/// Delete a separate direct chat entry. The hand (or two hands) stays.
+pub fn delete_chat_conn(conn: &Connection, id: &str) -> Result<(), String> {
+    let actor = owner_actor(conn);
+    delete_chat_as_conn(conn, id, &actor, None)
+}
+
+pub fn delete_chat_as_conn(
+    conn: &Connection,
+    id: &str,
+    actor: &str,
+    hand_id: Option<i64>,
+) -> Result<(), String> {
+    let current = get_channel(conn, id)?.ok_or_else(|| format!("Chat {id} does not exist."))?;
+    if current.kind != "direct" && current.kind != "hand" {
+        return Err("Only direct chats can be deleted here.".to_string());
+    }
+    let removed_messages = purge_chat_messages_conn(conn, id)?;
+    conn.execute("DELETE FROM channels WHERE id = ?1", params![id])
+        .map_err(|e| format!("Could not delete the chat: {e}"))?;
+    if current.kind == "direct" {
+        set_meta(conn, &format!("chat_deleted:{id}"), "1")?;
+    }
+    audit_conn(
+        conn,
+        actor,
+        hand_id,
+        "channel",
+        "deleted",
+        &format!("Deleted chat {} with {} {}", current.name, removed_messages, if removed_messages == 1 { "message" } else { "messages" }),
+        "channel",
+        id,
+    )?;
+    Ok(())
+}
+
+/// True while a message still belongs to its channel. A cleared chat no longer
+/// has its trigger message, so a mid-reply turn must not write the reply back.
+pub fn message_in_channel_conn(conn: &Connection, id: i64, channel: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1 AND channel = ?2)",
+        params![id, channel],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|v| v != 0)
+    .map_err(|e| format!("Could not read the message: {e}"))
+}
+
+/// Search every live chat for a word or phrase. Deleted channels have no rows
+/// left and cleared messages are gone, so neither can match.
+pub fn search_chat_messages_conn(conn: &Connection, query: &str) -> Result<Vec<Message>, String> {
+    let clean = query.trim();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = format!("%{}%", clean.to_lowercase());
+    let mut stmt = conn
+        .prepare(
+            "SELECT m.id, m.channel, m.role, m.author, m.hand_id, m.content, m.created_at, m.tools_json
+             FROM messages m JOIN channels c ON c.id = m.channel
+             WHERE lower(m.content) LIKE ?1
+             ORDER BY m.id",
+        )
+        .map_err(|e| format!("Could not search the chats: {e}"))?;
+    let rows = stmt
+        .query_map(params![pattern], message_from_row)
+        .map_err(|e| format!("Could not search the chats: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not search the chats: {e}"))
 }
 
 /* ----------------------------------------------------------- notifications */
@@ -3603,6 +3695,29 @@ pub fn clear_chat(folder: &Path, channel: &str) -> Result<CompanyState, String> 
         clear_chat_conn(conn, channel)?;
         load_state_conn(conn, folder)
     })
+}
+
+pub fn delete_chat(folder: &Path, id: &str) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        delete_chat_conn(conn, id)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+/// Open a fresh direct chat for a hand after its old chat entry was deleted.
+pub fn start_hand_chat(folder: &Path, hand_id: i64) -> Result<CompanyState, String> {
+    with_conn(folder, |conn| {
+        if get_hand(conn, hand_id)?.is_none() {
+            return Err("That hand is no longer on the team.".to_string());
+        }
+        remove_meta(conn, &format!("chat_deleted:hand-{hand_id}"))?;
+        ensure_default_channels_conn(conn)?;
+        load_state_conn(conn, folder)
+    })
+}
+
+pub fn search_chat_messages(folder: &Path, query: &str) -> Result<Vec<Message>, String> {
+    with_conn(folder, |conn| search_chat_messages_conn(conn, query))
 }
 
 pub fn start_direct_chat(folder: &Path, from_id: i64, to_id: i64, message: &str) -> Result<CompanyState, String> {

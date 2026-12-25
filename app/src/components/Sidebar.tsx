@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CompanyState, Draft, FaceState } from '../types';
 import { api } from '../lib/api';
 import { initial } from '../lib/format';
@@ -59,11 +59,44 @@ export function Sidebar({
   const [renameText, setRenameText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const railRef = useRef<HTMLElement>(null);
 
   const channels = [...(state.channels ?? [])].sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const customChannels = channels.filter((c) => c.kind === 'channel' && c.id !== 'general');
   const general = channels.find((c) => c.id === 'general');
   const handChats = channels.filter((c) => c.kind === 'hand');
+
+  const plainError = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+  useEffect(() => {
+    if (!menuFor) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!railRef.current?.contains(event.target as Node)) setMenuFor(null);
+    };
+    document.addEventListener('mousedown', onPointer);
+    const menus = Array.from(railRef.current?.querySelectorAll<HTMLElement>('[data-menu]') ?? []);
+    const active = menus.find((menu) => menu.dataset.menu === menuFor);
+    active?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [menuFor]);
+
+  const closeMenu = (id?: string) => {
+    setMenuFor(null);
+    if (id) {
+      window.setTimeout(() => {
+        railRef.current?.querySelector<HTMLButtonElement>(`[data-menu-toggle="${id}"]`)?.focus();
+      }, 0);
+    }
+  };
+
+  const openMenu = (id: string) => {
+    if (menuFor === id) {
+      setMenuFor(null);
+      return;
+    }
+    setMenuFor(id);
+  };
 
   const faceState = (handId: number): FaceState => {
     const draft = drafts.find((d) => d.handId === handId);
@@ -85,7 +118,7 @@ export function Sidebar({
       if (added) onSelectChannel(added.id);
       notify('ok', 'Channel added');
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
     } finally {
       setBusy(false);
     }
@@ -102,7 +135,7 @@ export function Sidebar({
       setRenameText('');
       notify('ok', 'Channel renamed');
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
     } finally {
       setBusy(false);
     }
@@ -110,9 +143,8 @@ export function Sidebar({
 
   const removeChannel = async (id: string, name: string) => {
     if (busy) return;
-    const ok = window.confirm(
-      `Delete #${name}? All messages in this channel will be deleted with it. This cannot be undone.`,
-    );
+    setMenuFor(null);
+    const ok = window.confirm(`Delete channel #${name}? The messages in it are removed.`);
     if (!ok) return;
     setBusy(true);
     setError(null);
@@ -120,9 +152,67 @@ export function Sidebar({
       const next = await api.deleteChannel(id);
       onState(next);
       if (channel === id) onSelectChannel('general');
-      notify('info', `#${name} deleted with its messages`);
+      notify('info', `Channel #${name} deleted`);
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearChat = async (id: string, name: string) => {
+    if (busy) return;
+    setMenuFor(null);
+    const ok = window.confirm(`Clear chat with ${name}? The messages in it are removed. No hand is woken.`);
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.clearChat(id);
+      onState(next);
+      notify('info', 'Chat cleared. No hand was woken.');
+    } catch (err) {
+      setError(plainError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeChat = async (id: string, name: string, kind: string) => {
+    if (busy) return;
+    setMenuFor(null);
+    const keeps = kind === 'hand' ? 'The hands stay.' : 'The hand stays.';
+    const ok = window.confirm(`Delete chat ${name}? The messages in it are removed. ${keeps}`);
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.deleteChat(id);
+      onState(next);
+      if (channel === id) onSelectChannel('general');
+      notify('info', `Chat ${name} deleted`);
+    } catch (err) {
+      setError(plainError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openHand = async (handId: number) => {
+    const id = `hand-${handId}`;
+    if (channels.some((c) => c.id === id)) {
+      onSelectChannel(id);
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.startHandChat(handId);
+      onState(next);
+      onSelectChannel(id);
+    } catch (err) {
+      setError(plainError(err));
     } finally {
       setBusy(false);
     }
@@ -144,18 +234,102 @@ export function Sidebar({
       const next = await api.reorderChannels(complete);
       onState(next);
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
     } finally {
       setBusy(false);
     }
   };
 
+  const menuItems = (id: string, label: string) => {
+    const idx = customChannels.findIndex((c) => c.id === id);
+    return (
+    <div className="rail-menu" role="menu" aria-label={label} data-menu={id}>
+      {idx >= 0 ? (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className="rail-menu__item"
+            disabled={busy || idx === 0}
+            onClick={() => { setMenuFor(null); void moveChannel(id, -1); }}
+          >
+            Move up
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="rail-menu__item"
+            disabled={busy || idx === customChannels.length - 1}
+            onClick={() => { setMenuFor(null); void moveChannel(id, 1); }}
+          >
+            Move down
+          </button>
+        </>
+      ) : null}
+      <button
+        type="button"
+        role="menuitem"
+        className="rail-menu__item"
+        onClick={() => {
+          setMenuFor(null);
+          setRenamingId(id);
+          setRenameText(channels.find((c) => c.id === id)?.name ?? '');
+          setError(null);
+        }}
+      >
+        Rename
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="rail-menu__item rail-menu__item--danger"
+        onClick={() => {
+          const target = channels.find((c) => c.id === id);
+          if (target) void removeChannel(id, target.name);
+        }}
+      >
+        Delete
+      </button>
+    </div>
+    );
+  };
+
+  const toggleButton = (id: string, label: string) => (
+    <button
+      type="button"
+      className="rail-menu-btn"
+      data-menu-toggle={id}
+      title={`Actions for ${label}`}
+      aria-label={`Actions for ${label}`}
+      aria-haspopup="menu"
+      aria-expanded={menuFor === id}
+      onClick={(e) => {
+        e.stopPropagation();
+        openMenu(id);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && menuFor === id) {
+          e.stopPropagation();
+          closeMenu(id);
+        }
+      }}
+    >
+      <span aria-hidden="true">⋯</span>
+    </button>
+  );
+
   return (
     <aside
       className="rail"
       aria-label="Company navigation"
+      ref={railRef}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
+        if (menuFor !== null) {
+          event.stopPropagation();
+          closeMenu(menuFor);
+          return;
+        }
         if (adding || renamingId !== null) {
           event.stopPropagation();
           setAdding(false);
@@ -255,22 +429,10 @@ export function Sidebar({
       {error ? <p className="rail-error" role="alert">{error}</p> : null}
 
       <div className="rail-channels">
-        <div className={`rail-channel-row ${view === 'chat' && channel === 'general' ? 'is-active' : ''}`}>
-          <button
-            type="button"
-            className={`rail-channel ${view === 'chat' && channel === 'general' ? 'is-active' : ''}`}
-            onClick={() => onSelectChannel('general')}
-            aria-current={view === 'chat' && channel === 'general' ? 'page' : undefined}
-          >
-            <span className="rail-channel__hash" aria-hidden="true">#</span>
-            <span>{general?.name ?? 'general'}</span>
-            <small>{state.hands.length > 1 ? 'team' : ''}</small>
-          </button>
-        </div>
-
-        {customChannels.map((c, index) => {
+        {[general ?? { id: 'general', name: 'general', kind: 'channel', handIds: [], position: 0, createdAt: 0 }, ...customChannels].map((c) => {
           const isActive = view === 'chat' && channel === c.id;
           const renaming = renamingId === c.id;
+          const label = `#${c.name}`;
           return (
             <div key={c.id} className={`rail-channel-row ${isActive ? 'is-active' : ''}`}>
               {renaming ? (
@@ -303,31 +465,10 @@ export function Sidebar({
                   >
                     <span className="rail-channel__hash" aria-hidden="true">#</span>
                     <span className="rail-channel__name">{c.name}</span>
+                    {c.id === 'general' ? <small>{state.hands.length > 1 ? 'team' : ''}</small> : null}
                   </button>
-                  <span className="rail-channel__tools">
-                    <button type="button" className="rail-mini-btn" title="Move up" aria-label={`Move #${c.name} up`} disabled={busy || index === 0} onClick={() => void moveChannel(c.id, -1)}>↑</button>
-                    <button type="button" className="rail-mini-btn" title="Move down" aria-label={`Move #${c.name} down`} disabled={busy || index === customChannels.length - 1} onClick={() => void moveChannel(c.id, 1)}>↓</button>
-                    <button
-                      type="button"
-                      className="rail-mini-btn"
-                      title="Rename channel"
-                      aria-label={`Rename #${c.name}`}
-                      disabled={busy}
-                      onClick={() => { setRenamingId(c.id); setRenameText(c.name); setError(null); }}
-                    >
-                      <Icon name="edit" size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="rail-mini-btn rail-mini-btn--danger"
-                      title="Delete channel"
-                      aria-label={`Delete #${c.name}`}
-                      disabled={busy}
-                      onClick={() => void removeChannel(c.id, c.name)}
-                    >
-                      <Icon name="trash" size={11} />
-                    </button>
-                  </span>
+                  {toggleButton(c.id, label)}
+                  {menuFor === c.id ? menuItems(c.id, `Actions for ${label}`) : null}
                 </>
               )}
             </div>
@@ -345,20 +486,28 @@ export function Sidebar({
             {handChats.map((c) => {
               const isActive = view === 'chat' && channel === c.id;
               return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`rail-channel ${isActive ? 'is-active' : ''}`}
-                  onClick={() => onSelectChannel(c.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  title="Direct chat between two hands. You can read every line."
-                >
-                  <span className="rail-channel__hash" aria-hidden="true">
-                    <Icon name="lock" size={11} />
-                  </span>
-                  <span className="rail-channel__name">{c.name}</span>
-                  <small>read</small>
-                </button>
+                <div key={c.id} className={`rail-channel-row ${isActive ? 'is-active' : ''}`}>
+                  <button
+                    type="button"
+                    className={`rail-channel ${isActive ? 'is-active' : ''}`}
+                    onClick={() => onSelectChannel(c.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    title="Direct chat between two hands. You can read every line."
+                  >
+                    <span className="rail-channel__hash" aria-hidden="true">
+                      <Icon name="lock" size={11} />
+                    </span>
+                    <span className="rail-channel__name">{c.name}</span>
+                    <small>read</small>
+                  </button>
+                  {toggleButton(`dm:${c.id}`, c.name)}
+                  {menuFor === `dm:${c.id}` ? (
+                    <div className="rail-menu" role="menu" aria-label={`Actions for chat ${c.name}`} data-menu={`dm:${c.id}`}>
+                      <button type="button" role="menuitem" className="rail-menu__item" onClick={() => { setMenuFor(null); void clearChat(c.id, c.name); }}>Clear chat</button>
+                      <button type="button" role="menuitem" className="rail-menu__item rail-menu__item--danger" onClick={() => { setMenuFor(null); void removeChat(c.id, c.name, c.kind); }}>Delete chat</button>
+                    </div>
+                  ) : null}
+                </div>
               );
             })}
           </div>
@@ -380,12 +529,14 @@ export function Sidebar({
           state.hands.map((hand) => {
             const isSelected = view === 'chat' && channel === `hand-${hand.id}`;
             const state_ = faceState(hand.id);
+            const chatId = `hand-${hand.id}`;
+            const chat = channels.find((c) => c.id === chatId);
             return (
-              <li key={hand.id}>
+              <li key={hand.id} className="rail-hand-row">
                 <button
                   type="button"
                   className={`rail-hand ${isSelected ? 'is-active' : ''} ${newHandId === hand.id ? 'is-new' : ''}`}
-                  onClick={() => onSelectChannel(`hand-${hand.id}`)}
+                  onClick={() => void openHand(hand.id)}
                   aria-current={isSelected ? 'page' : undefined}
                   title={`${hand.name} · ${hand.title} · open a direct chat`}
                 >
@@ -398,6 +549,13 @@ export function Sidebar({
                     <small>{state_ === 'thinking' ? 'Thinking…' : state_ === 'working' ? 'Working…' : hand.title}</small>
                   </span>
                 </button>
+                {chat ? toggleButton(chatId, `chat with ${hand.name}`) : null}
+                {chat && menuFor === chatId ? (
+                  <div className="rail-menu" role="menu" aria-label={`Actions for chat with ${hand.name}`} data-menu={chatId}>
+                    <button type="button" role="menuitem" className="rail-menu__item" onClick={() => { setMenuFor(null); void clearChat(chatId, hand.name); }}>Clear chat</button>
+                    <button type="button" role="menuitem" className="rail-menu__item rail-menu__item--danger" onClick={() => { setMenuFor(null); void removeChat(chatId, hand.name, chat.kind); }}>Delete chat</button>
+                  </div>
+                ) : null}
               </li>
             );
           })

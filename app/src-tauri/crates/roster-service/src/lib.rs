@@ -466,6 +466,18 @@ pub fn dispatch(folder: &Path, method: &str, params: &Value) -> Result<Value, St
             let channel: String = arg(params, "channel")?;
             to_value(core::clear_chat(folder, &channel)?)
         }
+        "delete_chat" => {
+            let id: String = arg(params, "id")?;
+            to_value(core::delete_chat(folder, &id)?)
+        }
+        "start_hand_chat" => {
+            let hand_id: i64 = arg(params, "handId")?;
+            to_value(core::start_hand_chat(folder, hand_id)?)
+        }
+        "search_chat_messages" => {
+            let query: String = arg(params, "query")?;
+            to_value(core::search_chat_messages(folder, &query)?)
+        }
         "approve_approval" => {
             let id: i64 = arg(params, "id")?;
             let actor = owner();

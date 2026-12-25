@@ -332,6 +332,21 @@ fn clear_chat(app: AppHandle, channel: String) -> Result<core::CompanyState, Str
 }
 
 #[tauri::command]
+fn delete_chat(app: AppHandle, id: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "delete_chat", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn start_hand_chat(app: AppHandle, hand_id: i64) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "start_hand_chat", json!({ "handId": hand_id }))
+}
+
+#[tauri::command]
+fn search_chat_messages(app: AppHandle, query: String) -> Result<Vec<core::Message>, String> {
+    state_rpc(&app, "search_chat_messages", json!({ "query": query }))
+}
+
+#[tauri::command]
 fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
     state_rpc(&app, "approve_approval", json!({ "id": id }))
 }
@@ -709,6 +724,9 @@ pub fn run() {
             delete_channel,
             reorder_channels,
             clear_chat,
+            delete_chat,
+            start_hand_chat,
+            search_chat_messages,
             approve_approval,
             edit_approval,
             edit_hire_approval,
