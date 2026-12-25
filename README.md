@@ -13,17 +13,17 @@ The page is one long, static landing page with fourteen sections:
 
 1. **Hero** — "Your company of AI hands." with a download button, a demo jump link and a live-looking Roster window: hand sidebar, company channel, morning briefing, job board and an approval card.
 2. **Work with hands like teammates** — the one-window home base, a group chat where `@finance` gets answered by the right hands, live desks, and a row of pastel hand faces.
-3. **Everything you'd want in a teammate** — nine feature cards, each with a built mockup: own computer, teach once, memory, approval gate, schedules, any brain, shadow training, job reviews and clean firing.
+3. **Everything you'd want in a teammate** — nine feature cards, each with a built mockup: own computer, teach once, notes and rules, approval gate, schedules, any brain, shadow training, job reviews and clean firing.
 4. **A real company, with real positions** — the org chart with six departments, a chief of staff hand, and a full position card.
 5. **The team works together, and never oversteps** — a shared work board with claimed jobs, a handoff thread, shared memory and an activity log.
 6. **The company grows itself** — a job opening written by a hand in chat, a Hire button, a new hand in the sidebar and auto-hire limits.
-7. **It gets sharper every week** — the handbook a hand writes, with a new rule highlighted, an incident entry and observed patterns.
-8. **Payroll you can see** — daily cost by department, a total and a cap slider.
+7. **One handbook, read by every hand** — the handbook with rules you teach, an incident entry and saved notes.
+8. **Spend you can see** — model use in plain dollars and one company spend cap.
 9. **Dry run day** — an interactive timeline scrubber that plays a full fake day at 10x speed before going live.
-10. **The company can serve your customers** — an inbox item, the Support desk picking it up, a drafted reply and a send approval.
-11. **Ready-made companies** — three starter companies and five department packs, shown as templates to install and edit.
-12. **Clear control** — four trust cards and an open-source banner showing the company folder.
-13. **Your day** — a morning brief on the page and on a phone mockup.
+10. **Ready-made companies** — three starter companies and five department packs, shown as templates to install and edit.
+11. **Clear control** — four trust cards and an open-source banner showing the company folder.
+12. **Your day** — a morning brief on the page.
+13. **What works in 1.0, and what does not yet** — the app's own Working and Not yet lists, word for word.
 14. **Closing CTA** — "Hire your first hand." with download and GitHub links, then the footer.
 
 ## Tech
@@ -63,11 +63,11 @@ The workflow at `.github/workflows/deploy.yml` builds the page and deploys `dist
 
 Vite uses a relative base (`base: './'`), so the page works under the `/roster/` project path without extra configuration.
 
-## Before you announce a real download
+## Download link
 
-The "Download for Windows" buttons currently open the repository's Releases page: <https://github.com/Nom-nom-hub/roster/releases>. No installer is attached yet.
+The "Download for Windows" buttons link to the latest Windows zip: <https://github.com/Nom-nom-hub/roster/releases/latest/download/roster-windows.zip>. The footer "Releases" link opens the Releases page: <https://github.com/Nom-nom-hub/roster/releases>.
 
-When the first desktop build is ready, publish it as a GitHub Release with the Windows installer attached. The buttons will then deliver the download without a code change. To point them somewhere else, edit `RELEASES_URL` in `src/components/art.tsx`. The same file holds `GITHUB_URL`.
+To point the buttons somewhere else, edit `DOWNLOAD_URL` in `src/components/art.tsx`. The same file holds `GITHUB_URL` and `RELEASES_URL`.
 
 ## Desktop app: what runs where
 
@@ -91,9 +91,9 @@ Everything stays in the company folder on this machine: database, files, logs an
 | Top bar, hero, home base | `src/sections/Top.tsx` |
 | Nine teammate feature cards | `src/sections/Features.tsx` |
 | Org chart, work board, hiring, handbook | `src/sections/Company.tsx` |
-| Payroll, dry run, customer email flow | `src/sections/Operations.tsx` |
+| Spend, dry run | `src/sections/Operations.tsx` |
 | Template catalog | `src/sections/Catalog.tsx` |
-| Control, open source banner, your day, CTA, footer | `src/sections/Close.tsx` |
+| Control, open source banner, your day, 1.0 lists, CTA, footer | `src/sections/Close.tsx` |
 | Hand faces, icons, shared constants | `src/components/art.tsx` |
 | Design tokens, type, buttons, top bar, hero, home base | `src/styles.css` |
 | Feature card styles | `src/styles/features.css` |

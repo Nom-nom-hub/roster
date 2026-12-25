@@ -12,7 +12,7 @@ import {
 
 /* ------------------------------------------------------------------ script */
 
-const REQUEST_1 = 'chase the Northwind invoice and send a reminder';
+const REQUEST_1 = 'chase the Northwind invoice and draft a reminder';
 const REQUEST_2 = '@finance what did we spend this week';
 const LOOP_MS = 28600;
 
@@ -253,7 +253,7 @@ export function HeroDemo() {
   }, [s.cursor, s.channel, s.approval, s.reply1]);
 
   const ariaLabel =
-    'Roster app window for Acme Studio, playing a looping demo. In # general, Teck asks the team to chase the Northwind invoice and send a reminder. Theo from Finance works on his own live screen, opens the ledger, clicks invoice #1042 and ticks three steps. An approval card slides in and Teck clicks Approve, the card flips to Sent, a toast confirms and the job moves to Done. In # finance, Teck asks what the company spent this week and Theo answers with a chart that draws $1,284.60. Then Nova joins the team as Product Designer and a new glowing row appears in the sidebar.';
+    'Roster app window for Acme Studio, playing a looping demo. In # general, Teck asks the team to chase the Northwind invoice and draft a reminder. Theo from Finance works on his own live screen, opens the ledger, clicks invoice #1042 and ticks three steps. An approval card slides in and Teck clicks Approve, the card flips to Approved, a toast confirms and the job moves to Done. In # finance, Teck asks what the company spent this week and Theo answers with a chart that draws $1,284.60. Then Nova joins the team as Product Designer and a new glowing row appears in the sidebar.';
 
   return (
     <div className="hero-window reveal" id="demo" role="img" aria-label={ariaLabel} ref={rootRef}>
@@ -391,8 +391,8 @@ export function HeroDemo() {
                               <time>7:45 AM</time>
                             </div>
                             <div className="bubble">
-                              Morning, Teck. Overnight: <strong>14 invoices</strong> closed, <strong>3 replies</strong>{' '}
-                              drafted. Two items need you today.
+                              Morning, Teck. Overnight: <strong>14 invoices</strong> closed, <strong>3 notes</strong>{' '}
+                              saved. Two items need you today.
                             </div>
                           </div>
                         </div>
@@ -670,7 +670,7 @@ export function HeroDemo() {
                             </span>
                           </div>
                           <div className="job-mini__meta">
-                            <span>Reminder sent</span>
+                            <span>Reminder approved</span>
                             <span>9:06 AM</span>
                           </div>
                         </div>
@@ -678,13 +678,13 @@ export function HeroDemo() {
                       <div className="job-mini job-mini--done hd-job" data-flip="triage" key="triage">
                         <div className="job-mini__top">
                           <BotFace bot={BOTS.milo} size={22} live />
-                          <strong>Triage overnight inbox</strong>
+                          <strong>Update support records</strong>
                           <span className="check-dot">
                             <Icon name="check" size={11} />
                           </span>
                         </div>
                         <div className="job-mini__meta">
-                          <span>18 tickets sorted</span>
+                          <span>18 records checked</span>
                           <span>8:12 AM</span>
                         </div>
                       </div>
@@ -701,8 +701,8 @@ export function HeroDemo() {
                             </span>
                             <span className="mini-pill mini-pill--orange">1 waiting</span>
                           </div>
-                          <strong className="approval-card__title">Send a reminder to Northwind</strong>
-                          <p className="approval-card__desc">Invoice #1042 · 12 days late · 1 email</p>
+                          <strong className="approval-card__title">Approve the Northwind reminder</strong>
+                          <p className="approval-card__desc">Invoice #1042 · 12 days late · draft ready</p>
                           <div className="approval-card__who">
                             <BotFace bot={BOTS.theo} size={20} />
                             <span>Theo · Finance</span>
@@ -725,14 +725,14 @@ export function HeroDemo() {
                               <Icon name="check" size={16} strokeWidth={2.4} />
                             </span>
                             <span className="hd-sent__text">
-                              <strong>Sent</strong>
-                              <small>Reminder sent to Northwind</small>
+                              <strong>Approved</strong>
+                              <small>Reminder approved for Northwind</small>
                             </span>
                             <span className="mini-pill mini-pill--green">9:06 AM</span>
                           </div>
                           <div className="hd-sent__row">
-                            <span>To</span>
-                            <b>billing@northwind.co</b>
+                            <span>Decision</span>
+                            <b>Approved by Teck</b>
                           </div>
                           <div className="hd-sent__row">
                             <span>Invoice</span>
@@ -740,10 +740,10 @@ export function HeroDemo() {
                           </div>
                           <div className="hd-sent__row">
                             <span>Logged</span>
-                            <b>1 screenshot in your folder</b>
+                            <b>Sign-off log</b>
                           </div>
                           <p className="approval-card__foot">
-                            <Icon name="shield" size={12} /> Signed off by Teck. You can undo for 10 seconds.
+                            <Icon name="shield" size={12} /> Signed off by Teck. You can undo.
                           </p>
                         </div>
                       </div>
@@ -775,7 +775,7 @@ export function HeroDemo() {
                 <Icon name={s.toastKind === 'reminder' ? 'check' : 'spark'} size={13} />
               </span>
               <span className="hd-toast__text">
-                {s.toastKind === 'reminder' ? 'Reminder sent · Northwind' : 'Nova joined the team · Product Designer'}
+                {s.toastKind === 'reminder' ? 'Reminder approved · Northwind' : 'Nova joined the team · Product Designer'}
               </span>
             </div>
           </div>

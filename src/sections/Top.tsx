@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import {
   BOTS,
   BotFace,
+  DOWNLOAD_URL,
   GITHUB_URL,
   HumanFace,
   Icon,
   Logo,
-  RELEASES_URL,
   WindowDots,
   type Bot,
   type Tone,
@@ -118,7 +118,7 @@ export function Hero() {
               company starts working. You stay in charge.
             </p>
             <div className="hero-actions">
-              <a className="btn btn--dark btn--lg" href={RELEASES_URL} target="_blank" rel="noreferrer">
+              <a className="btn btn--dark btn--lg" href={DOWNLOAD_URL} target="_blank" rel="noreferrer">
                 <Icon name="download" size={18} /> Download for Windows
               </a>
               <a className="btn btn--ghost btn--lg" href="#demo">
@@ -399,7 +399,7 @@ function TeamWindow() {
                     <BotFace bot={BOTS.milo} size={22} />
                     <span>
                       <strong>Milo</strong>
-                      <small>Inbox triage</small>
+                      <small>Records</small>
                     </span>
                     <span className="live-dot" />
                   </div>
@@ -418,7 +418,7 @@ function TeamWindow() {
                       ))}
                     </div>
                   </div>
-                  <div className="live-tile__foot">Job · Inbox triage</div>
+                  <div className="live-tile__foot">Job · Support records</div>
                 </div>
                 <div className="live-tile">
                   <div className="live-tile__head">
@@ -530,9 +530,6 @@ export function TeamSection() {
             </p>
             <p>
               Need the whole company? Ask in one channel. The right hands pick it up and answer together.
-            </p>
-            <p>
-              Roster is home base. When you are ready, the same hands can also be added to Discord or Slack.
             </p>
           </div>
         </div>

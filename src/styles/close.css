@@ -2261,3 +2261,90 @@
     animation: none !important;
   }
 }
+
+/* What works in 1.0, and what does not yet */
+.build-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.build-card {
+  min-width: 0;
+  padding: 26px 28px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #1a1a1f, #131317);
+  box-shadow:
+    var(--shadow-sm),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.build-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.build-card__head h3 {
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.build-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.build-badge--working {
+  background: #16261e;
+  color: #93e2b6;
+}
+.build-badge--not-yet {
+  background: #2f2117;
+  color: #ffb98f;
+}
+.build-card__line {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.build-list {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.build-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+  letter-spacing: -0.005em;
+}
+.build-list li:last-child {
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+.build-list .icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--green);
+}
+.build-card--not-yet .build-list .icon {
+  color: var(--orange);
+}
+@media (max-width: 960px) {
+  .build-grid {
+    grid-template-columns: 1fr;
+  }
+}

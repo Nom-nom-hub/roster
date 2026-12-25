@@ -147,8 +147,8 @@ const PACKS: Array<{
     name: 'Support desk',
     tone: 'blue',
     icon: 'support',
-    line: 'Sorts the inbox, answers from your rules and hands you every reply first.',
-    meta: '2 positions · reply sign-off',
+    line: 'Keeps support records, follows your rules and hands you every open item.',
+    meta: '2 positions · your sign-off',
   },
   {
     name: 'Ops desk',
@@ -220,13 +220,13 @@ function PackPreview({ kind }: { kind: string }) {
     return (
       <div ref={ref} className={`pack-preview pack-preview--support ${cls}`}>
         <div className="pack-preview__head">
-          <b>Inbox</b>
-          <i className="status-pill is-orange">3 new</i>
+          <b>Support records</b>
+          <i className="status-pill is-orange">3 open</i>
         </div>
         {[
-          ['Priya · Where is my order?', 'Draft ready'],
+          ['Priya · Order question', 'Note added'],
           ['Marco · Invoice question', 'Checking'],
-          ['Ben · Returns label', 'Draft ready'],
+          ['Ben · Return request', 'Note added'],
         ].map(([name, status], index) => (
           <div className="pack-support" key={name} style={{ '--i': index } as CSSProperties}>
             <i />

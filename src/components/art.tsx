@@ -303,3 +303,4 @@ export function MiniBars({ values, tones }: { values: number[]; tones?: Tone[] }
 
 export const GITHUB_URL = 'https://github.com/Nom-nom-hub/roster';
 export const RELEASES_URL = 'https://github.com/Nom-nom-hub/roster/releases';
+export const DOWNLOAD_URL = 'https://github.com/Nom-nom-hub/roster/releases/latest/download/roster-windows.zip';
