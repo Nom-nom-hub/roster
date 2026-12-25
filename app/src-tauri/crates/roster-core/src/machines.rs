@@ -157,6 +157,24 @@ fn hand_dir(folder: &Path, rel: &str) -> PathBuf {
     path
 }
 
+/// Strip Windows verbatim prefixes (`\\?\C:\...`) so paths shown to the owner
+/// and written to job lines are the normal paths Explorer understands.
+pub fn plain_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if rest.as_bytes().get(1) == Some(&b':') {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
@@ -298,7 +316,7 @@ pub fn resolve_hand_file(conn: &Connection, hand_id: i64, path: &str) -> Result<
     if !resolved.is_file() {
         return Err(format!("The file {path} is missing from the hand folder {rel}."));
     }
-    Ok(resolved.to_string_lossy().to_string())
+    Ok(plain_path(&resolved).to_string_lossy().to_string())
 }
 
 /// Newest screenshot in a hand's workspace: (relative, full path, size).

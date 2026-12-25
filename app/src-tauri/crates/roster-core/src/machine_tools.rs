@@ -128,9 +128,17 @@ fn enabled_root(conn: &Connection, hand: &Hand) -> Result<(PathBuf, String), Str
 }
 
 fn rel_from_root(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
+    let clean_root = machines::plain_path(&root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
+    let clean_path = machines::plain_path(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    clean_path
+        .strip_prefix(&clean_root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| path.to_string_lossy().to_string())
+        .unwrap_or_else(|_| {
+            clean_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| clean_path.to_string_lossy().to_string())
+        })
 }
 
 fn arg(args: &serde_json::Value, key: &str) -> String {
@@ -298,7 +306,7 @@ pub fn write_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
         }
     }
     fs::write(&path, bytes).map_err(|e| format!("Could not write {name}: {e}"))?;
-    let full = path.canonicalize().unwrap_or_else(|_| path.clone());
+    let full = machines::plain_path(&path.canonicalize().unwrap_or_else(|_| path.clone()));
     let file_rel = rel_from_root(&root, &full);
     let _ = machines::record_job_file(conn, hand, &file_rel, &full.to_string_lossy(), bytes.len() as i64, "wrote");
     let _ = audit_conn(
@@ -362,7 +370,7 @@ pub fn edit_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) ->
         ));
     }
     fs::write(&path, next.as_bytes()).map_err(|e| format!("Could not write {name}: {e}"))?;
-    let full = path.canonicalize().unwrap_or_else(|_| path.clone());
+    let full = machines::plain_path(&path.canonicalize().unwrap_or_else(|_| path.clone()));
     let file_rel = rel_from_root(&root, &full);
     let _ = machines::record_job_file(conn, hand, &file_rel, &full.to_string_lossy(), next.len() as i64, "edited");
     let _ = audit_conn(

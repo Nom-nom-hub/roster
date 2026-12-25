@@ -191,6 +191,18 @@ async fn send_with_driver(
     list
 }
 
+fn plain(path: &Path) -> PathBuf {
+    let canonical = path.canonicalize().unwrap();
+    #[cfg(windows)]
+    {
+        let text = canonical.to_string_lossy().to_string();
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    canonical
+}
+
 #[test]
 fn workspace_is_hands_slug_and_write_returns_the_real_full_path() {
     let dir = new_company();
@@ -206,13 +218,13 @@ fn workspace_is_hands_slug_and_write_returns_the_real_full_path() {
     let wrote = write_my_file(&conn, &dev, &serde_json::json!({"path": "notes.md", "content": "# Example Domain\n2026-12-25\n"})).unwrap();
     let notes = root.join("notes.md");
     assert!(notes.is_file());
-    assert!(wrote.contains(&notes.canonicalize().unwrap().to_string_lossy().to_string()), "write names the real full path: {wrote}");
+    assert!(wrote.contains(&plain(&notes).to_string_lossy().to_string()), "write names the real full path: {wrote}");
 
     let state = load_state(&dir).unwrap();
     let job = state.jobs.iter().find(|j| j.title == "Write a note").unwrap();
     let line = job.files.iter().find(|f| f.name == "notes.md").expect("job carries a real file line");
     assert_eq!(line.size, 28);
-    assert_eq!(PathBuf::from(&line.full_path), notes.canonicalize().unwrap());
+    assert_eq!(PathBuf::from(&line.full_path), plain(&notes));
     assert_eq!(line.action, "wrote");
 
     // Editing the same file refreshes the one line instead of adding another.
@@ -225,7 +237,7 @@ fn workspace_is_hands_slug_and_write_returns_the_real_full_path() {
 
     // The owner can resolve the file only inside the hand's folder.
     let resolved = resolve_hand_file(&conn, dev.id, &line.full_path).unwrap();
-    assert_eq!(PathBuf::from(resolved), notes.canonicalize().unwrap());
+    assert_eq!(PathBuf::from(resolved), plain(&notes));
     let outside = temp_dir("outside").join("secret.txt");
     std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
     std::fs::write(&outside, "no").unwrap();
