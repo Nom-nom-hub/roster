@@ -26,6 +26,48 @@
   gap: 10px;
   font-size: 13px;
 }
+.settings__computer,
+.settings__backup {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 14px 16px;
+  display: grid;
+  gap: 8px;
+}
+.computer-lines {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.computer-lines p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.computer-lines code {
+  font-size: 12px;
+  color: var(--muted);
+}
+.settings__backup-restore-head {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.settings__restore-confirm {
+  border: 1px solid rgba(196, 85, 59, 0.32);
+  border-radius: 12px;
+  background: rgba(196, 85, 59, 0.06);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.settings__restore-confirm p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .settings__diagnostics {
   margin: 0;
   font-size: 12px;

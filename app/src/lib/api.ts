@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
+  BackupResult,
   Bootstrap,
   ChatEvent,
   CompanyState,
@@ -15,6 +16,7 @@ import type {
   ServiceStatus,
   PlaybookRun,
   PlaybookStep,
+  RestoreResult,
   SettingsInput,
   StartFreshResult,
   TestResult,
@@ -56,6 +58,10 @@ export interface RosterApi {
   deleteRule(id: number): Promise<CompanyState>;
   saveSettings(input: SettingsInput): Promise<CompanyState>;
   startFresh(confirm: string): Promise<StartFreshResult>;
+  chooseBackupDestination(defaultName: string): Promise<string | null>;
+  chooseBackupFile(): Promise<string | null>;
+  saveBackup(destination: string): Promise<BackupResult>;
+  restoreBackup(path: string): Promise<RestoreResult>;
   allowPageSite(handId: number, channel: string, url: string): Promise<CompanyState>;
   testProvider(input: SettingsInput): Promise<TestResult>;
   checkUpdate(): Promise<UpdateInfo>;
@@ -135,6 +141,25 @@ const tauriApi: RosterApi = {
     return next;
   },
   startFresh: (confirm) => invoke<StartFreshResult>('start_fresh', { confirm }),
+  chooseBackupDestination: async (defaultName) => {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const picked = await save({
+      defaultPath: defaultName,
+      filters: [{ name: 'Roster backup', extensions: ['zip'] }],
+    });
+    return typeof picked === 'string' ? picked : null;
+  },
+  chooseBackupFile: async () => {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const picked = await open({
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Roster backup', extensions: ['zip'] }],
+    });
+    return typeof picked === 'string' ? picked : null;
+  },
+  saveBackup: (destination) => invoke<BackupResult>('save_backup', { destination }),
+  restoreBackup: (path) => invoke<RestoreResult>('restore_backup', { path }),
   allowPageSite: (handId, channel, url) => invoke<CompanyState>('allow_page_site', { handId, channel, url }),
   testProvider: (input) => invoke<TestResult>('test_provider', { input }),
   checkUpdate: () => invoke<UpdateInfo>('check_update'),
@@ -228,7 +253,7 @@ function createBrowserApi(): RosterApi {
     running,
     port: running ? port : null,
     pid: running ? 4242 : null,
-    version: running ? '0.1.3' : null,
+    version: running ? '0.1.4' : null,
     uptimeMs: running ? Date.now() - started : null,
     databaseOpen: running ? true : null,
     state: running ? 'idle' : null,
@@ -249,13 +274,14 @@ function createBrowserApi(): RosterApi {
       autostart,
       platform: 'windows',
       serviceExeFound: true,
+      lastError: null,
     };
   };
   return {
     ...base,
     async bootstrap() {
       const boot = await base.bootstrap();
-      return { ...boot, version: '0.1.3', state: boot.state ? localDefault(boot.state) : null };
+      return { ...boot, version: '0.1.4', state: boot.state ? localDefault(boot.state) : null };
     },
     async createCompany(input) {
       return localDefault(await base.createCompany(input));
@@ -266,7 +292,7 @@ function createBrowserApi(): RosterApi {
     async checkUpdate() {
       return {
         status: 'current',
-        currentVersion: '0.1.3',
+        currentVersion: '0.1.4',
         latestVersion: null,
         url: null,
         message: 'Roster runs fully on this machine. To update, run a newer installer.',

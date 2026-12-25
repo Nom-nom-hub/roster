@@ -11,6 +11,7 @@ import type {
   AllowedSite,
   Approval,
   AuditEntry,
+  BackupResult,
   Bootstrap,
   JobSchedule,
   Playbook,
@@ -32,6 +33,7 @@ import type {
   OrgDept,
   OrgHand,
   PositionView,
+  RestoreResult,
   Settings,
   SettingsInput,
   StartFreshResult,
@@ -44,6 +46,7 @@ import type { RosterApi } from './api';
 const STORE_KEY = 'roster-browser-preview-v1';
 const MACHINE_KEY = 'roster-browser-preview-machines-v1';
 const DELETED_CHAT_KEY = 'roster-browser-preview-deleted-chats-v1';
+const COMPANY_BACKUP_KEY = 'roster-browser-preview-company-backups-v1';
 
 function loadDeletedChats(): Set<string> {
   try {
@@ -90,6 +93,29 @@ function loadMachines(): Record<string, VirtualMachine> {
 function storeMachines(map: Record<string, VirtualMachine>) {
   try {
     localStorage.setItem(MACHINE_KEY, JSON.stringify(map));
+  } catch {
+    /* storage is full or blocked */
+  }
+}
+
+interface PreviewCompanyBackup {
+  at: number;
+  state: CompanyState;
+  machines: Record<string, VirtualMachine>;
+}
+
+function loadCompanyBackups(): Record<string, PreviewCompanyBackup> {
+  try {
+    const raw = localStorage.getItem(COMPANY_BACKUP_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, PreviewCompanyBackup>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function storeCompanyBackups(map: Record<string, PreviewCompanyBackup>) {
+  try {
+    localStorage.setItem(COMPANY_BACKUP_KEY, JSON.stringify(map));
   } catch {
     /* storage is full or blocked */
   }
@@ -1789,6 +1815,52 @@ export function createPreviewApi(): RosterApi {
         messages: [...fresh.messages, message],
         audit: [auditRow(fresh, hand?.name ?? 'A hand', handId, 'machine', 'page_opened', `Opened ${url} from machine ${rel}`, 'hand', String(handId)), ...(fresh.audit ?? [])],
       });
+    },
+    async chooseBackupDestination(defaultName: string) {
+      const state = require();
+      return `${state.company.folder}/${defaultName}`;
+    },
+    async chooseBackupFile() {
+      const backups = loadCompanyBackups();
+      const keys = Object.keys(backups);
+      if (keys.length > 0) return keys[keys.length - 1];
+      return `${require().company.folder}/roster-backup-missing.zip`;
+    },
+    async saveBackup(destination: string): Promise<BackupResult> {
+      const state = require();
+      const backups = loadCompanyBackups();
+      backups[destination] = { at: Date.now(), state, machines: loadMachines() };
+      try {
+        localStorage.setItem(COMPANY_BACKUP_KEY, JSON.stringify(backups));
+      } catch {
+        throw new Error('The backup could not be saved in the browser preview.');
+      }
+      const name = destination.split(/[\\/]/).pop() || destination;
+      return { path: destination, changedDuringCopy: false, message: `Saved ${name}.` };
+    },
+    async restoreBackup(path: string): Promise<RestoreResult> {
+      const backups = loadCompanyBackups();
+      const snap = backups[path];
+      if (!snap) throw new Error('That file is not a Roster backup, or it is damaged.');
+      const current = require();
+      const parts = current.company.folder.split(/[\\/]/);
+      parts.pop();
+      const safetyPath = `${parts.join('/')}/roster-safety-${Date.now()}.zip`;
+      backups[safetyPath] = { at: Date.now(), state: current, machines: loadMachines() };
+      storeCompanyBackups(backups);
+      const restored: CompanyState = {
+        ...snap.state,
+        settings: { ...snap.state.settings, apiKey: current.settings.apiKey },
+      };
+      storeMachines(snap.machines ?? {});
+      const next = commit(restored);
+      const zipName = path.split(/[\\/]/).pop() || path;
+      const safetyName = safetyPath.split('/').pop() || safetyPath;
+      return {
+        state: next,
+        safetyBackupPath: safetyPath,
+        message: `Restored the company from ${zipName}. The previous company was saved as ${safetyName}.`,
+      };
     },
     async startFresh(confirm: string): Promise<StartFreshResult> {
       if (confirm.trim().toLowerCase() !== 'start fresh') throw new Error('Start fresh needs the typed confirmation: type start fresh.');

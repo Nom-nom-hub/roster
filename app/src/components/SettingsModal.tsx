@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { CompanyState, ServiceStatus, TestResult } from '../types';
 import { api } from '../lib/api';
-import { formatBytes, formatMoney } from '../lib/format';
+import { formatMoney } from '../lib/format';
 import { useCountUp } from '../hooks';
 import { Icon } from './BotFace';
 import { Modal } from './Modal';
@@ -40,6 +40,14 @@ export function SettingsModal({
   const [svc, setSvc] = useState<ServiceStatus | null>(null);
   const [svcBusy, setSvcBusy] = useState<string | null>(null);
   const [svcError, setSvcError] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [backupChanged, setBackupChanged] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [restoreFile, setRestoreFile] = useState<string | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   const refreshSvc = async () => {
     try {
@@ -72,6 +80,109 @@ export function SettingsModal({
       setSvcError(String(err));
     } finally {
       setSvcBusy(null);
+    }
+  };
+
+  const backupDefaultName = () => {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `roster-backup-${now.getFullYear()}-${month}-${day}.zip`;
+  };
+
+  const saveBackup = async () => {
+    if (backupBusy || restoreBusy) return;
+    setBackupBusy(true);
+    setBackupError(null);
+    setBackupMessage(null);
+    setBackupChanged(false);
+    try {
+      const destination = await api.chooseBackupDestination(backupDefaultName());
+      if (!destination) return;
+      const result = await api.saveBackup(destination);
+      setBackupMessage(result.message);
+      setBackupChanged(result.changedDuringCopy);
+      notify(result.changedDuringCopy ? 'info' : 'ok', result.message);
+    } catch (err) {
+      setBackupError(String(err));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const pickRestore = async () => {
+    if (restoreBusy || backupBusy) return;
+    setRestoreError(null);
+    setRestoreMessage(null);
+    try {
+      const picked = await api.chooseBackupFile();
+      if (picked) setRestoreFile(picked);
+    } catch (err) {
+      setRestoreError(String(err));
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!restoreFile || restoreBusy) return;
+    setRestoreBusy(true);
+    setRestoreError(null);
+    try {
+      const result = await api.restoreBackup(restoreFile);
+      onState(result.state);
+      setRestoreFile(null);
+      setRestoreMessage(result.message);
+      setBackupMessage(null);
+      notify('ok', result.message);
+      await refreshSvc();
+    } catch (err) {
+      setRestoreError(String(err));
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
+  const runningJobs = state.jobs.filter((job) => !job.archived && job.status === 'doing').length;
+  const serviceLine = svc
+    ? svc.running
+      ? `The local service is running on port ${svc.port}.`
+      : 'The local service is not running.'
+    : 'Checking the local service…';
+  const modelLine = `Model: ${s.model.trim() || 'no model chosen yet'}${s.baseUrl.trim() ? ` at ${s.baseUrl.trim()}` : ''}.`;
+  const computerLines = [
+    serviceLine,
+    `Company folder: ${state.company.folder}`,
+    modelLine,
+    `Hands: ${state.hands.length}`,
+    `Jobs running: ${runningJobs}`,
+    ...(svc?.lastError ? [`Last error: ${svc.lastError}`] : []),
+  ];
+
+  const copyDetails = async () => {
+    const text = computerLines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('ok', 'Details copied.');
+    } catch {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        notify('ok', 'Details copied.');
+      } catch {
+        setSvcError('Could not copy the details. Select the text and copy it.');
+      }
+    }
+  };
+
+  const openCompanyFolder = async () => {
+    try {
+      const folder = await api.openDataFolder();
+      notify('info', folder ? `Company folder: ${folder}` : 'Opened the company folder.');
+    } catch (err) {
+      notify('error', String(err));
     }
   };
 
@@ -250,15 +361,99 @@ export function SettingsModal({
               <span>Start Roster service when I sign in</span>
             </div>
           ) : null}
-          <p className="settings__diagnostics">
-            <strong>Diagnostics</strong> · Data folder: <code>{svc?.dataFolder ?? '—'}</code> · Database check: <b>{svc?.databaseCheck ?? '—'}</b> · Ollama:{' '}
-            <b>{svc?.ollamaReachable == null ? '—' : svc.ollamaReachable ? `reachable (${svc.ollamaModels.length} ${svc.ollamaModels.length === 1 ? 'model' : 'models'})` : 'not reachable'}</b> · Disk free: <b>{svc?.diskFreeBytes != null ? formatBytes(svc.diskFreeBytes) : '—'}</b>
-          </p>
           {svc?.ollamaReachable === false && svc.ollamaMessage ? (
             <p className="field__help">{svc.ollamaMessage}</p>
           ) : null}
           {svcError ? (
             <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {svcError}</p>
+          ) : null}
+        </div>
+
+        <div className="settings__computer">
+          <div className="settings__allow-head">
+            <strong>This computer</strong>
+          </div>
+          <div className="computer-lines" role="status">
+            <p>{serviceLine}</p>
+            <p>Company folder: <code>{state.company.folder}</code></p>
+            <p>{modelLine}</p>
+            <p>Hands: {state.hands.length}</p>
+            <p>Jobs running: {runningJobs}</p>
+            {svc?.lastError ? <p>Last error: {svc.lastError}</p> : null}
+          </div>
+          <div className="settings__service-actions">
+            <button type="button" className="btn btn--light btn--small" onClick={() => void copyDetails()}>
+              Copy details
+            </button>
+            <button type="button" className="btn btn--light btn--small" onClick={() => void openCompanyFolder()}>
+              <Icon name="folder" size={12} /> Open company folder
+            </button>
+          </div>
+        </div>
+
+        <div className="settings__backup">
+          <div className="settings__allow-head">
+            <strong>Backup</strong>
+            <span className="mini-pill">Whole company</span>
+          </div>
+          <p className="field__help">
+            Saves one zip with the database, every hand&apos;s folder and files, and all records. Safe to run while hands are working; if the company changes during the copy, Roster tells you.
+          </p>
+          <div className="settings__service-actions">
+            <button type="button" className="btn btn--light btn--small" disabled={backupBusy || restoreBusy} onClick={() => void saveBackup()}>
+              {backupBusy ? 'Saving…' : 'Save a backup'}
+            </button>
+          </div>
+          {backupError ? (
+            <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {backupError}</p>
+          ) : null}
+          {backupMessage ? (
+            <p className={`form-note ${backupChanged ? 'form-note--error' : 'fresh-backup'}`} role="status">
+              <Icon name={backupChanged ? 'alert' : 'check'} size={14} /> {backupMessage}
+            </p>
+          ) : null}
+
+          <div className="settings__allow-head settings__backup-restore-head">
+            <strong>Restore</strong>
+          </div>
+          <p className="field__help">
+            Pick a backup zip, confirm the file name, then Roster replaces the company and reloads it. Your current company is saved as a safety copy next to the company folder first. Your model key stays as it is.
+          </p>
+          <div className="settings__service-actions">
+            <button type="button" className="btn btn--light btn--small" disabled={backupBusy || restoreBusy || Boolean(restoreFile)} onClick={() => void pickRestore()}>
+              <Icon name="folder" size={12} /> {restoreBusy ? 'Restoring…' : 'Pick a backup zip'}
+            </button>
+          </div>
+          {restoreFile ? (
+            <div className="settings__restore-confirm">
+              <p role="status">
+                Restore from <strong>{restoreFile.split(/[\\/]/).pop()}</strong>? This replaces the company with the backup. The current company is saved as a safety copy first.
+              </p>
+              <div className="settings__service-actions">
+                <button type="button" className="btn btn--ghost btn--small machine-confirm__danger" disabled={restoreBusy} onClick={() => void confirmRestore()}>
+                  <Icon name="refresh" size={12} /> {restoreBusy ? 'Restoring…' : 'Restore company'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--light btn--small"
+                  disabled={restoreBusy}
+                  onClick={() => {
+                    setRestoreFile(null);
+                    setRestoreError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {restoreError ? (
+            <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {restoreError}</p>
+          ) : null}
+          {restoreMessage ? (
+            <p className="form-note fresh-backup" role="status">
+              <Icon name="check" size={14} /> {restoreMessage}
+            </p>
           ) : null}
         </div>
 

@@ -161,6 +161,7 @@ export interface ServiceStatus extends ServiceHealth {
   autostart: boolean;
   platform: string;
   serviceExeFound: boolean;
+  lastError: string | null;
 }
 
 export interface MachineInspect {
@@ -613,6 +614,18 @@ export interface TestResult {
 export interface StartFreshResult {
   backupPath: string;
   state: CompanyState;
+}
+
+export interface BackupResult {
+  path: string;
+  changedDuringCopy: boolean;
+  message: string;
+}
+
+export interface RestoreResult {
+  state: CompanyState;
+  safetyBackupPath: string;
+  message: string;
 }
 
 export interface UpdateInfo {
