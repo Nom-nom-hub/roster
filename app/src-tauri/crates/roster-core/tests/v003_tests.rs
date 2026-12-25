@@ -212,7 +212,7 @@ async fn hand_naming_another_hand_starts_its_turn_with_history() {
     ])
     .await;
     point_at(&dir, url);
-    send(&dir, "Mara, take the Northwind quote").await;
+    send(&dir, "@Mara, can you take the Northwind quote?").await;
 
     let messages = hand_messages(&dir);
     assert_eq!(messages.len(), 2, "Mara answers, then Nova answers on her own");
@@ -255,27 +255,33 @@ async fn group_message_makes_every_hand_answer_in_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn four_reply_cap_stops_a_ping_pong_loop() {
+async fn reply_cap_stops_a_ping_pong_loop() {
     let dir = new_company();
     hire_hand(&dir, "Mara Chen", "chief-of-staff", "").unwrap();
     hire_hand(&dir, "Nova Reed", "sales", "").unwrap();
 
-    let (url, bodies) = spawn_mock(vec![
-        text_reply("@Nova take the first step."),
-        text_reply("@Mara I took it, your turn."),
-        text_reply("@Nova now you."),
-        text_reply("@Mara now you."),
-        text_reply("@Nova this fifth reply must never be asked for."),
-    ])
-    .await;
+    let lines = [
+        "@Nova take the first step.",
+        "@Mara I took the first step, your turn.",
+        "@Nova please handle the second step.",
+        "@Mara second step is done; over to you.",
+        "@Nova third step is ready for you.",
+        "@Mara I finished the third step, your turn.",
+        "@Nova fourth step is next on the list.",
+        "@Mara all four steps are complete now.",
+    ];
+    let mut chain: Vec<Vec<String>> = lines.iter().map(|line| text_reply(line)).collect();
+    assert_eq!(chain.len(), MAX_HAND_REPLIES);
+    chain.push(text_reply("@Mara this extra reply must never be asked for."));
+    let (url, bodies) = spawn_mock(chain).await;
     point_at(&dir, url);
-    send(&dir, "Mara, start the chain").await;
+    send(&dir, "@Mara, can you start the chain?").await;
 
     let messages = hand_messages(&dir);
-    assert_eq!(messages.len(), MAX_HAND_REPLIES, "exactly four hand replies");
+    assert_eq!(messages.len(), MAX_HAND_REPLIES, "exactly the room cap of hand replies");
     assert_eq!(messages.last().unwrap().author, "Nova Reed");
-    assert_eq!(bodies.lock().unwrap().len(), MAX_HAND_REPLIES, "no fifth model call");
-    assert!(!messages.iter().any(|m| m.content.contains("fifth reply")));
+    assert_eq!(bodies.lock().unwrap().len(), MAX_HAND_REPLIES, "no call past the cap");
+    assert!(!messages.iter().any(|m| m.content.contains("extra reply")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

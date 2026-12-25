@@ -1,6 +1,6 @@
 [package]
 name = "roster-service"
-version = "0.1.4"
+version = "0.1.5"
 description = "Local background service for Roster: owns the company database, hands, jobs, chat, approvals, records, schedules and files."
 edition = "2021"
 rust-version = "1.80"

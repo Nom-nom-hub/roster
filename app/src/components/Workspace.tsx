@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import type { CompanyState, Job, Playbook, PlaybookRun, PlaybookStep, StepKind } from '../types';
 import { api } from '../lib/api';
 import { formatWhen } from '../lib/format';
+import { plainError } from '../lib/errors';
 import { BotFace, Icon } from './BotFace';
 
 const STEP_KINDS: Array<{ id: StepKind; label: string; targetLabel: string; valueLabel: string; targetPlaceholder: string; valuePlaceholder: string }> = [
@@ -179,7 +180,7 @@ export function Workspace({
       setEditingId(null);
       notify('ok', editingId === 'new' ? 'Playbook saved' : 'Playbook updated');
     } catch (err) {
-      setFormError(String(err));
+      setFormError(plainError(err));
     } finally {
       setBusy(false);
     }
@@ -195,7 +196,7 @@ export function Workspace({
       if (editingId === playbook.id) setEditingId(null);
       notify('info', `Playbook "${playbook.name}" deleted`);
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setBusy(false);
     }
@@ -214,7 +215,7 @@ export function Workspace({
         else notify('error', run.result || 'The run stopped.');
       }
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setBusy(false);
     }
@@ -226,7 +227,7 @@ export function Workspace({
       onState(next);
       notify('info', 'Discard sent. The run stops at once.');
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     }
   };
 
@@ -240,7 +241,7 @@ export function Workspace({
       void playbookId;
       void jobId;
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setBusy(false);
     }
@@ -259,7 +260,7 @@ export function Workspace({
       setShot({ runId: run.id, index, data });
     } catch (err) {
       setShot(null);
-      setShotError(String(err));
+      setShotError(plainError(err));
     } finally {
       setShotLoading(null);
     }
@@ -273,7 +274,7 @@ export function Workspace({
       onState(next);
       notify('ok', `${hand.name}'s machine is on`);
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setBusy(false);
     }

@@ -226,7 +226,7 @@ async fn a_message_sent_mid_turn_is_read_at_the_next_step_and_answered_same_turn
 /* ------------------------------------------- 2. several hands in one message */
 
 #[test]
-fn recipients_mentions_everyone_and_the_four_hand_cap_work() {
+fn recipients_mentions_everyone_and_the_room_cap_work() {
     let dir = new_company();
     let mut hands: Vec<Hand> = Vec::new();
     for (i, name) in ["Mara Chen", "Theo Park", "June Lin", "Omar Diaz", "Pia Shah"].iter().enumerate() {
@@ -244,16 +244,19 @@ fn recipients_mentions_everyone_and_the_four_hand_cap_work() {
     let picked = pick_responders_with(&hands, "general", "ask @Theo Park", Some(&[hands[0].id]));
     assert_eq!(picked.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), vec!["Mara Chen", "Theo Park"]);
 
-    // @everyone and "everyone here" add the whole team, capped at four.
+    // A plain message, @everyone and "everyone here" add the whole team (up to
+    // the room cap of eight hands).
+    let picked = pick_responders_with(&hands, "general", "hello", None);
+    assert_eq!(picked.len(), hands.len());
     let picked = pick_responders_with(&hands, "general", "@everyone hello", None);
-    assert_eq!(picked.len(), MAX_HAND_REPLIES);
+    assert_eq!(picked.len(), hands.len());
     let picked = pick_responders_with(&hands, "ch-design", "everyone here, please look", None);
-    assert_eq!(picked.len(), MAX_HAND_REPLIES);
+    assert_eq!(picked.len(), hands.len());
     assert_eq!(picked[0].position, "chief-of-staff", "the chief answers first in a group call");
 
-    // Explicit picks over the cap are capped at four.
+    // Explicit picks all five hands when they fit under the room cap.
     let all_ids: Vec<i64> = hands.iter().map(|h| h.id).collect();
-    assert_eq!(pick_responders_with(&hands, "general", "hi", Some(&all_ids)).len(), MAX_HAND_REPLIES);
+    assert_eq!(pick_responders_with(&hands, "general", "hi", Some(&all_ids)).len(), hands.len());
 
     // A direct chat with one hand still goes to that hand only.
     let direct_id = format!("hand-{}", hands[1].id);

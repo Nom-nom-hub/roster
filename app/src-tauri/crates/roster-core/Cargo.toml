@@ -1,6 +1,6 @@
 [package]
 name = "roster-core"
-version = "0.1.4"
+version = "0.1.5"
 description = "Local company engine for Roster: SQLite store, model provider, approvals, board and handbook."
 edition = "2021"
 rust-version = "1.80"

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { CompanyState, PositionView, Tone } from '../types';
 import { api } from '../lib/api';
+import { plainError } from '../lib/errors';
 import { ALL_TOOLS, TONE_OPTIONS, TOOL_LABEL } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
 import { Modal } from './Modal';
@@ -81,7 +82,7 @@ export function HireModal({
       if (hired) onHired(hired.id, hired.name, hired.title);
       onClose();
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
       setBusy(false);
     }
   };

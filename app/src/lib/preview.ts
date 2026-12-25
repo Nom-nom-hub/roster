@@ -966,7 +966,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.0.15',
+        version: '0.1.5',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -2011,7 +2011,7 @@ export function createPreviewApi(): RosterApi {
     },
     async openMachineFolder(handId: number) {
       const state = require();
-      const view = (state.machines ?? []).find((m) => m.handId === handId);
+      const view = buildMachines(state, loadMachines()).find((m) => m.handId === handId);
       if (!view || !view.hasMachine) throw new Error('This hand has no machine yet. Create it first.');
       if (!view.exists) throw new Error(`The machine folder ${view.folderName} is missing. Recreate it first.`);
       return view.path;
@@ -2142,7 +2142,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.0.15';
+      const current = '0.1.5';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -2252,27 +2252,19 @@ export function createPreviewApi(): RosterApi {
           });
           if (found && !picked.some((p) => p.id === found.id)) picked.push(found);
         }
-        const everyone = ['everyone', 'everybody', 'you two', 'you all', 'all hands', 'whole team'].some((w) => previewHas(cleanText, [w]))
-          || /\bteam\b/.test(lower);
         const topicPositions = previewTopicPositions(cleanText);
         const chief = hands.find((h) => h.position === 'chief-of-staff');
         if (picked.length === 0) {
-          if (everyone) {
-            const topicHands: Hand[] = [];
-            for (const pos of topicPositions) {
-              const h = hands.find((x) => x.position === pos);
-              if (h && !topicHands.some((t) => t.id === h.id)) topicHands.push(h);
-            }
-            if (topicHands.length > 0) {
-              picked = chief ? [...topicHands.slice(0, 3), chief] : topicHands.slice(0, 4);
-            } else {
-              picked = chief ? [chief] : hands.slice(0, 1);
-            }
-          } else if (topicPositions.length > 0) {
-            const h = hands.find((x) => x.position === topicPositions[0]);
-            if (h) picked = [h];
+          // A plain message goes to the whole room: the topic desk leads, the
+          // rest get a turn, and the Chief of Staff wraps up last.
+          const ordered: Hand[] = [];
+          const lead = topicPositions.map((pos) => hands.find((h) => h.position === pos)).find(Boolean);
+          if (lead) ordered.push(lead);
+          for (const h of hands) {
+            if (h.position !== 'chief-of-staff' && !ordered.some((x) => x.id === h.id)) ordered.push(h);
           }
-          if (picked.length === 0) picked = chief ? [chief] : hands.slice(0, 1);
+          if (chief && !ordered.some((x) => x.id === chief.id)) ordered.push(chief);
+          picked = ordered.slice(0, 8);
         }
       }
       if (picked.length === 0) {

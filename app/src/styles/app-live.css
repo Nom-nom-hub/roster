@@ -127,16 +127,16 @@
   background: #5fd39a;
   box-shadow: 0 0 7px rgba(95, 211, 154, 0.65);
 }
-.live-status-dot--running {
+.live-status-dot--working {
   animation: liveDeskPulse 1.8s ease-in-out infinite;
 }
-.live-status-dot--paused {
+.live-status-dot--waiting {
   background: #ff9a7a;
   box-shadow: 0 0 7px rgba(255, 122, 82, 0.65);
 }
-.live-status-dot--answering {
-  background: #8fb8ff;
-  box-shadow: 0 0 7px rgba(122, 156, 255, 0.65);
+.live-status-dot--quiet {
+  background: var(--muted-2);
+  box-shadow: none;
 }
 @keyframes liveDeskPulse {
   0%, 100% { opacity: 1; }
@@ -198,6 +198,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.live-desk-tile__foot b {
+  color: var(--ink-2);
+  font-weight: 620;
+}
 .live-desk-approval {
   display: flex;
   flex-direction: column;
@@ -229,7 +233,7 @@
   font-size: 10px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-status-dot--running {
+  .live-status-dot--working {
     animation: none;
   }
 }

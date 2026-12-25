@@ -7,7 +7,7 @@ function LiveDeskScreen({ item }: { item: LiveDeskItem }) {
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const path = item.screenshot;
-  const working = true;
+  const working = item.status === 'working';
 
   useEffect(() => {
     let alive = true;
@@ -73,6 +73,7 @@ export function LiveDesks({
   onRefresh: () => void;
 }) {
   const count = items.length;
+  const workingCount = items.filter((item) => item.status === 'working').length;
 
   useEffect(() => {
     if (!open || items.length === 0) return;
@@ -86,15 +87,14 @@ export function LiveDesks({
     <section className="live-desks" aria-label="Live desks">
       <div className="side-head live-desks__head">
         <strong>Live desks</strong>
-        <span className={`live-pill ${count === 0 ? 'live-pill--quiet' : ''}`}>
+        <span className={`live-pill ${workingCount === 0 ? 'live-pill--quiet' : ''}`}>
           <span className="live-pill__dot" aria-hidden="true" />
-          {count} running
+          {workingCount} working · {count} {count === 1 ? 'hand' : 'hands'}
         </span>
       </div>
       {count === 0 ? (
         <p className="side-empty live-desks__empty">
-          No hands are working right now. Ask a hand for work in chat or run a playbook, and their desks show
-          here.
+          No hands yet. Hire a hand, and its desk shows here with its real state and the job it holds.
         </p>
       ) : (
         <div className="live-desks__grid">
@@ -110,8 +110,8 @@ export function LiveDesks({
                   <BotFace
                     bot={{ name: item.hand.name, tone: item.hand.tone, variant: item.hand.variant }}
                     size={22}
-                    live
-                    state={item.status === 'paused' ? 'thinking' : 'working'}
+                    live={item.status !== 'quiet'}
+                    state={item.status === 'working' ? 'working' : item.status === 'waiting' ? 'thinking' : 'idle'}
                   />
                   <span className="live-desk-tile__who">
                     <strong>{item.hand.name}</strong>
@@ -126,8 +126,8 @@ export function LiveDesks({
                   />
                 </span>
                 <LiveDeskScreen item={item} />
-                <span className="live-desk-tile__foot" title={item.jobLine}>
-                  {item.jobLine}
+                <span className="live-desk-tile__foot" title={`${item.statusLabel} · ${item.jobLine}`}>
+                  <b>{item.statusLabel}</b> · {item.jobLine}
                 </span>
               </button>
               {item.approval ? (

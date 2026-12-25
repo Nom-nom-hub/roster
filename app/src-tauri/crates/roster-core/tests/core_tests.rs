@@ -316,10 +316,14 @@ fn general_channel_routing_and_mentions() {
     assert_eq!(to_theo.len(), 1);
     assert_eq!(to_theo[0].id, theo.id);
 
-    // No mention in # general: Chief of Staff answers.
+    // No mention in # general: the whole room gets a turn, with the Chief of
+    // Staff leading when no desk owns the topic.
     let general = pick_responders(&hands, "general", "What is on today?");
-    assert_eq!(general.len(), 1);
+    assert_eq!(general.len(), hands.len());
     assert_eq!(general[0].id, mara.id);
+    for hand in &hands {
+        assert!(general.iter().any(|h| h.id == hand.id), "{} is in the room turn", hand.name);
+    }
 
     // @finance goes to Theo.
     let finance = pick_responders(&hands, "general", "@finance what did we spend this week");
@@ -333,9 +337,10 @@ fn general_channel_routing_and_mentions() {
     assert!(ids.contains(&theo.id) && ids.contains(&june.id));
     assert_eq!(two.len(), 2);
 
-    // Without a Chief of Staff the first hand answers.
+    // Without a Chief of Staff every hand still gets a turn.
     let without_chief: Vec<Hand> = hands.iter().filter(|h| h.position != "chief-of-staff").cloned().collect();
     let fallback = pick_responders(&without_chief, "general", "Morning team");
+    assert_eq!(fallback.len(), without_chief.len());
     assert_eq!(fallback[0].id, theo.id);
 
     // No hands means no responder.

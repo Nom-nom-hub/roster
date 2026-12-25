@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import type { CompanyState, Job, JobStatus } from '../types';
 import { api } from '../lib/api';
+import { plainError } from '../lib/errors';
 import { JOB_COLUMNS, MOVE_COLUMNS, formatShortDay, formatTime, formatWhen } from '../lib/format';
 import { BotFace, Icon } from './BotFace';
 import { Modal } from './Modal';
@@ -100,7 +101,7 @@ export function Board({
       const next = await api.moveJob(job.id, status);
       onState(next);
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     }
   };
 
@@ -130,7 +131,7 @@ export function Board({
       setAdding(false);
       notify('ok', 'Job added to Open');
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
     } finally {
       setBusy(false);
     }
@@ -144,7 +145,7 @@ export function Board({
       onState(next);
       notify('ok', 'Done jobs cleared from the board. They stay in the archive.');
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setClearing(false);
     }
@@ -158,7 +159,7 @@ export function Board({
       onState(next);
       notify('ok', `Job #${job.id} restored to the board`);
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setRestoringId(null);
     }
@@ -208,7 +209,7 @@ export function Board({
       notify('ok', `Job #${detailJob.id} saved`);
       setDetailId(null);
     } catch (err) {
-      setEditError(String(err));
+      setEditError(plainError(err));
     } finally {
       setSaving(false);
     }
@@ -228,7 +229,7 @@ export function Board({
       onState(next);
       setCommentText('');
     } catch (err) {
-      setEditError(String(err));
+      setEditError(plainError(err));
     } finally {
       setCommentBusy(false);
     }
@@ -244,7 +245,7 @@ export function Board({
       notify('ok', `Job #${detailJob.id} archived`);
       setDetailId(null);
     } catch (err) {
-      setEditError(String(err));
+      setEditError(plainError(err));
       setArchiveBusy(false);
     }
   };
@@ -257,7 +258,7 @@ export function Board({
       onState(next);
       notify('ok', `Job #${job.id} archived`);
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setArchivingId(null);
     }
@@ -647,7 +648,7 @@ export function Board({
                         className="file-line"
                         title={`Open ${file.fullPath} in its folder`}
                         onClick={() => {
-                          void api.openHandFile(file.handId, file.fullPath).catch((error) => notify('error', String(error)));
+                          void api.openHandFile(file.handId, file.fullPath).catch((error) => notify('error', plainError(error)));
                         }}
                       >
                         <Icon name="folder" size={13} />
