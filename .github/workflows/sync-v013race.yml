@@ -1,0 +1,58 @@
+name: Sync v0.1.3 schema race fix
+on:
+  push:
+    branches: [fix/v0.1.3]
+    paths:
+      - '.github/workflows/sync-v013race.yml'
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.1.3
+          fetch-depth: 0
+      - name: Tolerate a concurrent playbook column add
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/src-tauri/crates/roster-core/src/playbooks.rs')
+          s = p.read_text()
+          old = '''    if has_run_col == 0 {
+        conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", [])
+            .map_err(|e| format!("Could not add the playbook run column: {e}"))?;
+    }'''
+          new = '''    if has_run_col == 0 {
+        if let Err(e) = conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", []) {
+            // Another connection may add the column at the same moment.
+            if !e.to_string().contains("duplicate column name") {
+                return Err(format!("Could not add the playbook run column: {e}"));
+            }
+        }
+    }'''
+          assert old in s
+          p.write_text(s.replace(old, new, 1))
+          p = Path('app/src-tauri/crates/roster-core/src/db.rs')
+          s = p.read_text()
+          old = '''        if !approval_columns.iter().any(|c| c == name) {
+            conn.execute(ddl, [])
+                .map_err(|e| format!("Could not add the approval column {name}: {e}"))?;
+        }'''
+          new = '''        if !approval_columns.iter().any(|c| c == name) {
+            if let Err(e) = conn.execute(ddl, []) {
+                // Another connection may add the column at the same moment.
+                if name != "playbook_run_id" || !e.to_string().contains("duplicate column name") {
+                    return Err(format!("Could not add the approval column {name}: {e}"));
+                }
+            }
+        }'''
+          assert old in s
+          p.write_text(s.replace(old, new, 1))
+          PY
+          git add app/src-tauri/crates/roster-core/src/playbooks.rs app/src-tauri/crates/roster-core/src/db.rs
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "fix: tolerate concurrent playbook column migration"
+          git rm .github/workflows/sync-v013race.yml
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "chore: remove v0.1.3 race fix sync workflow"
+          git push origin HEAD:fix/v0.1.3
