@@ -165,7 +165,7 @@ fn service_starts_answers_health_and_refuses_missing_token() {
     let client = start_service(&folder);
 
     let health = client.health().unwrap();
-    assert_eq!(health.get("version").and_then(|v| v.as_str()), Some("0.1.6"));
+    assert_eq!(health.get("version").and_then(|v| v.as_str()), Some("0.1.7"));
     assert!(health.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) > 0);
     assert!(health.get("uptimeMs").is_some());
     assert!(health.get("databaseOpen").is_some());
