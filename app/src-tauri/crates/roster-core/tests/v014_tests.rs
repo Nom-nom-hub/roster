@@ -535,7 +535,8 @@ async fn start_fresh_keeps_key_and_model_settings_and_makes_backup_first() {
     assert_eq!(audit_rows.len(), 1, "one audit row after Start fresh: {audit_rows:?}");
     assert_eq!(audit_rows[0].0, "start_fresh");
     assert!(audit_rows[0].1.contains("roster-backup-"), "audit row says where the backup is: {:?}", audit_rows[0]);
-    // Only the default "How hands talk" rules may return on the next open.
+    // Only the default handbook sections ("How hands talk" and "How a real
+    // company looks") may return on the next open.
     let leftover_rules: Vec<String> = conn
         .prepare("SELECT source FROM rules")
         .unwrap()
@@ -543,7 +544,12 @@ async fn start_fresh_keeps_key_and_model_settings_and_makes_backup_first() {
         .unwrap()
         .flatten()
         .collect();
-    assert!(leftover_rules.iter().all(|s| s == "How hands talk"), "unexpected rules after fresh: {leftover_rules:?}");
+    assert!(
+        leftover_rules
+            .iter()
+            .all(|s| s == "How hands talk" || s == "How a real company looks"),
+        "unexpected rules after fresh: {leftover_rules:?}"
+    );
     assert!(after.machines.is_empty());
     assert!(!after.messages.iter().any(|m| m.content.contains("Old site")));
 

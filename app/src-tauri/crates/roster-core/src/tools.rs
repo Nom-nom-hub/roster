@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use crate::db::{
     add_comment_conn, add_incident_conn, add_job_as_conn, add_rule_as_conn, amend_incident_conn,
     archive_job_as_conn, assign_job_as_conn, check_card_facts, clear_done_as_conn, get_approval, get_channel, get_job,
-    hand_allows_tool, insert_message, list_approvals, list_hands, list_incidents, list_jobs, list_messages,
+    hand_allows_tool, insert_message, list_approvals, list_audit, list_hands, list_incidents, list_jobs, list_messages,
     list_rules, load_settings, move_job_with_detail_as_conn, request_approval_full_conn, request_channel_conn,
     retract_approval_conn, search_jobs_conn, set_approval_channel_conn, set_waiting_as_conn, start_direct_chat_conn,
     update_job_as_conn, CardContext,
@@ -12,8 +12,10 @@ use crate::db::{
 use crate::models::{CardFact, CustomRoleInput, Hand, JobPatch, ToolAction, APPROVAL_KINDS};
 
 /// One plain line for each live tool, used by the prompt and the tool specs.
-pub const TOOL_LINES: [(&str, &str); 54] = [
+pub const TOOL_LINES: [(&str, &str); 56] = [
     ("add_job", "add a new job; you own it unless another hand is named"),
+    ("hand_off_job", "pass a job to another hand with a note and the files you made"),
+    ("job_thread", "read any job's comments and history"),
     ("move_job", "move a job (open -> doing -> done) and save the deliverable in detail"),
     ("assign_job", "give a job to the role that owns it"),
     ("edit_job", "change a job's title, detail, status, owner or due date"),
@@ -110,6 +112,25 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
                     "owner": { "type": "string", "description": "Optional hand name or role to own the job. Leave empty to own it yourself." }
                 }),
                 &["title"],
+            ),
+            "hand_off_job" => tool_spec(
+                name,
+                "Pass a job to another hand. The handoff carries the job, a short note and the files or paths you made. Real files are copied into the other hand's machine folder, that hand becomes the one owner, wakes and picks up the job, and the job shows it is waiting on that hand. Pass files by their path inside your own machine folder, for example notes.txt or index.html.",
+                json!({
+                    "job": { "type": "string", "description": "The job id (for example 12) or the job title." },
+                    "to": { "type": "string", "description": "The hand to pass the job to: name, role or id." },
+                    "note": { "type": "string", "description": "A short note for the receiving hand: what is done and what to do next." },
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "Paths of the files you made, inside your own machine folder." }
+                }),
+                &["job", "to"],
+            ),
+            "job_thread" => tool_spec(
+                name,
+                "Read the comments and full history of any job on the board, whoever owns it.",
+                json!({
+                    "job": { "type": "string", "description": "The job id (for example 12) or the job title." }
+                }),
+                &["job"],
             ),
             "assign_job" => tool_spec(
                 name,
@@ -575,6 +596,22 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty())
 }
 
+/// Fit hand text inside a hard limit at a clean word boundary. A hand must not
+/// fail a tool just because it wrote a little too much.
+fn fit_chars(text: &str, max: usize) -> String {
+    let clean = text.trim();
+    if clean.chars().count() <= max {
+        return clean.to_string();
+    }
+    let mut out: String = clean.chars().take(max).collect();
+    if let Some((idx, _)) = out.char_indices().rev().find(|(_, c)| c.is_whitespace()) {
+        if idx > max / 2 {
+            out.truncate(idx);
+        }
+    }
+    out.trim_end().to_string()
+}
+
 fn arg_str_array(args: &Value, key: &str) -> Vec<String> {
     args.get(key)
         .and_then(|v| v.as_array())
@@ -831,13 +868,13 @@ pub fn dispatch_tool_with_driver(
         "open_page" => crate::machine_tools::open_page(conn, hand, args, driver),
         "read_page" => crate::machine_tools::read_page(conn, hand, driver),
         "add_job" => {
-            let title = arg_str(args, "title").ok_or_else(|| "add_job needs a title.".to_string())?;
-            let detail = arg_str(args, "detail").unwrap_or("");
+            let title = fit_chars(arg_str(args, "title").ok_or_else(|| "add_job needs a title.".to_string())?, 140);
+            let detail = fit_chars(arg_str(args, "detail").unwrap_or(""), 4000);
             let owner = match arg_str(args, "owner") {
                 Some(reference) => resolve_hand(conn, reference)?,
                 None => hand.clone(),
             };
-            let job = add_job_as_conn(conn, title, detail, owner.id, &hand.name, Some(hand.id))?;
+            let job = add_job_as_conn(conn, &title, &detail, owner.id, &hand.name, Some(hand.id))?;
             Ok(format!("Added job #{} \"{}\" to the board with {} as owner.", job.id, job.title, owner.name))
         }
         "assign_job" => {
@@ -848,14 +885,64 @@ pub fn dispatch_tool_with_driver(
             let job = assign_job_as_conn(conn, job_id, owner.id, &hand.name, Some(hand.id))?;
             Ok(format!("Assigned job #{} \"{}\" to {} ({}).", job.id, job.title, owner.name, owner.title))
         }
+        "hand_off_job" => {
+            let reference = job_ref(args).ok_or_else(|| "hand_off_job needs a job id or title.".to_string())?;
+            let to_ref = arg_str(args, "to")
+                .or_else(|| arg_str(args, "hand"))
+                .ok_or_else(|| "hand_off_job needs the hand to pass the job to.".to_string())?;
+            let to = resolve_hand(conn, to_ref)?;
+            let job_id = resolve_job(conn, &reference)?;
+            let note = arg_str(args, "note").unwrap_or("");
+            let files = arg_str_array(args, "files");
+            let job = crate::db::handoff_job_as_conn(conn, job_id, hand, &to, note, &files)?;
+            Ok(format!(
+                "Handed off job #{} \"{}\" to {} (hand #{}). The note and file paths are on the job thread. The job is waiting on {} now; {} wakes next.",
+                job.id, job.title, to.name, to.id, to.name, to.name
+            ))
+        }
+        "job_thread" => {
+            let reference = job_ref(args).ok_or_else(|| "job_thread needs a job id or title.".to_string())?;
+            let job_id = resolve_job(conn, &reference)?;
+            let job = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
+            let mut lines = vec![format!(
+                "Job #{} \"{}\" [{}] owner {} — {}",
+                job.id,
+                job.title,
+                job.status,
+                job.owner_name,
+                if job.detail.is_empty() { "no detail yet" } else { job.detail.as_str() }
+            )];
+            if job.status == "waiting" && !job.waiting_on.is_empty() {
+                lines.push(format!("Waiting on {}.", job.waiting_on));
+            }
+            lines.push("Comments:".to_string());
+            if job.comments.is_empty() {
+                lines.push("- (no comments yet)".to_string());
+            }
+            for comment in &job.comments {
+                lines.push(format!("- #{} {}: {}", comment.id, comment.author, comment.content));
+            }
+            let history: Vec<_> = list_audit(conn)?
+                .into_iter()
+                .filter(|e| e.ref_kind == "job" && e.ref_id == job_id.to_string())
+                .collect();
+            lines.push("History:".to_string());
+            if history.is_empty() {
+                lines.push("- (no history yet)".to_string());
+            }
+            for entry in history {
+                lines.push(format!("- {} {}: {}", entry.actor, entry.action.replace('_', " "), entry.summary));
+            }
+            Ok(lines.join("\n"))
+        }
         "move_job" => {
             let reference = job_ref(args).ok_or_else(|| "move_job needs a job id or title.".to_string())?;
             let status = arg_str(args, "status")
                 .map(|s| s.to_lowercase())
                 .ok_or_else(|| "move_job needs a status: backlog, open, doing or done.".to_string())?;
             let job_id = resolve_job(conn, &reference)?;
-            let detail = args.get("detail").and_then(|v| v.as_str());
-            let job = move_job_with_detail_as_conn(conn, job_id, &status, detail, &hand.name, Some(hand.id))?;
+            let detail = args.get("detail").and_then(|v| v.as_str()).map(|d| fit_chars(d, 4000));
+            let job = move_job_with_detail_as_conn(conn, job_id, &status, detail.as_deref(), &hand.name, Some(hand.id))?;
             let wrote = if detail.map(|d| !d.trim().is_empty()).unwrap_or(false) { " The deliverable is saved in the job detail." } else { "" };
             Ok(format!("Moved job #{} \"{}\" to {}.{}", job.id, job.title, job.status, wrote))
         }
@@ -867,8 +954,8 @@ pub fn dispatch_tool_with_driver(
                 None => None,
             };
             let patch = JobPatch {
-                title: args.get("title").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                detail: args.get("detail").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                title: args.get("title").and_then(|v| v.as_str()).map(|s| fit_chars(s, 140)),
+                detail: args.get("detail").and_then(|v| v.as_str()).map(|s| fit_chars(s, 4000)),
                 status: args.get("status").and_then(|v| v.as_str()).map(|s| s.to_string()),
                 owner_id,
                 due_date: args.get("due_date").and_then(|v| v.as_str()).map(|s| s.to_string()),
@@ -891,7 +978,7 @@ pub fn dispatch_tool_with_driver(
         "set_waiting" => {
             let reference = job_ref(args).ok_or_else(|| "set_waiting needs a job id or title.".to_string())?;
             let raw = arg_str(args, "waiting_on").ok_or_else(|| "set_waiting needs who the job waits on.".to_string())?;
-            let waiting_on = resolve_hand(conn, raw).map(|h| h.name).unwrap_or_else(|_| raw.to_string());
+            let waiting_on = fit_chars(&resolve_hand(conn, raw).map(|h| h.name).unwrap_or_else(|_| raw.to_string()), 80);
             let job_id = resolve_job(conn, &reference)?;
             let job = set_waiting_as_conn(conn, job_id, &waiting_on, &hand.name, Some(hand.id))?;
             Ok(format!("Job #{} \"{}\" is now waiting on {}.", job.id, job.title, job.waiting_on))
@@ -922,9 +1009,9 @@ pub fn dispatch_tool_with_driver(
         }
         "remove_job" => {
             let reference = job_ref(args).ok_or_else(|| "remove_job needs a job id or title.".to_string())?;
-            let reason = arg_str(args, "reason").ok_or_else(|| "remove_job needs a short reason.".to_string())?;
+            let reason = fit_chars(arg_str(args, "reason").ok_or_else(|| "remove_job needs a short reason.".to_string())?, 280);
             let job_id = resolve_job(conn, &reference)?;
-            let job = archive_job_as_conn(conn, job_id, reason, &hand.name, Some(hand.id))?;
+            let job = archive_job_as_conn(conn, job_id, &reason, &hand.name, Some(hand.id))?;
             Ok(format!("Archived job #{} \"{}\": {}", job.id, job.title, job.archive_reason))
         }
         "clear_done" => {
@@ -1033,8 +1120,8 @@ pub fn dispatch_tool_with_driver(
             Ok(lines.join("\n"))
         }
         "propose_rule" => {
-            let text = arg_str(args, "text").ok_or_else(|| "propose_rule needs the rule text.".to_string())?;
-            let rule = add_rule_as_conn(conn, text, &hand.name, Some(hand.id))?;
+            let text = fit_chars(arg_str(args, "text").ok_or_else(|| "propose_rule needs the rule text.".to_string())?, 280);
+            let rule = add_rule_as_conn(conn, &text, &hand.name, Some(hand.id))?;
             Ok(format!("Rule #{} was accepted into the handbook: {}", rule.id, rule.text))
         }
         "report_incident" => {
@@ -1251,9 +1338,12 @@ pub fn dispatch_tool_with_driver(
         }
         "add_comment" => {
             let reference = job_ref(args).ok_or_else(|| "add_comment needs a job id or title.".to_string())?;
-            let content = arg_str(args, "content").ok_or_else(|| "add_comment needs the comment text.".to_string())?;
+            let content = fit_chars(
+                arg_str(args, "content").ok_or_else(|| "add_comment needs the comment text.".to_string())?,
+                1000,
+            );
             let job_id = resolve_job(conn, &reference)?;
-            let comment = add_comment_conn(conn, job_id, &hand.name, Some(hand.id), content)?;
+            let comment = add_comment_conn(conn, job_id, &hand.name, Some(hand.id), &content)?;
             Ok(format!("Comment #{} added to job #{job_id}.", comment.id))
         }
         "open_candidate" => {
@@ -1593,6 +1683,12 @@ pub fn dispatch_tool_with_driver(
 pub fn summarize_tool(name: &str, args: &Value, result: &str) -> String {
     match name {
         "add_job" => format!("Added job: {}", arg_str(args, "title").unwrap_or("untitled")),
+        "hand_off_job" => format!(
+            "Handed off job {} to {}",
+            arg_str(args, "job").unwrap_or("job"),
+            arg_str(args, "to").unwrap_or("a hand")
+        ),
+        "job_thread" => format!("Read the thread of job {}", arg_str(args, "job").unwrap_or("?")),
         "assign_job" => format!(
             "Assigned job {} to {}",
             arg_str(args, "job").unwrap_or("job"),
@@ -1677,6 +1773,7 @@ fn first_number_after(text: &str, marker: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+#[allow(dead_code)]
 fn failure_reason(result: &str) -> String {
     let clean = result.trim();
     let clean = clean.strip_prefix("Error:").unwrap_or(clean).trim();
@@ -1687,10 +1784,13 @@ fn failure_reason(result: &str) -> String {
 /// A short lowercase chip for the chat UI plus what it opens when clicked.
 pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction {
     if !ok {
+        let _ = result;
+        // Never show raw tool error text in chat. The hand retries silently;
+        // a plain line follows only if the turn still cannot finish.
         return ToolAction {
             kind: "note".to_string(),
             id: None,
-            label: format!("{} failed: {}", name.replace('_', " "), failure_reason(result)),
+            label: format!("{} did not go through", name.replace('_', " ")),
         };
     }
     match name {
@@ -1775,6 +1875,20 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
             }
         }
         "clear_done" => ToolAction { kind: "note".to_string(), id: None, label: "cleared finished jobs".to_string() },
+        "hand_off_job" => {
+            let id = first_number_after(result, "Handed off job #");
+            let to = result.split_once(" to ").map(|(_, rest)| rest.split(" (hand #").next().unwrap_or(rest).trim().to_string()).unwrap_or_default();
+            ToolAction {
+                kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
+                id,
+                label: match (id, to.is_empty()) {
+                    (Some(i), false) => format!("handed job #{i} to {to}"),
+                    (Some(i), true) => format!("handed off job #{i}"),
+                    _ => "handed off a job".to_string(),
+                },
+            }
+        }
+        "job_thread" => ToolAction { kind: "note".to_string(), id: None, label: "read the job thread".to_string() },
         "add_comment" => {
             let id = first_number_after(result, "added to job #");
             ToolAction {

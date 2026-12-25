@@ -316,11 +316,8 @@ async fn hanging_model_call_times_out_and_posts_the_plain_line() {
     assert!(!list.iter().any(|e| matches!(e, ChatEvent::Error { .. })), "no extra error bubble for a model timeout");
     let hand = hand_messages(&dir);
     assert_eq!(hand.len(), 1);
-    assert_eq!(hand[0].content, "the model did not answer. Check the key in Settings and try again.");
-    assert_eq!(
-        MODEL_FAILED_LINE,
-        "the model did not answer. Check the key in Settings and try again."
-    );
+    assert_eq!(hand[0].content, "I could not finish that. Try again.");
+    assert_eq!(MODEL_FAILED_LINE, "I could not finish that. Try again.");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

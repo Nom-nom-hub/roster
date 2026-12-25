@@ -33,6 +33,17 @@ pub const HANDS_TALK_RULES: [&str; 4] = [
     "Do not repeat what another hand said. One line is enough, and the Chief of Staff wraps up once.",
 ];
 
+/// The plain-word "How a real company looks" section of the handbook: the look
+/// a hand picks and builds, so it never asks the owner to define a serious look.
+pub const LOOKS_RULES: [&str; 6] = [
+    "Calm colours and one accent colour. No rainbow, no loud neon, no stock gradients.",
+    "Real text from the real company: real names, real services, real prices. No lorem ipsum, ever.",
+    "Real content and real images, or none. No placeholder boxes, gray bars or fake logos.",
+    "A clear headline that says what the company does, in plain words.",
+    "Readable type: body text at least 15px, strong contrast, short lines and plenty of white space.",
+    "Buttons do what their label says, and every link works. Never ship a dead button.",
+];
+
 /// Replace old hardcoded personal-name wording with neutral owner wording.
 pub fn neutralize_owner_text(text: &str) -> String {
     text.replace("Teck's", "the owner's")
@@ -135,6 +146,19 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
                 params![rule, now],
             )
             .map_err(|e| format!("Could not add the How hands talk rules: {e}"))?;
+        }
+    }
+    let look_rules: i64 = conn
+        .query_row("SELECT COUNT(*) FROM rules WHERE source = 'How a real company looks'", [], |row| row.get(0))
+        .unwrap_or(0);
+    if look_rules == 0 {
+        let now = now_ms();
+        for rule in LOOKS_RULES {
+            conn.execute(
+                "INSERT INTO rules(text, source, created_at) VALUES (?1, 'How a real company looks', ?2)",
+                params![rule, now],
+            )
+            .map_err(|e| format!("Could not add the How a real company looks rules: {e}"))?;
         }
     }
     let hand_columns = table_columns(conn, "hands")?;
@@ -733,6 +757,13 @@ pub fn create_company_with_owner(
             params![rule, now],
         )
         .map_err(|e| format!("Could not save the How hands talk rules: {e}"))?;
+    }
+    for rule in LOOKS_RULES {
+        conn.execute(
+            "INSERT INTO rules(text, source, created_at) VALUES (?1, 'How a real company looks', ?2)",
+            params![rule, now],
+        )
+        .map_err(|e| format!("Could not save the How a real company looks rules: {e}"))?;
     }
     ensure_default_channels_conn(&conn)?;
     load_state_conn(&conn, folder)
@@ -2199,9 +2230,7 @@ pub fn archive_job_as_conn(
     hand_id: Option<i64>,
 ) -> Result<Job, String> {
     let reason = reason.trim();
-    if reason.is_empty() {
-        return Err("Give a short reason before archiving a job.".to_string());
-    }
+    let reason = if reason.is_empty() { "Removed by the owner" } else { reason };
     if reason.chars().count() > 280 {
         return Err("Keep the archive reason to 280 characters or fewer.".to_string());
     }
@@ -2263,6 +2292,114 @@ pub fn clear_done_as_conn(conn: &Connection, actor: &str, hand_id: Option<i64>) 
         )?;
     }
     Ok(removed)
+}
+
+/// Pass a job to another hand with a short note and the files it made. Real
+/// files are copied into the receiving hand's machine folder, the receiver
+/// becomes the one owner, the job shows it is waiting on the receiver, and a
+/// handoff notification wakes that hand on its next turn.
+pub fn handoff_job_as_conn(
+    conn: &Connection,
+    job_id: i64,
+    from: &Hand,
+    to: &Hand,
+    note: &str,
+    files: &[String],
+) -> Result<Job, String> {
+    if from.id == to.id {
+        return Err("A hand cannot hand a job to itself.".to_string());
+    }
+    let job = get_job(conn, job_id)?.ok_or_else(|| format!("Job {job_id} does not exist."))?;
+    if job.archived {
+        return Err(format!("Job #{job_id} is archived. Restore it before passing it on."));
+    }
+    if get_hand(conn, to.id)?.is_none() {
+        return Err(format!("Hand {} is not on the team.", to.name));
+    }
+    let mut summary = note.trim().to_string();
+    if summary.is_empty() {
+        summary = format!("Handed off from {} to {}.", from.name, to.name);
+    }
+    if summary.chars().count() > 400 {
+        summary = summary.chars().take(400).collect::<String>();
+    }
+    let (from_root, _from_label, _) = crate::machines::machine_root_info(conn, from.id)?;
+    let (to_root, _to_label, _) = crate::machines::machine_root_info(conn, to.id)?;
+    let _ = fs::create_dir_all(&to_root);
+    let mut copied: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for raw in files {
+        let rel = raw.trim();
+        if rel.is_empty() {
+            continue;
+        }
+        let src = match crate::machine_tools::safe_path(&from_root, rel) {
+            Ok(path) => path,
+            Err(_) => {
+                missing.push(rel.to_string());
+                continue;
+            }
+        };
+        if !src.is_file() {
+            missing.push(rel.to_string());
+            continue;
+        }
+        let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+        let dest_rel = format!("handoff/job-{job_id}/{name}");
+        let dest = crate::machine_tools::safe_path(&to_root, &dest_rel)?;
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Could not prepare the handoff folder: {e}"))?;
+        }
+        let bytes = fs::read(&src).map_err(|e| format!("Could not read {rel} for the handoff: {e}"))?;
+        fs::write(&dest, &bytes).map_err(|e| format!("Could not copy {rel} for the handoff: {e}"))?;
+        if !copied.iter().any(|c| c == &dest_rel) {
+            copied.push(dest_rel);
+        }
+    }
+    let files_line = if copied.is_empty() {
+        if missing.is_empty() {
+            "No files traveled with this handoff.".to_string()
+        } else {
+            format!("Paths named: {}.", missing.join(", "))
+        }
+    } else {
+        let mut line = format!("Files in {}'s machine folder: {}.", to.name, copied.join(", "));
+        if !missing.is_empty() {
+            line.push_str(&format!(" Not found: {}.", missing.join(", ")));
+        }
+        line
+    };
+    let now = now_ms();
+    conn.execute(
+        "UPDATE jobs SET owner_id = ?1, status = 'waiting', waiting_on = ?2, updated_at = ?3 WHERE id = ?4",
+        params![to.id, to.name, now, job_id],
+    )
+    .map_err(|e| format!("Could not hand off the job: {e}"))?;
+    let after = get_job(conn, job_id)?.ok_or_else(|| "The job could not be read back.".to_string())?;
+    let content: String = format!(
+        "Handoff from {} to {}: {}\n{}",
+        from.name, to.name, summary, files_line
+    )
+    .chars()
+    .take(1000)
+    .collect();
+    add_comment_conn(conn, job_id, &from.name, Some(from.id), &content)?;
+    let notify_line = format!(
+        "Job #{} \"{}\" was handed off from {} to you. Note: {}. {}. Open the files in your machine folder with read_my_file, add a comment on the job and move it to doing.",
+        after.id, after.title, from.name, summary, files_line
+    );
+    add_notification_conn(conn, to.id, "handoff", job_id, &notify_line)?;
+    audit_conn(
+        conn,
+        &from.name,
+        Some(from.id),
+        "job",
+        "handed_off",
+        &format!("Handed off job #{} \"{}\" from {} to {}", after.id, after.title, from.name, to.name),
+        "job",
+        &job_id.to_string(),
+    )?;
+    Ok(after)
 }
 
 /// Add a comment to a job's thread.
