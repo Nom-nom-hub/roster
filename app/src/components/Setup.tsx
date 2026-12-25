@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { CompanyState, PositionView } from '../types';
+import type { CompanyState, OllamaInfo, PositionView } from '../types';
 import { api } from '../lib/api';
 import { BotFace, Icon, RosterMark } from './BotFace';
 
 const STEPS = [
   {
-    kicker: 'Question 1 of 4',
+    kicker: 'Question 1 of 5',
     title: 'What does your',
     accent: 'company do?',
     hint: 'One or two plain sentences. The hands read this before every answer, so they know the business.',
@@ -13,7 +13,7 @@ const STEPS = [
     placeholder: 'For example: We design brands for small shops and handle their print.',
   },
   {
-    kicker: 'Question 2 of 4',
+    kicker: 'Question 2 of 5',
     title: 'What do you want',
     accent: 'off your plate?',
     hint: 'Name the work you are tired of carrying. New hands get their duties from the positions you hire for, and they read this every morning.',
@@ -21,7 +21,7 @@ const STEPS = [
     placeholder: 'For example: Chasing late invoices, answering customer emails, posting on socials.',
   },
   {
-    kicker: 'Question 3 of 4',
+    kicker: 'Question 3 of 5',
     title: 'What should we call',
     accent: 'the company?',
     hint: 'Roster creates a company folder with a local database inside. You own the folder. Model keys, messages, jobs and approvals all stay in it.',
@@ -29,12 +29,20 @@ const STEPS = [
     placeholder: 'For example: Acme Studio',
   },
   {
-    kicker: 'Question 4 of 4',
+    kicker: 'Question 4 of 5',
     title: 'What should we call',
     accent: 'you?',
     hint: 'Hands use this name once in their instructions. You can change it later in Settings. Leave it blank and they will say “the owner”.',
     label: 'Your name (optional)',
     placeholder: 'For example: Alex Rivera',
+  },
+  {
+    kicker: 'Question 5 of 5',
+    title: 'Pick a local',
+    accent: 'model.',
+    hint: 'Roster asks for no account and no key. It checks Ollama on this machine and lists the models you already have. Leave it blank and pick one later in Settings.',
+    label: 'Local model',
+    placeholder: 'Pick a model',
   },
 ];
 
@@ -58,13 +66,33 @@ export function Setup({
   const [folderTouched, setFolderTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ollama, setOllama] = useState<OllamaInfo | null>(null);
+  const [chosenModel, setChosenModel] = useState('');
+  const [ollamaBusy, setOllamaBusy] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
 
   const current = STEPS[step];
-  const value = step === 0 ? does : step === 1 ? offPlate : step === 2 ? name : ownerName;
+  const value = step === 0 ? does : step === 1 ? offPlate : step === 2 ? name : step === 3 ? ownerName : chosenModel;
 
   useEffect(() => {
     fieldRef.current?.focus();
+  }, [step]);
+
+  const checkOllama = () => {
+    setOllamaBusy(true);
+    api
+      .ollamaModels!()
+      .then((info) => {
+        setOllama(info);
+        if (info.models.length > 0 && !chosenModel) setChosenModel(info.models[0]);
+      })
+      .catch((err) => setOllama({ reachable: false, models: [], message: String(err) }))
+      .finally(() => setOllamaBusy(false));
+  };
+
+  useEffect(() => {
+    if (step === 4 && !ollama && !ollamaBusy) checkOllama();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
   // Keep the folder suggestion in step with the company name until the owner edits it.
@@ -87,18 +115,22 @@ export function Setup({
     if (step === 0) setDoes(next);
     else if (step === 1) setOffPlate(next);
     else if (step === 2) setName(next);
-    else setOwnerName(next);
+    else if (step === 3) setOwnerName(next);
+    else setChosenModel(next);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    const trimmed = value.trim();
-    if (step < 3 && !trimmed) {
-      setError(step === 0 ? 'Say what the company does.' : step === 1 ? 'Say what you want off your plate.' : 'Give the company a name.');
-      return;
-    }
-    if (step < 3) {
+    if (step < 4) {
+      if (step < 3 && !value.trim()) {
+        setError(step === 0 ? 'Say what the company does.' : step === 1 ? 'Say what you want off your plate.' : 'Give the company a name.');
+        return;
+      }
+      if (step === 3 && ownerName.trim().length > 60) {
+        setError('Keep your name to 60 characters or fewer.');
+        return;
+      }
       setStep(step + 1);
       return;
     }
@@ -113,7 +145,21 @@ export function Setup({
     setBusy(true);
     setError(null);
     try {
-      const state = await api.createCompany({ folder: folder.trim(), name, does, offPlate, ownerName });
+      let state = await api.createCompany({ folder: folder.trim(), name, does, offPlate, ownerName });
+      const model = chosenModel.trim();
+      try {
+        state = await api.saveSettings({
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model,
+          apiKey: '',
+          ownerName: ownerName.trim(),
+          spendCapUsd: 5,
+          priceInPerMtok: 0,
+          priceOutPerMtok: 0,
+        });
+      } catch {
+        // The company still opens with no model configured; Settings says what is missing.
+      }
       onCreated(state);
     } catch (err) {
       setError(String(err));
@@ -135,7 +181,7 @@ export function Setup({
         </span>
         <span className="eyebrow eyebrow--pill">
           <i className="eyebrow__dot" />
-          First run · 4 short questions
+          First run · 5 short questions
         </span>
       </header>
 
@@ -207,7 +253,7 @@ export function Setup({
                 <span className="field__help">Roster puts roster.db inside this folder. Nothing is uploaded anywhere.</span>
               </label>
             </>
-          ) : (
+          ) : step === 3 ? (
             <label className="field">
               <span className="field__label">{current.label}</span>
               <input
@@ -222,6 +268,34 @@ export function Setup({
               />
               <span className="field__help">The hands call you this once, then say “the owner”. Company name: {name.trim() || 'your company'}.</span>
             </label>
+          ) : (
+            <div className="setup__ollama">
+              <div className="settings__allow-head">
+                <strong>Ollama on this machine</strong>
+                <button type="button" className="btn btn--light btn--small" disabled={ollamaBusy} onClick={() => checkOllama()}>
+                  <Icon name="refresh" size={12} /> {ollamaBusy ? 'Checking…' : 'Check again'}
+                </button>
+              </div>
+              <p className="field__help">
+                {ollama?.message ?? 'Checking http://127.0.0.1:11434 on this machine…'}
+              </p>
+              {ollama && ollama.models.length > 0 ? (
+                <label className="field">
+                  <span className="field__label">{current.label}</span>
+                  <select className="field__input" value={chosenModel} onChange={(e) => { setChosenModel(e.target.value); setError(null); }}>
+                    <option value="">No model yet (pick one later in Settings)</option>
+                    {ollama.models.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                  <span className="field__help">Model calls go only from this machine to Ollama at 127.0.0.1:11434. No account and no key.</span>
+                </label>
+              ) : (
+                <p className="form-note form-note--warn" role="status">
+                  <Icon name="alert" size={14} /> You can still create the company now. Roster opens fine and says what is missing.
+                </p>
+              )}
+            </div>
           )}
 
           {pointerError && !error ? (
@@ -244,7 +318,7 @@ export function Setup({
               <span />
             )}
             <button type="submit" className="btn btn--dark btn--lg" disabled={busy || (step < 3 && !value.trim())}>
-              {busy ? 'Creating the company…' : step < 3 ? (
+              {busy ? 'Creating the company…' : step < 4 ? (
                 <>
                   Continue <Icon name="arrow" size={16} />
                 </>
@@ -266,7 +340,7 @@ export function Setup({
       </main>
 
       <footer className="setup__foot">
-        <span>Six positions to hire from · your key, your folder, your company</span>
+        <span>Six positions to hire from · local Ollama by default · your folder, your company</span>
         <span className="setup__foot-dot" />
         <span>v{__APP_VERSION__}</span>
       </footer>

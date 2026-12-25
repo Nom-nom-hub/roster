@@ -1,0 +1,26 @@
+[package]
+name = "roster-service"
+version = "0.1.0"
+description = "Local background service for Roster: owns the company database, hands, jobs, chat, approvals, records, schedules and files."
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[lib]
+name = "roster_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "roster-service"
+path = "src/main.rs"
+
+[dependencies]
+roster-core = { path = "../roster-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }

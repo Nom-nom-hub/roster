@@ -1,33 +1,13 @@
 mod driver;
+mod service;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use roster_core as core;
+use roster_service::ServiceClient;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
-use tokio_util::sync::CancellationToken;
-
-#[derive(Default)]
-struct Chats(Mutex<HashMap<String, CancellationToken>>);
-
-/// Discard flags for runs that are still going, keyed by run id.
-#[derive(Default)]
-struct Runs(Mutex<HashMap<i64, Arc<AtomicBool>>>);
-
-fn allowed_hosts(folder: &std::path::Path) -> Result<Vec<String>, String> {
-    let conn = core::db::open_db(folder)?;
-    Ok(core::playbooks::list_allowed_sites(&conn)?
-        .into_iter()
-        .map(|s| s.host)
-        .collect())
-}
-
-fn make_driver(app: &AppHandle, folder: &std::path::Path, cancel: &Arc<AtomicBool>) -> Result<driver::WebviewDriver, String> {
-    Ok(driver::WebviewDriver::new(app.clone(), allowed_hosts(folder)?, cancel.clone()))
-}
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +88,32 @@ fn default_company_dir(app: &AppHandle, name: &str) -> Result<String, String> {
     Ok(base.join("Roster").join(slugify(name)).to_string_lossy().to_string())
 }
 
+/* ----------------------------------------------------------- service client */
+
+/// Talk to the local service for the open company. The app starts it on launch
+/// and from Settings; a Stop stays stopped until Start is pressed.
+fn client_for(app: &AppHandle) -> Result<ServiceClient, String> {
+    let folder = company_dir(app)?;
+    ServiceClient::from_folder(&folder)
+}
+
+fn value_state(value: Value) -> Result<core::CompanyState, String> {
+    serde_json::from_value(value).map_err(|e| format!("The local service sent a bad answer: {e}"))
+}
+
+/// One service RPC that returns the whole company state.
+fn state_rpc(app: &AppHandle, method: &str, params: Value) -> Result<core::CompanyState, String> {
+    let client = client_for(app)?;
+    let value = client.rpc(method, params)?;
+    value_state(value)
+}
+
+fn typed_rpc<T: serde::de::DeserializeOwned>(app: &AppHandle, method: &str, params: Value) -> Result<T, String> {
+    let client = client_for(app)?;
+    let value = client.rpc(method, params)?;
+    serde_json::from_value(value).map_err(|e| format!("The local service sent a bad answer: {e}"))
+}
+
 /* ----------------------------------------------------------------- commands */
 
 #[tauri::command]
@@ -122,21 +128,13 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         Ok(folder) => {
             if folder.join(core::db::DB_FILE).exists() {
                 data_folder = Some(folder.to_string_lossy().to_string());
-                match core::check_database(&folder) {
-                    Ok(()) => {
-                        // Catch up a schedule missed while the app was closed, once.
-                        let cancel = Arc::new(AtomicBool::new(false));
-                        let mut driver = match make_driver(&app, &folder, &cancel) {
-                            Ok(d) => d,
-                            Err(_) => driver::WebviewDriver::new(app.clone(), Vec::new(), cancel.clone()),
-                        };
-                        match core::playbooks::run_due_schedules(&folder, core::now_ms(), true, &mut driver) {
+                match service::ensure_running(&folder) {
+                    Ok(client) => match client.rpc("load_state", json!({})) {
+                        Ok(value) => match value_state(value) {
                             Ok(loaded) => state = Some(loaded),
-                            Err(_) => match core::load_state(&folder) {
-                                Ok(loaded) => state = Some(loaded),
-                                Err(error) => fatal_error = Some(error),
-                            },
-                        }
+                            Err(error) => fatal_error = Some(error),
+                        },
+                        Err(error) => fatal_error = Some(error),
                     },
                     Err(error) => fatal_error = Some(error),
                 }
@@ -187,48 +185,24 @@ fn open_data_folder(app: AppHandle) -> Result<String, String> {
         Err(_) => config_dir(&app)?,
     };
     let shown = folder.to_string_lossy().to_string();
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer")
-            .arg(&folder)
-            .spawn()
-            .map_err(|e| format!("Could not open the data folder: {e}"))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&folder)
-            .spawn()
-            .map_err(|e| format!("Could not open the data folder: {e}"))?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&folder)
-            .spawn()
-            .map_err(|e| format!("Could not open the data folder: {e}"))?;
-    }
+    service::open_path_in_explorer(&folder)?;
     Ok(shown)
 }
 
 #[tauri::command]
 fn create_company(app: AppHandle, input: core::NewCompany) -> Result<core::CompanyState, String> {
     let folder = PathBuf::from(input.folder.trim());
-    let state = core::create_company_with_owner(
-        &folder,
-        &input.name,
-        &input.does,
-        &input.off_plate,
-        &input.owner_name,
-    )?;
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Could not create the company folder: {e}"))?;
+    let client = service::ensure_running(&folder)?;
+    let value = client.rpc("create_company", json!({ "input": input }))?;
+    let state = value_state(value)?;
     remember_company(&app, &state.company.folder)?;
     Ok(state)
 }
 
 #[tauri::command]
 fn load_state(app: AppHandle) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::load_state(&folder)
+    state_rpc(&app, "load_state", json!({}))
 }
 
 #[tauri::command]
@@ -239,162 +213,192 @@ fn hire_hand(
     model: String,
     custom: Option<core::CustomRoleInput>,
 ) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::hire_hand_with_role(&folder, &name, &position, &model, custom.as_ref())
-}
-
-fn open_path_in_explorer(folder: &std::path::Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer")
-            .arg(folder)
-            .spawn()
-            .map_err(|e| format!("Could not open the folder: {e}"))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(folder)
-            .spawn()
-            .map_err(|e| format!("Could not open the folder: {e}"))?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(folder)
-            .spawn()
-            .map_err(|e| format!("Could not open the folder: {e}"))?;
-    }
-    Ok(())
+    state_rpc(
+        &app,
+        "hire_hand",
+        json!({ "name": name, "position": position, "model": model, "custom": custom }),
+    )
 }
 
 #[tauri::command]
 fn create_machine(app: AppHandle, hand_id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    core::machines::ensure_machine(&folder, hand_id, &actor)
+    state_rpc(&app, "create_machine", json!({ "handId": hand_id }))
 }
 
 #[tauri::command]
 fn open_machine_folder(app: AppHandle, hand_id: i64) -> Result<String, String> {
-    let folder = company_dir(&app)?;
-    let views = core::machines::list_machine_views(&core::db::open_db(&folder)?, &folder)?;
-    let view = views
-        .into_iter()
-        .find(|m| m.hand_id == hand_id)
-        .ok_or_else(|| "That hand is not on the team.".to_string())?;
-    if !view.exists {
+    let client = client_for(&app)?;
+    let value = client.rpc("inspect_machine", json!({ "handId": hand_id }))?;
+    let inspect: core::MachineInspect = serde_json::from_value(value)
+        .map_err(|e| format!("The local service sent a bad answer: {e}"))?;
+    if !inspect.machine.exists {
         return Err(format!(
             "The machine folder {} is missing. Recreate it first.",
-            view.folder_name
+            inspect.machine.folder_name
         ));
     }
-    open_path_in_explorer(std::path::Path::new(&view.path))?;
-    Ok(view.path)
+    service::open_path_in_explorer(std::path::Path::new(&inspect.machine.path))?;
+    Ok(inspect.machine.path)
 }
 
 #[tauri::command]
 fn inspect_machine(app: AppHandle, hand_id: i64) -> Result<core::MachineInspect, String> {
-    let folder = company_dir(&app)?;
-    core::machines::inspect_machine(&folder, hand_id)
+    typed_rpc(&app, "inspect_machine", json!({ "handId": hand_id }))
 }
 
 #[tauri::command]
 fn reset_machine(app: AppHandle, hand_id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    core::machines::reset_machine(&folder, hand_id, &actor)
+    state_rpc(&app, "reset_machine", json!({ "handId": hand_id }))
 }
 
 #[tauri::command]
 fn set_machine_enabled(app: AppHandle, hand_id: i64, enabled: bool) -> Result<core::CompanyState, String> {
-    if !enabled {
-        if let Ok(map) = app.state::<Runs>().0.lock() {
-            for flag in map.values() {
-                flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-        }
-    }
-    let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    core::machines::set_machine_enabled(&folder, hand_id, enabled, &actor)
+    state_rpc(&app, "set_machine_enabled", json!({ "handId": hand_id, "enabled": enabled }))
 }
 
 #[tauri::command]
 fn read_screenshot(app: AppHandle, hand_id: i64, path: String) -> Result<String, String> {
-    let folder = company_dir(&app)?;
-    core::machines::read_screenshot(&folder, hand_id, &path)
+    typed_rpc(&app, "read_screenshot", json!({ "handId": hand_id, "path": path }))
 }
 
 #[tauri::command]
 fn add_job(app: AppHandle, title: String, detail: String, owner_id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::add_job(&folder, &title, &detail, owner_id)
+    state_rpc(&app, "add_job", json!({ "title": title, "detail": detail, "ownerId": owner_id }))
 }
 
 #[tauri::command]
 fn move_job(app: AppHandle, job_id: i64, status: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::move_job(&folder, job_id, &status)
+    state_rpc(&app, "move_job", json!({ "jobId": job_id, "status": status }))
 }
 
 #[tauri::command]
-async fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    let cancel = Arc::new(AtomicBool::new(false));
-    let mut driver = make_driver(&app, &folder, &cancel)?;
-    let mut control = core::playbooks::RunControl {
-        cancel: cancel.clone(),
-        ..Default::default()
-    };
-    let work_app = app.clone();
-    let work_folder = folder.clone();
-    let work_cancel = cancel.clone();
-    let progress_folder = folder.clone();
-    control.on_progress = Some(Arc::new(move |run_id: i64| {
-        emit_run(&work_app, &progress_folder, run_id);
-    }));
-    let start_app = app.clone();
-    control.on_started = Some(Arc::new(move |run_id: i64| {
-        if let Ok(mut map) = start_app.state::<Runs>().0.lock() {
-            map.insert(run_id, work_cancel.clone());
-        }
-    }));
-    // A playbook card resumes its paused run from the exact step; other cards
-    // take the normal approval path.
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        core::playbooks::approve_approval_with(&work_folder, id, &actor, &mut driver, &control)
-    })
-    .await
-    .map_err(|e| format!("The run could not finish: {e}"))?;
-    if let Ok(mut map) = app.state::<Runs>().0.lock() {
-        map.clear();
-    }
-    let _ = cancel;
-    result
+fn update_job(app: AppHandle, job_id: i64, patch: core::JobPatch) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "update_job", json!({ "jobId": job_id, "patch": patch }))
+}
+
+#[tauri::command]
+fn add_job_comment(app: AppHandle, job_id: i64, content: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "add_job_comment", json!({ "jobId": job_id, "content": content }))
+}
+
+#[tauri::command]
+fn archive_job(app: AppHandle, job_id: i64, reason: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "archive_job", json!({ "jobId": job_id, "reason": reason }))
+}
+
+#[tauri::command]
+fn clear_done(app: AppHandle) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "clear_done", json!({}))
+}
+
+#[tauri::command]
+fn restore_job(app: AppHandle, job_id: i64) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "restore_job", json!({ "jobId": job_id }))
+}
+
+#[tauri::command]
+fn add_channel(app: AppHandle, name: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "add_channel", json!({ "name": name }))
+}
+
+#[tauri::command]
+fn rename_channel(app: AppHandle, id: String, name: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "rename_channel", json!({ "id": id, "name": name }))
+}
+
+#[tauri::command]
+fn delete_channel(app: AppHandle, id: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "delete_channel", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn reorder_channels(app: AppHandle, ids: Vec<String>) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "reorder_channels", json!({ "ids": ids }))
+}
+
+#[tauri::command]
+fn clear_chat(app: AppHandle, channel: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "clear_chat", json!({ "channel": channel }))
+}
+
+#[tauri::command]
+fn approve_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "approve_approval", json!({ "id": id }))
 }
 
 #[tauri::command]
 fn edit_approval(app: AppHandle, id: i64, content: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::decide_approval(&folder, id, core::Decision::Edit, Some(&content), &core::owner_display_name(&folder))
+    state_rpc(&app, "edit_approval", json!({ "id": id, "content": content }))
 }
 
 #[tauri::command]
-fn edit_hire_approval(app: AppHandle, id: i64, name: Option<String>, position: Option<String>) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::edit_hire_approval(&folder, id, name.as_deref(), position.as_deref(), &core::owner_display_name(&folder))
+fn edit_hire_approval(
+    app: AppHandle,
+    id: i64,
+    name: Option<String>,
+    position: Option<String>,
+) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "edit_hire_approval", json!({ "id": id, "name": name, "position": position }))
 }
 
 #[tauri::command]
 fn discard_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    core::playbooks::discard_approval(&folder, id, &actor)
+    state_rpc(&app, "discard_approval", json!({ "id": id }))
 }
 
-/* ----------------------------------------------------- hand workspace */
+#[tauri::command]
+fn undo_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "undo_approval", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn mark_approval_done(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "mark_approval_done", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn delete_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "delete_approval", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn save_owner_name(app: AppHandle, name: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "save_owner_name", json!({ "name": name }))
+}
+
+#[tauri::command]
+fn add_rule(app: AppHandle, text: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "add_rule", json!({ "text": text }))
+}
+
+#[tauri::command]
+fn edit_rule(app: AppHandle, id: i64, text: String) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "edit_rule", json!({ "id": id, "text": text }))
+}
+
+#[tauri::command]
+fn delete_rule(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "delete_rule", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, input: core::SettingsInput) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "save_settings", json!({ "input": input }))
+}
+
+#[tauri::command]
+async fn test_provider(app: AppHandle, input: core::SettingsInput) -> Result<core::TestResult, String> {
+    if let Ok(client) = client_for(&app) {
+        let value = client.rpc("test_provider", json!({ "input": input }))?;
+        return serde_json::from_value(value).map_err(|e| format!("The local service sent a bad answer: {e}"));
+    }
+    Ok(core::test_provider(&input.base_url, &input.api_key, &input.model).await)
+}
+
+#[tauri::command]
+fn start_fresh(app: AppHandle, confirm: String) -> Result<core::StartFreshResult, String> {
+    typed_rpc(&app, "start_fresh", json!({ "confirm": confirm }))
+}
 
 #[tauri::command]
 fn create_playbook(
@@ -403,8 +407,7 @@ fn create_playbook(
     name: String,
     steps: Vec<core::PlaybookStep>,
 ) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::playbooks::create_playbook(&folder, hand_id, &name, steps)
+    state_rpc(&app, "create_playbook", json!({ "handId": hand_id, "name": name, "steps": steps }))
 }
 
 #[tauri::command]
@@ -414,116 +417,46 @@ fn update_playbook(
     name: String,
     steps: Vec<core::PlaybookStep>,
 ) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::playbooks::update_playbook(&folder, id, &name, steps)
+    state_rpc(&app, "update_playbook", json!({ "id": id, "name": name, "steps": steps }))
 }
 
 #[tauri::command]
 fn delete_playbook(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::playbooks::delete_playbook(&folder, id)
-}
-
-/// Load the latest run and push it to the window, so the Workspace shows the
-/// step in progress and the page while a run is going.
-fn emit_run(app: &AppHandle, folder: &std::path::Path, run_id: i64) {
-    if let Ok(state) = core::load_state(folder) {
-        if let Some(run) = state.playbook_runs.into_iter().find(|r| r.id == run_id) {
-            let _ = app.emit("playbook:event", run);
-        }
-    }
+    state_rpc(&app, "delete_playbook", json!({ "id": id }))
 }
 
 #[tauri::command]
-async fn run_playbook(app: AppHandle, playbook_id: i64, job_id: Option<i64>) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let mut driver = make_driver(&app, &folder, &cancel)?;
-    let mut control = core::playbooks::RunControl {
-        cancel: cancel.clone(),
-        ..Default::default()
-    };
-    let emit_app = app.clone();
-    let emit_folder = folder.clone();
-    control.on_progress = Some(Arc::new(move |run_id: i64| {
-        emit_run(&emit_app, &emit_folder, run_id);
-    }));
-    let start_app = app.clone();
-    let start_cancel = cancel.clone();
-    control.on_started = Some(Arc::new(move |run_id: i64| {
-        if let Ok(mut map) = start_app.state::<Runs>().0.lock() {
-            map.insert(run_id, start_cancel.clone());
-        }
-    }));
-    let work_folder = folder.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        core::playbooks::run_playbook_with(&work_folder, playbook_id, job_id, "manual", &mut driver, &control)
-    })
-    .await
-    .map_err(|e| format!("The run could not finish: {e}"))?;
-    if let Ok(mut map) = app.state::<Runs>().0.lock() {
-        map.clear();
-    }
-    result
+fn run_playbook(app: AppHandle, playbook_id: i64, job_id: Option<i64>) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "run_playbook", json!({ "playbookId": playbook_id, "jobId": job_id }))
 }
 
-/// Discard a running run. The run thread stops at once and writes the reason;
-/// a paused run is stopped here directly.
 #[tauri::command]
 fn stop_run(app: AppHandle, run_id: i64) -> Result<core::CompanyState, String> {
-    let flag = {
-        let runs = app.state::<Runs>();
-        let map = runs.0.lock().map_err(|_| "The run list is busy.".to_string())?;
-        map.get(&run_id).cloned()
-    };
-    let folder = company_dir(&app)?;
-    if let Some(flag) = flag {
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        // Return the current state; the run thread sends the final update.
-        return core::load_state(&folder);
-    }
-    let actor = core::owner_display_name(&folder);
-    core::playbooks::stop_run(&folder, run_id, &actor)
+    state_rpc(&app, "stop_run", json!({ "runId": run_id }))
 }
 
 #[tauri::command]
 fn allow_site(app: AppHandle, site: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::playbooks::allow_site(&folder, &site)
+    state_rpc(&app, "allow_site", json!({ "site": site }))
 }
 
-/// The Allow button in chat: add the site to the allowlist and open the page
-/// with the real driver, then post the hand's card in that chat.
 #[tauri::command]
-async fn allow_page_site(
+fn allow_page_site(
     app: AppHandle,
     hand_id: i64,
     channel: String,
     url: String,
 ) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    let cancel = Arc::new(AtomicBool::new(false));
-    let mut driver = make_driver(&app, &folder, &cancel)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        core::machine_tools::allow_page_site(&folder, hand_id, &channel, &url, &actor, &mut driver)
-    })
-    .await
-    .map_err(|e| format!("The page could not open: {e}"))?
-}
-
-/// Clear the company and keep the company name and model settings, after
-/// writing a real backup file in the company folder.
-#[tauri::command]
-fn start_fresh(app: AppHandle, confirm: String) -> Result<core::StartFreshResult, String> {
-    let folder = company_dir(&app)?;
-    core::start_fresh(&folder, &confirm)
+    state_rpc(
+        &app,
+        "allow_page_site",
+        json!({ "handId": hand_id, "channel": channel, "url": url }),
+    )
 }
 
 #[tauri::command]
 fn remove_allowed_site(app: AppHandle, site: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::playbooks::remove_allowed_site(&folder, &site)
+    state_rpc(&app, "remove_allowed_site", json!({ "site": site }))
 }
 
 #[tauri::command]
@@ -536,154 +469,78 @@ fn save_job_schedule(
     at_time: String,
     tz_offset_min: i64,
 ) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::playbooks::save_job_schedule(&folder, job_id, playbook_id, &kind, every_hours, &at_time, tz_offset_min)
+    state_rpc(
+        &app,
+        "save_job_schedule",
+        json!({
+            "jobId": job_id,
+            "playbookId": playbook_id,
+            "kind": kind,
+            "everyHours": every_hours,
+            "atTime": at_time,
+            "tzOffsetMin": tz_offset_min
+        }),
+    )
 }
 
 #[tauri::command]
 fn delete_job_schedule(app: AppHandle, job_id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::playbooks::delete_job_schedule(&folder, job_id)
+    state_rpc(&app, "delete_job_schedule", json!({ "jobId": job_id }))
 }
 
 #[tauri::command]
-async fn tick_schedules(app: AppHandle) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let mut driver = make_driver(&app, &folder, &cancel)?;
-    let mut control = core::playbooks::RunControl {
-        cancel: cancel.clone(),
-        ..Default::default()
-    };
-    let emit_app = app.clone();
-    let emit_folder = folder.clone();
-    control.on_progress = Some(Arc::new(move |run_id: i64| {
-        emit_run(&emit_app, &emit_folder, run_id);
-    }));
-    let register = app.clone();
-    let register_cancel = cancel.clone();
-    control.on_started = Some(Arc::new(move |run_id: i64| {
-        if let Ok(mut map) = register.state::<Runs>().0.lock() {
-            map.insert(run_id, register_cancel.clone());
-        }
-    }));
-    core::playbooks::run_due_schedules_controlled(&folder, core::now_ms(), false, &mut driver, &control)
+fn tick_schedules(app: AppHandle) -> Result<core::CompanyState, String> {
+    state_rpc(&app, "tick_schedules", json!({}))
+}
+
+/* ------------------------------------------------------- local service API */
+
+#[tauri::command]
+fn service_health(app: AppHandle) -> Result<service::ServiceHealth, String> {
+    let folder = company_dir(&app).ok();
+    Ok(service::health_for(folder.as_deref()))
 }
 
 #[tauri::command]
-fn undo_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::undo_approval(&folder, id, &core::owner_display_name(&folder))
+fn service_status(app: AppHandle) -> Result<service::ServiceStatus, String> {
+    let folder = company_dir(&app).ok();
+    Ok(service::status_for(folder.as_deref()))
 }
 
 #[tauri::command]
-fn mark_approval_done(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
+fn start_service(app: AppHandle) -> Result<service::ServiceStatus, String> {
     let folder = company_dir(&app)?;
-    core::mark_approval_done(&folder, id, &core::owner_display_name(&folder))
+    service::ensure_running(&folder)?;
+    Ok(service::status_for(Some(&folder)))
 }
 
 #[tauri::command]
-fn update_job(app: AppHandle, job_id: i64, patch: core::JobPatch) -> Result<core::CompanyState, String> {
+fn stop_service(app: AppHandle) -> Result<service::ServiceStatus, String> {
     let folder = company_dir(&app)?;
-    core::update_job(&folder, job_id, &patch)
+    service::stop_running(&folder)?;
+    Ok(service::status_for(Some(&folder)))
 }
 
 #[tauri::command]
-fn add_job_comment(app: AppHandle, job_id: i64, content: String) -> Result<core::CompanyState, String> {
+fn restart_service(app: AppHandle) -> Result<service::ServiceStatus, String> {
     let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    core::add_job_comment(&folder, job_id, &actor, &content)
+    service::restart_running(&folder)?;
+    Ok(service::status_for(Some(&folder)))
 }
 
 #[tauri::command]
-fn archive_job(app: AppHandle, job_id: i64, reason: String) -> Result<core::CompanyState, String> {
+fn set_service_autostart(app: AppHandle, enabled: bool) -> Result<service::ServiceStatus, String> {
     let folder = company_dir(&app)?;
-    core::archive_job(&folder, job_id, &reason)
+    service::set_autostart(&folder, enabled)?;
+    Ok(service::status_for(Some(&folder)))
 }
 
 #[tauri::command]
-fn clear_done(app: AppHandle) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::clear_done(&folder)
+fn ollama_models() -> Result<roster_service::OllamaInfo, String> {
+    Ok(roster_service::ollama_info())
 }
 
-#[tauri::command]
-fn restore_job(app: AppHandle, job_id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::restore_job(&folder, job_id)
-}
-
-#[tauri::command]
-fn add_channel(app: AppHandle, name: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::add_channel(&folder, &name)
-}
-
-#[tauri::command]
-fn rename_channel(app: AppHandle, id: String, name: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::rename_channel(&folder, &id, &name)
-}
-
-#[tauri::command]
-fn delete_channel(app: AppHandle, id: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::delete_channel(&folder, &id)
-}
-
-#[tauri::command]
-fn reorder_channels(app: AppHandle, ids: Vec<String>) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::reorder_channels(&folder, &ids)
-}
-
-#[tauri::command]
-fn clear_chat(app: AppHandle, channel: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::clear_chat(&folder, &channel)
-}
-
-#[tauri::command]
-fn delete_approval(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    let actor = core::owner_display_name(&folder);
-    core::delete_approval(&folder, id, &actor)
-}
-
-#[tauri::command]
-fn save_owner_name(app: AppHandle, name: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::set_owner_name(&folder, &name)
-}
-
-#[tauri::command]
-fn add_rule(app: AppHandle, text: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::add_rule(&folder, &text, &core::owner_display_name(&folder))
-}
-
-#[tauri::command]
-fn edit_rule(app: AppHandle, id: i64, text: String) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::edit_rule(&folder, id, &text)
-}
-
-#[tauri::command]
-fn delete_rule(app: AppHandle, id: i64) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::delete_rule(&folder, id)
-}
-
-#[tauri::command]
-fn save_settings(app: AppHandle, input: core::SettingsInput) -> Result<core::CompanyState, String> {
-    let folder = company_dir(&app)?;
-    core::save_settings(&folder, &input)
-}
-
-#[tauri::command]
-async fn test_provider(input: core::SettingsInput) -> Result<core::TestResult, String> {
-    Ok(core::test_provider(&input.base_url, &input.api_key, &input.model).await)
-}
+/* ------------------------------------------------------- app-local helpers */
 
 #[tauri::command]
 async fn check_update() -> Result<core::UpdateInfo, String> {
@@ -777,46 +634,38 @@ fn open_external(url: String) -> Result<(), String> {
 #[tauri::command]
 fn send_message(
     app: AppHandle,
-    chats: State<'_, Chats>,
     request_id: String,
     channel: String,
     text: String,
     recipients: Option<Vec<i64>>,
 ) -> Result<(), String> {
-    let folder = company_dir(&app)?;
-    let token = CancellationToken::new();
-    {
-        let mut map = chats.0.lock().map_err(|_| "The chat registry is busy.".to_string())?;
-        map.insert(request_id.clone(), token.clone());
-    }
+    let client = client_for(&app)?;
     let emitter = app.clone();
-    let sink: core::EventSink = Arc::new(move |event| {
-        let _ = emitter.emit("chat:event", event);
+    let req = request_id.clone();
+    let payload = json!({
+        "requestId": request_id,
+        "channel": channel,
+        "text": text,
+        "recipients": recipients,
     });
-    let cleanup = app.clone();
-    let cleanup_id = request_id.clone();
-    // A shared browser driver for open_page and read_page in this chat turn.
-    let page_cancel = Arc::new(AtomicBool::new(false));
-    let driver: Option<core::chat::SharedBrowser> = make_driver(&app, &folder, &page_cancel).ok().map(|d| {
-        Arc::new(Mutex::new(Box::new(d) as Box<dyn core::playbooks::BrowserDriver>))
-    });
-    tauri::async_runtime::spawn(async move {
-        match driver {
-            Some(d) => core::send_message_with_driver(folder, channel, text, request_id, sink, token, recipients, Some(d)).await,
-            None => core::send_message_with_recipients(folder, channel, text, request_id, sink, token, recipients).await,
-        }
-        if let Ok(mut map) = cleanup.state::<Chats>().0.lock() {
-            map.remove(&cleanup_id);
+    std::thread::spawn(move || {
+        if let Err(error) = client.send_message(&payload, |event| {
+            let _ = emitter.emit("chat:event", event);
+        }) {
+            let _ = emitter.emit(
+                "chat:event",
+                json!({ "type": "error", "requestId": req, "message": error }),
+            );
+            let _ = emitter.emit("chat:event", json!({ "type": "done", "requestId": req }));
         }
     });
     Ok(())
 }
 
 #[tauri::command]
-fn stop_chat(chats: State<'_, Chats>, request_id: String) -> Result<(), String> {
-    let map = chats.0.lock().map_err(|_| "The chat registry is busy.".to_string())?;
-    if let Some(token) = map.get(&request_id) {
-        token.cancel();
+fn stop_chat(app: AppHandle, request_id: String) -> Result<(), String> {
+    if let Ok(client) = client_for(&app) {
+        let _ = client.stop_chat(&request_id);
     }
     Ok(())
 }
@@ -824,8 +673,6 @@ fn stop_chat(chats: State<'_, Chats>, request_id: String) -> Result<(), String> 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(Chats::default())
-        .manage(Runs::default())
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             default_company_dir_for,
@@ -881,7 +728,14 @@ pub fn run() {
             remove_allowed_site,
             save_job_schedule,
             delete_job_schedule,
-            tick_schedules
+            tick_schedules,
+            service_health,
+            service_status,
+            start_service,
+            stop_service,
+            restart_service,
+            set_service_autostart,
+            ollama_models
         ])
         .run(tauri::generate_context!())
         .expect("error while running Roster");
