@@ -16,8 +16,8 @@ jobs:
           fetch-depth: 0
       - name: Apply v0.1.1 core patch
         run: |
-          cat .github/v011/chunk_* | tr -d '\n' > /tmp/v011.b64
-          echo "d7a54f12f5606d4be77cd6a5cf07f5d97aebf06c54526ec501ddd6cdf27f5ba1  /tmp/v011.b64" | sha256sum -c -
+          for f in .github/v011/chunk_*; do cat "$f"; echo; done | tr -d '\n' | sed -e 's/CHUNK[0-9][0-9]//g' -e 's/END[0-9][0-9]//g' > /tmp/v011.b64
+          echo "6ae1c08512ada8d48c4edd16b4309f7016d3a40856f42d4c506914db64cb45c1  /tmp/v011.b64" | sha256sum -c -
           base64 -d /tmp/v011.b64 | gunzip > /tmp/v011.patch
           git apply --index /tmp/v011.patch
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.1.1 core: reply failures, long replies, inbox wake, handoffs, shared job thread, looks section"
