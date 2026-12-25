@@ -134,6 +134,35 @@ export interface MachineFile {
   modifiedAt: number;
 }
 
+export interface OllamaInfo {
+  reachable: boolean;
+  models: string[];
+  message: string;
+}
+
+export interface ServiceHealth {
+  running: boolean;
+  port: number | null;
+  pid: number | null;
+  version: string | null;
+  uptimeMs: number | null;
+  databaseOpen: boolean | null;
+  state: string | null;
+  message: string;
+}
+
+export interface ServiceStatus extends ServiceHealth {
+  dataFolder: string | null;
+  databaseCheck: string | null;
+  ollamaReachable: boolean | null;
+  ollamaModels: string[];
+  ollamaMessage: string | null;
+  diskFreeBytes: number | null;
+  autostart: boolean;
+  platform: string;
+  serviceExeFound: boolean;
+}
+
 export interface MachineInspect {
   machine: MachineView;
   files: MachineFile[];

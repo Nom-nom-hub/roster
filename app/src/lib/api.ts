@@ -9,6 +9,9 @@ import type {
   JobStatus,
   MachineInspect,
   NewCompany,
+  OllamaInfo,
+  ServiceHealth,
+  ServiceStatus,
   PlaybookRun,
   PlaybookStep,
   SettingsInput,
@@ -76,6 +79,13 @@ export interface RosterApi {
   stopChat(requestId: string): Promise<void>;
   onChatEvent(handler: (event: ChatEvent) => void): () => void;
   onPlaybookEvent(handler: (run: PlaybookRun) => void): () => void;
+  serviceHealth?(): Promise<ServiceHealth>;
+  serviceStatus?(): Promise<ServiceStatus>;
+  startService?(): Promise<ServiceStatus>;
+  stopService?(): Promise<ServiceStatus>;
+  restartService?(): Promise<ServiceStatus>;
+  setServiceAutostart?(enabled: boolean): Promise<ServiceStatus>;
+  ollamaModels?(): Promise<OllamaInfo>;
 }
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -143,6 +153,13 @@ const tauriApi: RosterApi = {
   readScreenshot: (handId, path) => invoke<string>('read_screenshot', { handId, path }),
   sendMessage: (requestId, channel, text, recipients) => invoke<void>('send_message', { requestId, channel, text, recipients: recipients ?? null }),
   stopChat: (requestId) => invoke<void>('stop_chat', { requestId }),
+  serviceHealth: () => invoke<ServiceHealth>('service_health'),
+  serviceStatus: () => invoke<ServiceStatus>('service_status'),
+  startService: () => invoke<ServiceStatus>('start_service'),
+  stopService: () => invoke<ServiceStatus>('stop_service'),
+  restartService: () => invoke<ServiceStatus>('restart_service'),
+  setServiceAutostart: (enabled) => invoke<ServiceStatus>('set_service_autostart', { enabled }),
+  ollamaModels: () => invoke<OllamaInfo>('ollama_models'),
   onChatEvent: (handler) => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -169,4 +186,115 @@ const tauriApi: RosterApi = {
   },
 };
 
-export const api: RosterApi = inTauri ? tauriApi : createPreviewApi();
+/// Browser preview wrapper. It keeps the preview backend and adds the local
+/// service controls plus the local Ollama default so the UI can be reviewed.
+function createBrowserApi(): RosterApi {
+  const base = createPreviewApi();
+  let running = true;
+  let port = 49152;
+  let started = Date.now();
+  let autostart = false;
+  const localDefault = (state: CompanyState): CompanyState => {
+    if (!state.settings.model.trim() && /openai\.com/.test(state.settings.baseUrl)) {
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: '',
+          apiKey: '',
+          priceInPerMtok: 0,
+          priceOutPerMtok: 0,
+        },
+      };
+    }
+    return state;
+  };
+  const ollama = (): OllamaInfo => ({
+    reachable: true,
+    models: ['llama3.2:latest', 'qwen2.5:7b'],
+    message: 'Ollama is reachable at http://127.0.0.1:11434 with 2 models.',
+  });
+  const health = (): ServiceHealth => ({
+    running,
+    port: running ? port : null,
+    pid: running ? 4242 : null,
+    version: running ? '0.1.0' : null,
+    uptimeMs: running ? Date.now() - started : null,
+    databaseOpen: running ? true : null,
+    state: running ? 'idle' : null,
+    message: running
+      ? `The local service is running on port ${port}.`
+      : 'The local service is not running. Start it in Settings.',
+  });
+  const status = (): ServiceStatus => {
+    const info = ollama();
+    return {
+      ...health(),
+      dataFolder: '~/Documents/Roster/Preview',
+      databaseCheck: running ? 'ok' : null,
+      ollamaReachable: running ? info.reachable : null,
+      ollamaModels: running ? info.models : [],
+      ollamaMessage: running ? info.message : null,
+      diskFreeBytes: running ? 128 * 1024 * 1024 * 1024 : null,
+      autostart,
+      platform: 'windows',
+      serviceExeFound: true,
+    };
+  };
+  return {
+    ...base,
+    async bootstrap() {
+      const boot = await base.bootstrap();
+      return { ...boot, version: '0.1.0', state: boot.state ? localDefault(boot.state) : null };
+    },
+    async createCompany(input) {
+      return localDefault(await base.createCompany(input));
+    },
+    async loadState() {
+      return localDefault(await base.loadState());
+    },
+    async checkUpdate() {
+      return {
+        status: 'current',
+        currentVersion: '0.1.0',
+        latestVersion: null,
+        url: null,
+        message: 'Roster runs fully on this machine. To update, run a newer installer.',
+      };
+    },
+    async serviceHealth() {
+      return health();
+    },
+    async serviceStatus() {
+      return status();
+    },
+    async startService() {
+      if (!running) {
+        running = true;
+        started = Date.now();
+        port += 1;
+      }
+      return status();
+    },
+    async stopService() {
+      running = false;
+      return status();
+    },
+    async restartService() {
+      running = true;
+      started = Date.now();
+      port += 1;
+      return status();
+    },
+    async setServiceAutostart(enabled: boolean) {
+      autostart = enabled;
+      return status();
+    },
+    async ollamaModels() {
+      return ollama();
+    },
+  };
+}
+
+export const api: RosterApi = inTauri ? tauriApi : createBrowserApi();
