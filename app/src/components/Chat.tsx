@@ -485,12 +485,13 @@ export function Chat({
               showTime={item.showTime ?? true}
               onOpenBoard={onOpenBoard}
               onOpenApproval={onOpenApproval}
+              notify={notify}
             />
           ) : null,
         )}
 
         {channelDrafts.map((draft) => (
-          <DraftRow key={`${draft.requestId}-${draft.handId}`} draft={draft} state={state} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
+          <DraftRow key={`${draft.requestId}-${draft.handId}`} draft={draft} state={state} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} notify={notify} />
         ))}
 
         {channelSites.map((req) => (
@@ -660,16 +661,27 @@ export function Chat({
   );
 }
 
+function sizeLabel(bytes?: number | null): string {
+  if (bytes == null) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function ToolChips({
   tools,
   folderPath,
+  handId,
   onOpenBoard,
   onOpenApproval,
+  notify,
 }: {
   tools?: ToolChip[];
   folderPath?: string;
+  handId?: number | null;
   onOpenBoard: (jobId?: number) => void;
   onOpenApproval: (approvalId: number) => void;
+  notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
 }) {
   if (!tools || tools.length === 0) return null;
   const cards = tools.filter((tool) => tool.kind === 'file' || tool.kind === 'page');
@@ -678,17 +690,44 @@ function ToolChips({
     <>
       {cards.length > 0 ? (
         <div className="tool-cards">
-          {cards.map((tool, index) => (
-            <div className={`tool-card tool-card--${tool.kind}`} key={`${tool.kind}-${tool.label}-${index}`}>
-              <span className="tool-card__icon" aria-hidden="true">
-                <Icon name={tool.kind === 'page' ? 'eye' : 'folder'} size={13} />
-              </span>
-              <span className="tool-card__text">
-                <strong>{tool.label}</strong>
-                <code title={folderPath}>{folderPath || 'own machine folder'}</code>
-              </span>
-            </div>
-          ))}
+          {cards.map((tool, index) => {
+            const canOpen = tool.kind === 'file' && Boolean(tool.path) && handId != null;
+            const inner = (
+              <>
+                <span className="tool-card__icon" aria-hidden="true">
+                  <Icon name={tool.kind === 'page' ? 'eye' : 'folder'} size={13} />
+                </span>
+                <span className="tool-card__text">
+                  <strong>
+                    {tool.label}
+                    {tool.size != null ? <em className="tool-card__size"> · {sizeLabel(tool.size)}</em> : null}
+                  </strong>
+                  <code title={tool.path || folderPath}>{tool.path || folderPath || 'own machine folder'}</code>
+                </span>
+              </>
+            );
+            if (canOpen) {
+              return (
+                <button
+                  type="button"
+                  className={`tool-card tool-card--${tool.kind} tool-card--btn`}
+                  key={`${tool.kind}-${tool.label}-${index}`}
+                  title={`Open ${tool.path} in its folder`}
+                  aria-label={`Open ${tool.label} in its folder`}
+                  onClick={() => {
+                    void api.openHandFile(handId as number, tool.path as string).catch((error) => notify('error', String(error)));
+                  }}
+                >
+                  {inner}
+                </button>
+              );
+            }
+            return (
+              <div className={`tool-card tool-card--${tool.kind}`} key={`${tool.kind}-${tool.label}-${index}`}>
+                {inner}
+              </div>
+            );
+          })}
         </div>
       ) : null}
       {chips.length > 0 ? (
@@ -738,6 +777,7 @@ function MessageRow({
   showTime,
   onOpenBoard,
   onOpenApproval,
+  notify,
 }: {
   message: Message;
   state: CompanyState;
@@ -745,6 +785,7 @@ function MessageRow({
   showTime: boolean;
   onOpenBoard: (jobId?: number) => void;
   onOpenApproval: (approvalId: number) => void;
+  notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
 }) {
   const isUser = message.role === 'user';
   const hand = isUser ? undefined : state.hands.find((h) => h.id === message.handId);
@@ -790,7 +831,7 @@ function MessageRow({
         <div className="bubble bubble--hand">
           <HandMarkdown text={message.content} />
         </div>
-        <ToolChips tools={message.tools} folderPath={state.machines?.find((m) => m.handId === message.handId)?.path} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
+        <ToolChips tools={message.tools} handId={message.handId} folderPath={state.machines?.find((m) => m.handId === message.handId)?.path} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} notify={notify} />
       </div>
     </article>
   );
@@ -801,11 +842,13 @@ function DraftRow({
   state,
   onOpenBoard,
   onOpenApproval,
+  notify,
 }: {
   draft: Draft;
   state: CompanyState;
   onOpenBoard: (jobId?: number) => void;
   onOpenApproval: (approvalId: number) => void;
+  notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
 }) {
   const hand = state.hands.find((h) => h.id === draft.handId);
   const face = hand
@@ -839,7 +882,7 @@ function DraftRow({
             <p className="bubble__muted">{draft.stillThinking ? 'Still thinking…' : 'Working on it…'}</p>
           )}
         </div>
-        <ToolChips tools={draft.tools} folderPath={state.machines?.find((m) => m.handId === draft.handId)?.path} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} />
+        <ToolChips tools={draft.tools} handId={draft.handId} folderPath={state.machines?.find((m) => m.handId === draft.handId)?.path} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} notify={notify} />
       </div>
     </article>
   );

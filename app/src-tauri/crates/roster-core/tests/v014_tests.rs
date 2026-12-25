@@ -406,7 +406,7 @@ async fn chat_flow_dev_builds_website_and_files_exist_on_disk() {
     assert!(first.contains("the one thing that would fix it"));
     assert!(!first.contains("You have no internet"), "old denial line must be gone");
     assert!(first.contains("write_my_file"), "tool names listed");
-    assert!(first.contains("Write a file inside your own machine folder"), "tool description lives in the JSON schema");
+    assert!(first.contains("Write a file inside your own workspace folder"), "tool description lives in the JSON schema");
     assert!(!first.contains("add a new job; you own it unless another hand is named"), "long tool lines moved out of prompt");
     let prompt_line = first.split("\"role\":\"system\"").next().unwrap_or(&first);
     assert!(prompt_line.len() < 7000 || first.contains("Write a file inside your own machine folder"));
@@ -517,7 +517,7 @@ async fn start_fresh_keeps_key_and_model_settings_and_makes_backup_first() {
 
     // Tables cleared, one audit row that says where the backup is.
     for table in [
-        "hands", "jobs", "messages", "job_comments", "approvals", "approval_log", "incidents",
+        "hands", "jobs", "messages", "job_comments", "job_files", "approvals", "approval_log", "incidents",
         "machines", "playbooks", "playbook_runs", "allowed_sites", "notifications", "candidates",
         "owner_asks", "sales_contacts", "sales_deals", "support_tickets",
         "finance_spend", "finance_invoices", "ops_suppliers", "ops_orders", "ops_schedules",
@@ -554,7 +554,7 @@ async fn start_fresh_keeps_key_and_model_settings_and_makes_backup_first() {
     assert!(!after.messages.iter().any(|m| m.content.contains("Old site")));
 
     // Old machine files are gone after fresh (new hands start empty).
-    let old_root = dir.join("machines");
+    let old_root = dir.join("hands");
     assert!(!old_root.exists() || std::fs::read_dir(&old_root).unwrap().flatten().count() == 0);
 
     // The app still answers a model call without re-entering the key.

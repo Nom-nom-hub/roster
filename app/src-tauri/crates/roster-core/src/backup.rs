@@ -260,7 +260,7 @@ pub fn read_zip(path: &Path) -> Result<Vec<ZipEntry>, String> {
     Ok(entries)
 }
 
-/// Write the database snapshot and every folder under `machines` into one zip,
+/// Write the database snapshot and every folder under `hands` into one zip,
 /// read it back, check every entry and only then put the final file in place.
 pub fn create_backup_zip(db_snapshot: &Path, machines_dir: &Path, zip_path: &Path) -> Result<(), String> {
     let db_bytes = fs::read(db_snapshot)
@@ -271,8 +271,8 @@ pub fn create_backup_zip(db_snapshot: &Path, machines_dir: &Path, zip_path: &Pat
     let mut files: Vec<(String, Vec<u8>, bool)> = Vec::new();
     files.push(("roster.db".to_string(), db_bytes, false));
     if machines_dir.is_dir() {
-        files.push(("machines/".to_string(), Vec::new(), true));
-        collect_dir(machines_dir, machines_dir, "machines", &mut files)?;
+        files.push(("hands/".to_string(), Vec::new(), true));
+        collect_dir(machines_dir, machines_dir, "hands", &mut files)?;
     }
     let mut builder = ZipBuilder::new();
     let mut expected: Vec<(String, u32)> = Vec::new();

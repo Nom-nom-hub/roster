@@ -780,6 +780,28 @@ ol.md-list {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tool-card__size {
+  color: var(--muted);
+  font-style: normal;
+  font-weight: 450;
+  font-size: 10.5px;
+}
+button.tool-card--btn {
+  appearance: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+button.tool-card--btn:hover {
+  border-color: rgba(201, 139, 74, 0.6);
+  background: var(--surface-2);
+}
+button.tool-card--btn:focus-visible {
+  outline: 2px solid rgba(201, 139, 74, 0.75);
+  outline-offset: 2px;
+}
 .site-request {
   display: flex;
   align-items: center;

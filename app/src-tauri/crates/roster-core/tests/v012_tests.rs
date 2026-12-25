@@ -183,11 +183,10 @@ fn machine_card_reads_real_folder_numbers() {
     assert!(card.has_machine, "hired hands get a machine");
     assert!(card.exists);
     assert!(card.enabled);
-    assert!(card.folder_name.starts_with("acme-studio/"), "folder name includes company: {}", card.folder_name);
-    assert!(card.folder_name.ends_with("theo-park"));
+    assert_eq!(card.folder_name, "hands/theo-park");
     let path = std::path::PathBuf::from(&card.path);
     assert!(path.is_dir(), "the folder really exists on disk");
-    assert!(path.starts_with(dir.join("machines")));
+    assert!(path.starts_with(dir.join("hands")));
     assert_eq!(card.files, 0);
     assert_eq!(card.bytes, 0);
 

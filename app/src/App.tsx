@@ -191,7 +191,7 @@ export default function App() {
                     ...d,
                     tools: [
                       ...d.tools,
-                      { kind: event.kind, id: event.targetId, label: event.label || event.summary },
+                      { kind: event.kind, id: event.targetId, label: event.label || event.summary, path: event.path ?? null, size: event.size ?? null },
                     ],
                   }
                 : d,

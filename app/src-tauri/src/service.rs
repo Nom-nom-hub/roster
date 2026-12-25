@@ -334,6 +334,56 @@ pub fn status_for(folder: Option<&Path>) -> ServiceStatus {
     status
 }
 
+fn windows_can_open(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "txt" | "md" | "csv" | "json" | "html" | "htm" | "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "rtf" | "xml" | "log"
+    )
+}
+
+/// Open the folder that holds a hand file, with the file selected, and open
+/// the file itself when Windows can open that type.
+pub fn open_hand_file_in_explorer(file: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let path_text = file.to_string_lossy().to_string();
+        Command::new("explorer")
+            .arg(format!("/select,{}", file.display()))
+            .spawn()
+            .map_err(|e| format!("Could not open the folder: {e}"))?;
+        if windows_can_open(file) {
+            let _ = Command::new("cmd")
+                .args(["/C", "start", "", &path_text])
+                .spawn();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg("-R")
+            .arg(file)
+            .spawn()
+            .map_err(|e| format!("Could not open the folder: {e}"))?;
+        if windows_can_open(file) {
+            let _ = Command::new("open").arg(file).spawn();
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let folder = file.parent().unwrap_or(file);
+        Command::new("xdg-open")
+            .arg(folder)
+            .spawn()
+            .map_err(|e| format!("Could not open the folder: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Resolve an absolute path for the "Open data folder" button without a service call.
 pub fn open_path_in_explorer(folder: &Path) -> Result<(), String> {
     #[cfg(windows)]

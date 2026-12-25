@@ -77,8 +77,12 @@ function storeMachines(map: Record<string, VirtualMachine>) {
   }
 }
 
-function virtualFolder(companyName: string, handName: string): string {
-  return `${slugify(companyName)}/${slugify(handName)}`;
+function virtualFolder(_companyName: string, handName: string): string {
+  return `hands/${slugify(handName)}`;
+}
+
+function normalizeFolder(folder: string, handName: string): string {
+  return folder.startsWith('hands/') ? folder : `hands/${slugify(handName)}`;
 }
 
 const ALL_TOOLS = ['add_job', 'move_job', 'assign_job', 'edit_job', 'remove_job', 'clear_done', 'request_approval', 'draft_approval', 'my_cards', 'propose_rule', 'report_incident', 'list_board', 'search_board', 'list_hands', 'get_settings', 'list_incidents', 'list_approvals', 'waiting_on_owner', 'retract_approval', 'amend_incident', 'read_rules', 'list_channel', 'add_comment', 'open_candidate', 'ask_candidate', 'propose_hire', 'endorse_hire', 'set_waiting', 'create_channel', 'start_direct_chat', 'sales_records', 'save_contact', 'save_deal', 'support_records', 'save_ticket', 'add_ticket_note', 'escalate_ticket', 'log_refund', 'finance_records', 'save_spend', 'save_invoice', 'ops_records', 'save_supplier', 'save_order', 'save_schedule', 'set_blocker', 'my_machine', 'list_my_files', 'read_my_file', 'write_my_file', 'edit_my_file', 'run_command', 'open_page', 'read_page'];
@@ -467,11 +471,11 @@ export function createPreviewApi(): RosterApi {
     return map;
   };
   const machinePath = (state: CompanyState, folder: string) =>
-    `~/Documents/Roster/${slugify(state.company.name)}/machines/${folder}`;
+    `~/Documents/Roster/${slugify(state.company.name)}/${folder.startsWith('hands/') ? folder : `hands/${folder.split('/').pop() ?? folder}`}`;
   const buildMachines = (state: CompanyState, map: Record<string, VirtualMachine>): MachineView[] =>
     (state.hands ?? []).map((hand) => {
       const vm = map[String(hand.id)];
-      const rel = vm?.folder ?? virtualFolder(state.company.name, hand.name);
+      const rel = normalizeFolder(vm?.folder ?? virtualFolder(state.company.name, hand.name), hand.name);
       const path = machinePath(state, rel);
       const base = { handId: hand.id, handName: hand.name, folderName: rel, path };
       if (!vm) {
@@ -616,6 +620,7 @@ export function createPreviewApi(): RosterApi {
       };
     }
     if (!map[key]) return;
+    if (hand) map[key].folder = normalizeFolder(map[key].folder, hand.name);
     map[key].files = [...(map[key].files ?? []).filter((f) => f.name !== name), { name, size, modifiedAt: Date.now(), data }];
     const shots = map[key].files.filter((f) => f.name.startsWith('screenshots/')).sort((a, b) => a.modifiedAt - b.modifiedAt || a.name.localeCompare(b.name));
     if (shots.length > 20) {
@@ -1878,6 +1883,21 @@ export function createPreviewApi(): RosterApi {
       if (!view.exists) throw new Error(`The machine folder ${view.folderName} is missing. Recreate it first.`);
       return view.path;
     },
+    async openHandFile(handId: number, path: string) {
+      const state = require();
+      const map = loadMachines();
+      const view = buildMachines(state, map).find((m) => m.handId === handId);
+      if (!view || !view.hasMachine) throw new Error('This hand has no machine yet. Create it first.');
+      if (!view.exists) throw new Error(`The hand folder ${view.folderName} is missing. Recreate it first.`);
+      const root = view.path;
+      if (!path.startsWith(`${root}/`)) {
+        throw new Error(`Path refused: ${path} is outside the hand folder ${view.folderName}.`);
+      }
+      const rel = path.slice(root.length + 1);
+      const file = (map[String(handId)]?.files ?? []).find((f) => f.name === rel);
+      if (!file) throw new Error(`The file ${rel} is missing from the hand folder ${view.folderName}.`);
+      return path;
+    },
     async inspectMachine(handId: number): Promise<MachineInspect> {
       const state = require();
       const hand = state.hands.find((h) => h.id === handId);
@@ -2188,6 +2208,7 @@ export function createPreviewApi(): RosterApi {
         const fresh = require();
         let line: string;
         let tools: Message['tools'] = [];
+        let jobsPatch: Job[] | null = null;
         const siteBuild = picked.length === 1 && (previewHas(cleanText, ['website', 'web site']) || (previewHas(cleanText, ['one page', 'small site', 'landing page']) && previewHas(cleanText, ['build', 'make', 'create', 'save'])));
         const domainMatch = cleanText.match(/\b((?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|co|ai|example|test|site|xyz))\b/i);
         const wantsOpen = previewHas(cleanText, ['open', 'visit', 'go to', 'check out']) && domainMatch;
@@ -2195,12 +2216,13 @@ export function createPreviewApi(): RosterApi {
           line = previewFailureLine(hand);
         } else if (siteBuild) {
           const view = (fresh.machines ?? []).find((m) => m.handId === hand.id);
-          const rel = view?.folderName ?? virtualFolder(fresh.company.name, hand.name);
+          const rel = normalizeFolder(view?.folderName ?? virtualFolder(fresh.company.name, hand.name), hand.name);
           const base = machinePath(fresh, rel);
           const now = Date.now();
           const map = loadMachines();
           const key = String(hand.id);
           const vm = map[key] ?? { handId: hand.id, folder: rel, enabled: true, createdAt: now, missing: false, files: [] };
+          vm.folder = rel;
           const files: Array<[string, string]> = [
             ['index.html', '<!doctype html><html><head><link rel="stylesheet" href="styles.css"><title>Pine Cafe</title></head><body><h1>Pine Cafe</h1><p>Fresh coffee on Oak Street.</p><img src="picture.svg" alt="A cup of coffee"></body></html>'],
             ['styles.css', 'body { margin: 0; background: #12161c; color: #f4f1ea; font-family: sans-serif; }'],
@@ -2211,12 +2233,27 @@ export function createPreviewApi(): RosterApi {
           vm.files = [...kept, ...files.map(([name, data]) => ({ name, size: data.length, modifiedAt: now, data }))];
           map[key] = vm;
           storeMachines(map);
+          const newFiles = files.map(([name, data], i) => ({
+            id: now + i,
+            jobId: 0,
+            handId: hand.id,
+            handName: hand.name,
+            name,
+            size: data.length,
+            fullPath: `${base}/${name}`,
+            action: name.startsWith('screenshots/') ? 'screenshot' : 'wrote',
+            createdAt: now + i,
+          }));
+          const activeJob = fresh.jobs.find((j) => j.ownerId === hand.id && !j.archived && ['doing', 'waiting', 'open'].includes(j.status));
+          if (activeJob) {
+            jobsPatch = fresh.jobs.map((j) => j.id === activeJob.id
+              ? { ...j, files: [...(j.files ?? []).filter((f) => !newFiles.some((n) => n.name === f.name)), ...newFiles.map((f) => ({ ...f, jobId: activeJob.id }))] }
+              : j);
+          }
           tools = [
-            { kind: 'file', id: null, label: 'wrote index.html' },
-            { kind: 'file', id: null, label: 'wrote styles.css' },
-            { kind: 'file', id: null, label: 'wrote picture.svg' },
+            ...files.slice(0, 3).map(([name, data]) => ({ kind: 'file', id: null, label: `wrote ${name}`, path: `${base}/${name}`, size: data.length })),
             { kind: 'page', id: null, label: 'opened index.html' },
-            { kind: 'page', id: null, label: 'read page and saved screenshot' },
+            ...newFiles.filter((f) => f.action === 'screenshot').map((f) => ({ kind: 'file', id: null, label: `saved screenshot ${f.name}`, path: f.fullPath, size: f.size })),
           ];
           line = `Done. I built the one-page site on my machine in ${base} with index.html, styles.css and picture.svg, opened it, read it and saved a screenshot at screenshots/page-${now}.jpg.`;
         } else if (wantsOpen && domainMatch) {
@@ -2229,21 +2266,43 @@ export function createPreviewApi(): RosterApi {
             line = `I need your okay to open ${host}. Press Allow and I'll open it on my machine and show you the page.`;
           } else {
             const view = (fresh.machines ?? []).find((m) => m.handId === hand.id);
-            const rel = view?.folderName ?? virtualFolder(fresh.company.name, hand.name);
+            const rel = normalizeFolder(view?.folderName ?? virtualFolder(fresh.company.name, hand.name), hand.name);
             const base = machinePath(fresh, rel);
             const now = Date.now();
             const map = loadMachines();
             const key = String(hand.id);
+            const shotName = `screenshots/page-${now}.jpg`;
+            const shotData = previewScreenshot('Page opened', pageUrl);
             if (map[key]) {
-              const shotData = previewScreenshot('Page opened', pageUrl);
+              map[key].folder = rel;
               map[key].files = [
                 ...(map[key].files ?? []),
-                { name: `screenshots/page-${now}.jpg`, size: shotData.length || 2048, modifiedAt: now, data: shotData },
+                { name: shotName, size: shotData.length || 2048, modifiedAt: now, data: shotData },
               ];
               storeMachines(map);
+              const activeJob = fresh.jobs.find((j) => j.ownerId === hand.id && !j.archived && ['doing', 'waiting', 'open'].includes(j.status));
+              if (activeJob) {
+                const shotFile = {
+                  id: now,
+                  jobId: activeJob.id,
+                  handId: hand.id,
+                  handName: hand.name,
+                  name: shotName,
+                  size: shotData.length || 2048,
+                  fullPath: `${base}/${shotName}`,
+                  action: 'screenshot',
+                  createdAt: now,
+                };
+                jobsPatch = fresh.jobs.map((j) => j.id === activeJob.id
+                  ? { ...j, files: [...(j.files ?? []).filter((f) => f.name !== shotName), shotFile] }
+                  : j);
+              }
             }
-            tools = [{ kind: 'page', id: null, label: `opened ${pageUrl}` }];
-            line = `Opened ${pageUrl} in the browser on my machine in ${base} and saved a screenshot at screenshots/page-${now}.jpg.`;
+            tools = [
+              { kind: 'page', id: null, label: `opened ${pageUrl}` },
+              { kind: 'file', id: null, label: `saved screenshot ${shotName}`, path: `${base}/${shotName}`, size: shotData.length || 2048 },
+            ];
+            line = `Opened ${pageUrl} in the browser on my machine in ${base} and saved a screenshot at ${shotName}.`;
           }
         } else {
           const topicHand = hands.find((h) => previewTopicPositions(cleanText).includes(h.position) && h.id !== hand.id && h.position !== 'chief-of-staff');
@@ -2265,7 +2324,7 @@ export function createPreviewApi(): RosterApi {
           createdAt: Date.now(),
           tools,
         };
-        commit({ ...fresh, messages: [...fresh.messages, next] });
+        commit({ ...fresh, jobs: jobsPatch ?? fresh.jobs, messages: [...fresh.messages, next] });
         if (!fails) emit({ type: 'delta', requestId, handId: hand.id, text: line });
         emit({ type: 'message', requestId, message: next });
         emit({ type: 'turnEnd', requestId, handId: hand.id });

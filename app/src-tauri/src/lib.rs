@@ -242,6 +242,16 @@ fn open_machine_folder(app: AppHandle, hand_id: i64) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn open_hand_file(app: AppHandle, hand_id: i64, path: String) -> Result<String, String> {
+    let client = client_for(&app)?;
+    let value = client.rpc("resolve_hand_file", json!({ "handId": hand_id, "path": path }))?;
+    let resolved: String = serde_json::from_value(value)
+        .map_err(|e| format!("The local service sent a bad answer: {e}"))?;
+    service::open_hand_file_in_explorer(std::path::Path::new(&resolved))?;
+    Ok(resolved)
+}
+
+#[tauri::command]
 fn inspect_machine(app: AppHandle, hand_id: i64) -> Result<core::MachineInspect, String> {
     typed_rpc(&app, "inspect_machine", json!({ "handId": hand_id }))
 }
@@ -682,6 +692,7 @@ pub fn run() {
             hire_hand,
             create_machine,
             open_machine_folder,
+            open_hand_file,
             inspect_machine,
             reset_machine,
             set_machine_enabled,

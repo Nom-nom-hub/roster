@@ -22,6 +22,9 @@ pub const MAX_COMMAND_OUTPUT: usize = 32 * 1024;
 pub const COMMAND_TIMEOUT_MS: u64 = 60_000;
 pub const MAX_PAGE_TEXT_CHARS: usize = 4000;
 pub const MAX_PAGE_TEXT_FILE: usize = 16 * 1024;
+/// One plain line when the browser cannot start, so the hand can carry on.
+pub const BROWSER_UNAVAILABLE_LINE: &str =
+    "The browser could not start on this computer, so I could not use the page. Continue with the rest of the job.";
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -125,13 +128,49 @@ fn enabled_root(conn: &Connection, hand: &Hand) -> Result<(PathBuf, String), Str
 }
 
 fn rel_from_root(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
+    let clean_root = machines::plain_path(&root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
+    let clean_path = machines::plain_path(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    clean_path
+        .strip_prefix(&clean_root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| path.to_string_lossy().to_string())
+        .unwrap_or_else(|_| {
+            clean_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| clean_path.to_string_lossy().to_string())
+        })
 }
 
 fn arg(args: &serde_json::Value, key: &str) -> String {
     args.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
+}
+
+fn with_folder_hint(root: &Path, error: String) -> String {
+    let folder = root.display();
+    if error.contains(&folder.to_string()) {
+        error
+    } else {
+        format!("{error} Your folder is {folder}.")
+    }
+}
+
+pub fn plain_write_reason(error: &str) -> String {
+    let lower = error.to_lowercase();
+    if lower.contains("over the per-write limit") || lower.contains("over the limit") {
+        "the file is too large for one write".to_string()
+    } else if lower.contains("path refused") || lower.contains("outside") || lower.contains("leaves your") {
+        "that path is outside my folder".to_string()
+    } else if lower.contains("folder") && lower.contains("not") {
+        "my folder is not available".to_string()
+    } else if lower.contains("file not found") {
+        "the file was not found".to_string()
+    } else if lower.contains("text to replace was not found") {
+        "the text to replace was not found in the file".to_string()
+    } else if lower.contains("could not write") || lower.contains("could not create") || lower.contains("could not read") {
+        "the folder could not be written".to_string()
+    } else {
+        "the write did not go through".to_string()
+    }
 }
 
 pub fn my_machine(conn: &Connection, hand: &Hand) -> Result<String, String> {
@@ -174,7 +213,7 @@ pub fn list_my_files(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
     let dir = if prefix.trim().is_empty() {
         root.clone()
     } else {
-        let p = safe_path(&root, &prefix)?;
+        let p = safe_path(&root, &prefix).map_err(|e| with_folder_hint(&root, e))?;
         if !p.is_dir() {
             return Err(format!("Folder not found: {prefix}. Use list_my_files to see the files."));
         }
@@ -200,9 +239,9 @@ pub fn list_my_files(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
 pub fn read_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -> Result<String, String> {
     let (root, rel) = enabled_root(conn, hand)?;
     let name = arg(args, "path");
-    let path = safe_path(&root, &name)?;
+    let path = safe_path(&root, &name).map_err(|e| with_folder_hint(&root, e))?;
     if path.is_dir() {
-        return Err(format!("{name} is a folder. Give a file path."));
+        return Err(format!("{name} is a folder. Give a file path. Your folder is {}.", root.display()));
     }
     if !path.is_file() {
         return Err(format!(
@@ -240,9 +279,18 @@ pub fn write_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
             bytes.len()
         ));
     }
-    let path = safe_path(&root, &name)?;
+    let path = match safe_path(&root, &name) {
+        Ok(path) => path,
+        Err(error) => {
+            return Err(format!(
+                "Write refused: Path refused, {}. Your folder is {}.",
+                plain_write_reason(&error),
+                root.display()
+            ));
+        }
+    };
     if path.is_dir() {
-        return Err(format!("Write refused: {name} is a folder. Give a file path."));
+        return Err(format!("Write refused: {name} is a folder. Give a file path. Your folder is {}.", root.display()));
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -258,6 +306,9 @@ pub fn write_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
         }
     }
     fs::write(&path, bytes).map_err(|e| format!("Could not write {name}: {e}"))?;
+    let full = machines::plain_path(&path.canonicalize().unwrap_or_else(|_| path.clone()));
+    let file_rel = rel_from_root(&root, &full);
+    let _ = machines::record_job_file(conn, hand, &file_rel, &full.to_string_lossy(), bytes.len() as i64, "wrote");
     let _ = audit_conn(
         conn,
         &hand.name,
@@ -269,9 +320,9 @@ pub fn write_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) -
         &hand.id.to_string(),
     );
     Ok(format!(
-        "Wrote {name} ({} bytes) in {} (machine {rel}).",
+        "Wrote {file_rel} ({} bytes). Full path: {} (workspace {rel}).",
         bytes.len(),
-        root.display()
+        full.display()
     ))
 }
 
@@ -283,9 +334,18 @@ pub fn edit_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) ->
     if old.is_empty() {
         return Err("Edit refused: give the exact text to replace in old.".to_string());
     }
-    let path = safe_path(&root, &name)?;
+    let path = match safe_path(&root, &name) {
+        Ok(path) => path,
+        Err(error) => {
+            return Err(format!(
+                "Edit refused: Path refused, {}. Your folder is {}.",
+                plain_write_reason(&error),
+                root.display()
+            ));
+        }
+    };
     if path.is_dir() {
-        return Err(format!("Edit refused: {name} is a folder. Give a file path."));
+        return Err(format!("Edit refused: {name} is a folder. Give a file path. Your folder is {}.", root.display()));
     }
     if !path.is_file() {
         return Err(format!("File not found: {name}. Use write_my_file to create it."));
@@ -310,6 +370,9 @@ pub fn edit_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) ->
         ));
     }
     fs::write(&path, next.as_bytes()).map_err(|e| format!("Could not write {name}: {e}"))?;
+    let full = machines::plain_path(&path.canonicalize().unwrap_or_else(|_| path.clone()));
+    let file_rel = rel_from_root(&root, &full);
+    let _ = machines::record_job_file(conn, hand, &file_rel, &full.to_string_lossy(), next.len() as i64, "edited");
     let _ = audit_conn(
         conn,
         &hand.name,
@@ -321,9 +384,9 @@ pub fn edit_my_file(conn: &Connection, hand: &Hand, args: &serde_json::Value) ->
         &hand.id.to_string(),
     );
     Ok(format!(
-        "Edited {name} ({} bytes) in {} (machine {rel}).",
+        "Edited {file_rel} ({} bytes). Full path: {} (workspace {rel}).",
         next.len(),
-        root.display()
+        full.display()
     ))
 }
 
@@ -563,9 +626,12 @@ pub fn open_page(
         }
         let clean = playbooks::check_navigation_url(target, &allowed_hosts)?;
         let Some(driver) = driver else {
-            return Err("The page browser is not available in this context.".to_string());
+            return Ok(BROWSER_UNAVAILABLE_LINE.to_string());
         };
-        let final_url = driver.open(&clean)?;
+        let final_url = match driver.open(&clean) {
+            Ok(url) => url,
+            Err(_) => return Ok(BROWSER_UNAVAILABLE_LINE.to_string()),
+        };
         if let Err(error) = playbooks::check_navigation_url(&final_url, &allowed_hosts) {
             return Err(format!("The page went somewhere not allowed: {error}"));
         }
@@ -585,9 +651,11 @@ pub fn open_page(
     } else {
         let (path, page_rel) = local_page(&root, target)?;
         let Some(driver) = driver else {
-            return Err("The page browser is not available in this context.".to_string());
+            return Ok(BROWSER_UNAVAILABLE_LINE.to_string());
         };
-        driver.open_local(&path)?;
+        if driver.open_local(&path).is_err() {
+            return Ok(BROWSER_UNAVAILABLE_LINE.to_string());
+        }
         let _ = audit_conn(
             conn,
             &hand.name,
@@ -613,9 +681,12 @@ pub fn read_page(
 ) -> Result<String, String> {
     let (_root, rel) = enabled_root(conn, hand)?;
     let Some(driver) = driver else {
-        return Err("The page browser is not available in this context.".to_string());
+        return Ok(BROWSER_UNAVAILABLE_LINE.to_string());
     };
-    let raw = driver.page_text()?;
+    let raw = match driver.page_text() {
+        Ok(text) => text,
+        Err(_) => return Ok(BROWSER_UNAVAILABLE_LINE.to_string()),
+    };
     let trimmed = raw.trim();
     let mut text: String = trimmed.chars().take(MAX_PAGE_TEXT_CHARS).collect();
     if trimmed.chars().count() > MAX_PAGE_TEXT_CHARS {
@@ -624,24 +695,24 @@ pub fn read_page(
     let shot = match driver.screenshot() {
         Ok(bytes) if !bytes.is_empty() => match machines::save_page_screenshot(conn, hand.id, &bytes) {
             Ok(saved) => Ok(saved),
-            Err(e) => Err(e),
+            Err(_) => Err("the screenshot could not be saved".to_string()),
         },
-        Ok(_) => Err("the browser returned an empty screenshot".to_string()),
-        Err(e) => Err(e),
+        Ok(_) => Err("the browser returned no screenshot".to_string()),
+        Err(_) => Err("the browser could not start".to_string()),
     };
     let mut out = format!(
-        "Page text from machine {rel}:\n{}\n",
+        "Page text from workspace {rel}:\n{}\n",
         if text.trim().is_empty() { "(the page had no visible text)" } else { text.as_str() }
     );
     match shot {
         Ok(saved) => {
-            out.push_str(&format!(
-                "\nScreenshot saved in your machine folder: {}",
-                machines::machine_file_path(conn, hand.id, &saved).unwrap_or_else(|_| saved.clone())
-            ));
+            let full = machines::machine_file_path(conn, hand.id, &saved).unwrap_or_else(|_| saved.clone());
+            let size = fs::metadata(&full).map(|m| m.len() as i64).unwrap_or(0);
+            let _ = machines::record_job_file(conn, hand, &saved, &full, size, "screenshot");
+            out.push_str(&format!("\nScreenshot saved: {saved} ({size} bytes). Full path: {full}"));
         }
         Err(e) => {
-            out.push_str(&format!("\nScreenshot was not saved: {e}"));
+            out.push_str(&format!("\nScreenshot was not saved: {e}. I can continue with the rest of the job."));
         }
     }
     let _ = audit_conn(
@@ -704,7 +775,24 @@ pub fn allow_page_site(
             .collect::<Vec<String>>()
     };
     let clean = playbooks::check_navigation_url(target, &allowed_hosts)?;
-    let final_url = driver.open(&clean)?;
+    let final_url = match driver.open(&clean) {
+        Ok(url) => url,
+        Err(_) => {
+            let line = format!(
+                "Allowed {host}. {BROWSER_UNAVAILABLE_LINE}"
+            );
+            let chip = ToolAction {
+                kind: "note".to_string(),
+                id: None,
+                label: "browser could not start".to_string(),
+                path: None,
+                size: None,
+            };
+            insert_message_with_tools(&conn, channel, "hand", &hand.name, Some(hand_id), &line, &[chip])?;
+            let _ = root;
+            return crate::db::load_state_conn(&conn, folder);
+        }
+    };
     let checked = playbooks::check_navigation_url(&final_url, &allowed_hosts)
         .map_err(|e| format!("The page went somewhere not allowed: {e}"))?;
     let mut saved = String::new();
@@ -715,16 +803,30 @@ pub fn allow_page_site(
             }
         }
     }
-    let line = match saved.as_str() {
-        "" => format!("Allowed {host} and opened {checked} on my machine {rel}."),
-        _ => format!("Allowed {host} and opened {checked} on my machine {rel}. Screenshot saved at {saved}."),
-    };
-    let chip = ToolAction {
+    let mut chips = vec![ToolAction {
         kind: "page".to_string(),
         id: None,
         label: format!("opened {checked}"),
+        path: None,
+        size: None,
+    }];
+    let line = match saved.as_str() {
+        "" => format!("Allowed {host} and opened {checked} in workspace {rel}."),
+        _ => {
+            let full = machines::machine_file_path(&conn, hand_id, &saved).unwrap_or_else(|_| saved.clone());
+            let size = std::fs::metadata(&full).map(|m| m.len() as i64).unwrap_or(0);
+            let _ = machines::record_job_file(&conn, &hand, &saved, &full, size, "screenshot");
+            chips.push(ToolAction {
+                kind: "file".to_string(),
+                id: None,
+                label: format!("saved screenshot {saved}"),
+                path: Some(full.clone()),
+                size: Some(size),
+            });
+            format!("Allowed {host} and opened {checked} in workspace {rel}. Screenshot saved: {saved} ({size} bytes). Full path: {full}")
+        }
     };
-    insert_message_with_tools(&conn, channel, "hand", &hand.name, Some(hand_id), &line, &[chip])?;
+    insert_message_with_tools(&conn, channel, "hand", &hand.name, Some(hand_id), &line, &chips)?;
     let _ = root;
     crate::db::load_state_conn(&conn, folder)
 }

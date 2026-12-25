@@ -224,9 +224,23 @@ export interface PositionView {
 }
 
 export interface ToolChip {
-  kind: 'job' | 'approval' | 'note' | string;
+  kind: 'job' | 'approval' | 'note' | 'file' | 'page' | string;
   id: number | null;
   label: string;
+  path?: string | null;
+  size?: number | null;
+}
+
+export interface JobFile {
+  id: number;
+  jobId: number;
+  handId: number;
+  handName: string;
+  name: string;
+  size: number;
+  fullPath: string;
+  action: string;
+  createdAt: number;
 }
 
 export interface Message {
@@ -267,6 +281,7 @@ export interface Job {
   waitingOn: string;
   hasUpdate: boolean;
   comments: JobComment[];
+  files?: JobFile[];
   schedule?: JobSchedule | null;
 }
 
@@ -631,7 +646,7 @@ export type ChatEvent =
   | { type: 'delta'; requestId: string; handId: number; text: string }
   | { type: 'turnEnd'; requestId: string; handId: number }
   | { type: 'stillThinking'; requestId: string; handId: number; handName: string }
-  | { type: 'tool'; requestId: string; handName: string; summary: string; label: string; kind: string; targetId: number | null }
+  | { type: 'tool'; requestId: string; handId?: number; handName: string; summary: string; label: string; kind: string; targetId: number | null; path?: string | null; size?: number | null }
   | { type: 'refresh' }
   | { type: 'stopped'; requestId: string }
   | { type: 'error'; requestId: string; message: string }
