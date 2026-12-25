@@ -1,0 +1,26 @@
+name: Sync v0.1.1 core patch
+on:
+  push:
+    branches: [fix/v0.1.1]
+    paths:
+      - '.github/v011/READY'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.1.1
+          fetch-depth: 0
+      - name: Apply v0.1.1 core patch
+        run: |
+          cat .github/v011/chunk_* | tr -d '\n' > /tmp/v011.b64
+          echo "d7a54f12f5606d4be77cd6a5cf07f5d97aebf06c54526ec501ddd6cdf27f5ba1  /tmp/v011.b64" | sha256sum -c -
+          base64 -d /tmp/v011.b64 | gunzip > /tmp/v011.patch
+          git apply --index /tmp/v011.patch
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.1.1 core: reply failures, long replies, inbox wake, handoffs, shared job thread, looks section"
+          git rm -r .github/v011 .github/workflows/sync-v011.yml
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "chore: sync v0.1.1 core patch onto branch"
+          git push origin HEAD:fix/v0.1.1
