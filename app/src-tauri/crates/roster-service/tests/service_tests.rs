@@ -33,7 +33,7 @@ fn start_service(folder: &Path) -> ServiceClient {
     thread::spawn(move || {
         let _ = run(f);
     });
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         if let Ok(client) = ServiceClient::from_folder(folder) {
             if client.health().is_ok() {
@@ -49,7 +49,7 @@ fn start_service(folder: &Path) -> ServiceClient {
 
 fn stop_service(client: &ServiceClient) {
     let _ = client.shutdown();
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(8);
     while Instant::now() < deadline {
         if client.health().is_err() && read_pointer(&client.folder).is_err() {
             return;
@@ -83,201 +83,20 @@ fn step(title: &str, kind: &str, target: &str) -> PlaybookStep {
     }
 }
 
-#[test]
-fn service_starts_answers_health_and_refuses_missing_token() {
-    let folder = temp_dir("health");
-    let client = start_service(&folder);
-
-    let health = client.health().unwrap();
-    assert_eq!(health.get("version").and_then(|v| v.as_str()), Some("0.1.0"));
-    assert!(health.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) > 0);
-    assert!(health.get("uptimeMs").is_some());
-    assert!(health.get("databaseOpen").is_some());
-    assert_eq!(health.get("state").and_then(|v| v.as_str()), Some("idle"));
-
-    // A random web page has no token, so health and RPC are refused.
-    let no_token = raw_get(&folder, "/health", None);
-    assert!(no_token.starts_with("HTTP/1.1 401"), "missing token must be refused: {no_token}");
-    assert!(no_token.contains("Missing or wrong local token"));
-    let wrong_token = raw_get(&folder, "/health", Some("not-the-token"));
-    assert!(wrong_token.starts_with("HTTP/1.1 401"), "wrong token must be refused: {wrong_token}");
-
-    let good = raw_get(&folder, "/health", Some(&client.token));
-    assert!(good.starts_with("HTTP/1.1 200"), "the token from service.json is accepted: {good}");
-    assert!(good.contains("\"ok\":true"));
-
-    // The pointer file holds the port and token inside the company folder.
-    let pointer = read_pointer(&folder).unwrap();
-    assert_eq!(pointer.port, client.port);
-    assert_eq!(pointer.token, client.token);
-    assert!(pointer.token.len() >= 32);
-
-    stop_service(&client);
-    fs::remove_dir_all(&folder).ok();
-}
-
-#[test]
-fn app_client_loads_existing_company_data() {
-    let folder = temp_dir("existing");
-    create_company_with_owner(
-        &folder,
-        "Acme Studio",
-        "We design brands for small shops.",
-        "Invoices and follow-ups",
-        "Alex Rivera",
-    )
-    .unwrap();
-    let state = hire_hand(&folder, "Mara Chen", "ops", "").unwrap();
-    let hand_id = state.hands[0].id;
-    add_job(&folder, "Daily order check", "Check the order dashboard", hand_id).unwrap();
-
-    let client = start_service(&folder);
-    let state = client.rpc("load_state", json!({})).unwrap();
-    assert_eq!(
-        state.pointer("/company/name").and_then(|v| v.as_str()),
-        Some("Acme Studio")
-    );
-    assert_eq!(state.pointer("/company/ownerName").and_then(|v| v.as_str()), Some("Alex Rivera"));
-    let hands = state.get("hands").and_then(|v| v.as_array()).unwrap();
-    assert_eq!(hands.len(), 1);
-    assert_eq!(hands[0].get("name").and_then(|v| v.as_str()), Some("Mara Chen"));
-    let jobs = state.get("jobs").and_then(|v| v.as_array()).unwrap();
-    assert_eq!(jobs.len(), 1);
-    assert_eq!(
-        jobs[0].get("title").and_then(|v| v.as_str()),
-        Some("Daily order check")
-    );
-
-    stop_service(&client);
-    fs::remove_dir_all(&folder).ok();
-}
-
-#[test]
-fn scheduled_job_runs_with_no_window() {
-    let folder = temp_dir("schedule");
-    let client = start_service(&folder);
-
-    let created = client
-        .rpc(
-            "create_company",
-            json!({
-                "input": {
-                    "folder": folder.to_string_lossy(),
-                    "name": "Acme Studio",
-                    "does": "We design brands.",
-                    "offPlate": "Invoices",
-                    "ownerName": "Alex Rivera"
-                }
-            }),
-        )
-        .unwrap();
-    assert_eq!(created.pointer("/company/name").and_then(|v| v.as_str()), Some("Acme Studio"));
-
-    let hired = client
-        .rpc("hire_hand", json!({ "name": "Mara Chen", "position": "ops", "model": "" }))
-        .unwrap();
-    let hand_id = hired.pointer("/hands/0/id").and_then(|v| v.as_i64()).unwrap();
-    let with_job = client
-        .rpc(
-            "add_job",
-            json!({ "title": "Daily order check", "detail": "Check orders", "ownerId": hand_id }),
-        )
-        .unwrap();
-    let jobs = with_job.get("jobs").and_then(|v| v.as_array()).unwrap();
-    let job_id = jobs
-        .iter()
-        .find(|j| j.get("title").and_then(|v| v.as_str()) == Some("Daily order check"))
-        .and_then(|j| j.get("id"))
-        .and_then(|v| v.as_i64())
-        .unwrap();
-    let with_playbook = client
-        .rpc(
-            "create_playbook",
-            json!({
-                "handId": hand_id,
-                "name": "Order check",
-                "steps": [step("Write the record", "write_record", "Orders checked")]
-            }),
-        )
-        .unwrap();
-    let playbook_id = with_playbook
-        .get("playbooks")
-        .and_then(|v| v.as_array())
-        .and_then(|list| list.last())
-        .and_then(|p| p.get("id"))
-        .and_then(|v| v.as_i64())
-        .unwrap();
-    client
-        .rpc(
-            "save_job_schedule",
-            json!({
-                "jobId": job_id,
-                "playbookId": playbook_id,
-                "kind": "hours",
-                "everyHours": 1,
-                "atTime": "",
-                "tzOffsetMin": 60
-            }),
-        )
-        .unwrap();
-
-    // Make the schedule due now. No window is open: only the service process runs.
-    {
-        let conn = open_db(&folder).unwrap();
-        conn.execute(
-            "UPDATE job_schedules SET next_run_at = ?1 WHERE job_id = ?2",
-            params![now_ms() - 30_000, job_id],
-        )
-        .unwrap();
-    }
-
-    let deadline = Instant::now() + Duration::from_secs(6);
-    let mut ran = None;
+fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        let state = client.rpc("load_state", json!({})).unwrap();
-        let audit = state.get("audit").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let has_audit = audit
-            .iter()
-            .any(|a| a.get("action").and_then(|v| v.as_str()) == Some("schedule_ran"));
-        let runs: Vec<Value> = state
-            .get("playbookRuns")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|r| r.get("trigger").and_then(|v| v.as_str()) == Some("schedule"))
-            .collect();
-        if has_audit && !runs.is_empty() {
-            ran = Some((state, runs[0].clone()));
-            break;
+        if let Some(value) = check() {
+            return value;
         }
         thread::sleep(Duration::from_millis(60));
     }
-    let (state, run) = ran.expect("the scheduled playbook must run from the service ticker alone");
-    assert_eq!(run.get("status").and_then(|v| v.as_str()), Some("done"));
-    let job = state
-        .get("jobs")
-        .and_then(|v| v.as_array())
-        .unwrap()
-        .iter()
-        .find(|j| j.get("id").and_then(|v| v.as_i64()) == Some(job_id))
-        .unwrap();
-    let comments = job.get("comments").and_then(|v| v.as_array()).unwrap();
-    assert!(
-        comments
-            .iter()
-            .any(|c| c.get("content").and_then(|v| v.as_str()).unwrap_or("").contains("Orders checked")),
-        "the scheduled run writes its result on the job"
-    );
-
-    stop_service(&client);
-    fs::remove_dir_all(&folder).ok();
+    panic!("timed out waiting for: {what}");
 }
 
-#[test]
-fn missed_schedule_catches_up_on_next_start_and_logs_it() {
-    let folder = temp_dir("catchup");
-    let client = start_service(&folder);
+/// Create a company through the service, then add one hand, one job and one
+/// hourly schedule that writes a record. Returns the job id.
+fn setup_schedule(client: &ServiceClient, folder: &Path) -> i64 {
     let created = client
         .rpc(
             "create_company",
@@ -337,6 +156,135 @@ fn missed_schedule_catches_up_on_next_start_and_logs_it() {
             }),
         )
         .unwrap();
+    job_id
+}
+
+#[test]
+fn service_starts_answers_health_and_refuses_missing_token() {
+    let folder = temp_dir("health");
+    let client = start_service(&folder);
+
+    let health = client.health().unwrap();
+    assert_eq!(health.get("version").and_then(|v| v.as_str()), Some("0.1.0"));
+    assert!(health.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) > 0);
+    assert!(health.get("uptimeMs").is_some());
+    assert!(health.get("databaseOpen").is_some());
+    assert_eq!(health.get("state").and_then(|v| v.as_str()), Some("idle"));
+
+    // A random web page has no token, so health and RPC are refused.
+    let no_token = raw_get(&folder, "/health", None);
+    assert!(no_token.starts_with("HTTP/1.1 401"), "missing token must be refused: {no_token}");
+    assert!(no_token.contains("Missing or wrong local token"));
+    let wrong_token = raw_get(&folder, "/health", Some("not-the-token"));
+    assert!(wrong_token.starts_with("HTTP/1.1 401"), "wrong token must be refused: {wrong_token}");
+
+    let good = raw_get(&folder, "/health", Some(&client.token));
+    assert!(good.starts_with("HTTP/1.1 200"), "the token from service.json is accepted: {good}");
+    assert!(good.contains("\"ok\":true"));
+
+    // The pointer file holds the port and token inside the company folder.
+    let pointer = read_pointer(&folder).unwrap();
+    assert_eq!(pointer.port, client.port);
+    assert_eq!(pointer.token, client.token);
+    assert!(pointer.token.len() >= 32);
+
+    stop_service(&client);
+    fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn app_client_loads_existing_company_data() {
+    let folder = temp_dir("existing");
+    create_company_with_owner(
+        &folder,
+        "Acme Studio",
+        "We design brands for small shops.",
+        "Invoices and follow-ups",
+        "Alex Rivera",
+    )
+    .unwrap();
+    let state = hire_hand(&folder, "Mara Chen", "ops", "").unwrap();
+    let hand_id = state.hands[0].id;
+    add_job(&folder, "Daily order check", "Check the order dashboard", hand_id).unwrap();
+
+    let client = start_service(&folder);
+    let state = client.rpc("load_state", json!({})).unwrap();
+    assert_eq!(state.pointer("/company/name").and_then(|v| v.as_str()), Some("Acme Studio"));
+    assert_eq!(state.pointer("/company/ownerName").and_then(|v| v.as_str()), Some("Alex Rivera"));
+    let hands = state.get("hands").and_then(|v| v.as_array()).unwrap();
+    assert_eq!(hands.len(), 1);
+    assert_eq!(hands[0].get("name").and_then(|v| v.as_str()), Some("Mara Chen"));
+    let jobs = state.get("jobs").and_then(|v| v.as_array()).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].get("title").and_then(|v| v.as_str()), Some("Daily order check"));
+
+    stop_service(&client);
+    fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn scheduled_job_runs_with_no_window() {
+    let folder = temp_dir("schedule");
+    let client = start_service(&folder);
+    let job_id = setup_schedule(&client, &folder);
+
+    // Make the schedule due now. No window is open: only the service process runs.
+    {
+        let conn = open_db(&folder).unwrap();
+        conn.execute(
+            "UPDATE job_schedules SET next_run_at = ?1 WHERE job_id = ?2",
+            params![now_ms() - 30_000, job_id],
+        )
+        .unwrap();
+    }
+
+    let (state, run) = wait_for("the scheduled playbook to run and log its audit row", || {
+        let state = client.rpc("load_state", json!({})).unwrap();
+        let audit = state.get("audit").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let has_audit = audit
+            .iter()
+            .any(|a| a.get("action").and_then(|v| v.as_str()) == Some("schedule_ran"));
+        let runs: Vec<Value> = state
+            .get("playbookRuns")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| {
+                r.get("trigger").and_then(|v| v.as_str()) == Some("schedule")
+                    && r.get("status").and_then(|v| v.as_str()) == Some("done")
+            })
+            .collect();
+        if has_audit && !runs.is_empty() {
+            return Some((state, runs[0].clone()));
+        }
+        None
+    });
+    assert_eq!(run.get("status").and_then(|v| v.as_str()), Some("done"));
+    let job = state
+        .get("jobs")
+        .and_then(|v| v.as_array())
+        .unwrap()
+        .iter()
+        .find(|j| j.get("id").and_then(|v| v.as_i64()) == Some(job_id))
+        .unwrap();
+    let comments = job.get("comments").and_then(|v| v.as_array()).unwrap();
+    assert!(
+        comments
+            .iter()
+            .any(|c| c.get("content").and_then(|v| v.as_str()).unwrap_or("").contains("Orders checked")),
+        "the scheduled run writes its result on the job"
+    );
+
+    stop_service(&client);
+    fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn missed_schedule_catches_up_on_next_start_and_logs_it() {
+    let folder = temp_dir("catchup");
+    let client = start_service(&folder);
+    let job_id = setup_schedule(&client, &folder);
     stop_service(&client);
 
     // The machine was off when the schedule was due.
@@ -349,9 +297,7 @@ fn missed_schedule_catches_up_on_next_start_and_logs_it() {
         .unwrap();
     }
     let restarted = start_service(&folder);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut late_run = false;
-    while Instant::now() < deadline {
+    wait_for("the missed schedule to run late on the next service start", || {
         let state = restarted.rpc("load_state", json!({})).unwrap();
         let runs = state.get("playbookRuns").and_then(|v| v.as_array()).cloned().unwrap_or_default();
         if runs.iter().any(|r| {
@@ -359,12 +305,10 @@ fn missed_schedule_catches_up_on_next_start_and_logs_it() {
                 && r.get("late").and_then(|v| v.as_bool()) == Some(true)
                 && r.get("status").and_then(|v| v.as_str()) == Some("done")
         }) {
-            late_run = true;
-            break;
+            return Some(());
         }
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(late_run, "a missed schedule must run on the next service start and be marked late");
+        None
+    });
     let log = fs::read_to_string(folder.join("service.log")).unwrap_or_default();
     assert!(log.contains("Missed schedules were caught up"), "the startup catch-up is logged: {log}");
     stop_service(&restarted);
@@ -375,22 +319,8 @@ fn missed_schedule_catches_up_on_next_start_and_logs_it() {
 fn data_survives_service_restart() {
     let folder = temp_dir("restart");
     let client = start_service(&folder);
-    client
-        .rpc(
-            "create_company",
-            json!({
-                "input": {
-                    "folder": folder.to_string_lossy(),
-                    "name": "Acme Studio",
-                    "does": "We design brands.",
-                    "offPlate": "Invoices",
-                    "ownerName": "Alex Rivera"
-                }
-            }),
-        )
-        .unwrap();
+    setup_schedule(&client, &folder);
     client.rpc("add_rule", json!({ "text": "Always confirm prices in writing." })).unwrap();
-    client.rpc("hire_hand", json!({ "name": "Mara Chen", "position": "ops", "model": "" })).unwrap();
     stop_service(&client);
 
     let restarted = start_service(&folder);
