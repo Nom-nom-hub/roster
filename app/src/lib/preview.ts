@@ -132,6 +132,15 @@ const STARTER_RULES = [
   'Ask when you are unsure. Never guess a number, a price or a client detail.',
 ];
 
+const LOOKS_RULES = [
+  'Calm colours and one accent colour. No rainbow, no loud neon, no stock gradients.',
+  'Real text from the real company: real names, real services, real prices. No lorem ipsum, ever.',
+  'Real content and real images, or none. No placeholder boxes, gray bars or fake logos.',
+  'A clear headline that says what the company does, in plain words.',
+  'Readable type: body text at least 15px, strong contrast, short lines and plenty of white space.',
+  'Buttons do what their label says, and every link works. Never ship a dead button.',
+];
+
 const HANDS_TALK_RULES = [
   "One owner per topic: the hand whose job it is answers first, and everyone else stays out of the way.",
   "Pass work by name: say \"@Name, that's yours\" when a task belongs to another hand.",
@@ -940,6 +949,7 @@ export function createPreviewApi(): RosterApi {
         rules: [
           ...STARTER_RULES.map((text, index) => ({ id: index + 1, text, source: 'Starter', createdAt: now })),
           ...HANDS_TALK_RULES.map((text, index) => ({ id: STARTER_RULES.length + index + 1, text, source: 'How hands talk', createdAt: now })),
+          ...LOOKS_RULES.map((text, index) => ({ id: STARTER_RULES.length + HANDS_TALK_RULES.length + index + 1, text, source: 'How a real company looks', createdAt: now })),
         ],
         incidents: [],
         settings: defaultSettings(),

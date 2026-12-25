@@ -229,6 +229,34 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.approval-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 420px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.approval-list .approval-card + .approval-card {
+  margin-top: 0;
+}
+.rule-list {
+  max-height: 420px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.incident-list {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 .log-row {
   display: flex;
@@ -850,6 +878,10 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 .history-row {
   position: relative;

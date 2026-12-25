@@ -167,8 +167,12 @@
 /* ------------------------------------------------------------- audit page */
 
 .audit-page {
-  overflow-y: auto;
-  padding: 18px 20px 28px;
+  overflow: hidden;
+  padding: 18px 20px 20px;
+}
+.audit-page > .audit-head,
+.audit-page > .audit-empty {
+  flex: none;
 }
 .audit-head {
   display: flex;
@@ -234,11 +238,22 @@
 }
 .audit-list {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
   margin: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
   list-style: none;
+}
+@media (max-width: 900px) {
+  .audit-page {
+    overflow: visible;
+  }
+  .audit-list {
+    max-height: 70vh;
+  }
 }
 .audit-row {
   display: grid;

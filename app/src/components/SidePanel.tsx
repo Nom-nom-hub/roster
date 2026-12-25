@@ -428,7 +428,8 @@ export function SidePanel({
             ) : null}
           </div>
         ) : (
-          pending.map((approval) => {
+          <div className="approval-list">
+          {pending.map((approval) => {
             const editing = editingId === approval.id;
             const busy = busyId === approval.id;
             return (
@@ -629,7 +630,8 @@ export function SidePanel({
                 </p>
               </div>
             );
-          })
+          })}
+          </div>
         )}
         {approvalError ? (
           <p className="form-note form-note--error" role="alert">
@@ -784,10 +786,11 @@ export function SidePanel({
         <ul className="rule-list">
           {state.rules.flatMap((rule, index) => {
             const nodes = [];
-            if (rule.source === 'How hands talk' && (index === 0 || state.rules[index - 1].source !== 'How hands talk')) {
+            const sectionTitle = rule.source === 'How hands talk' || rule.source === 'How a real company looks' ? rule.source : null;
+            if (sectionTitle && (index === 0 || state.rules[index - 1].source !== rule.source)) {
               nodes.push(
-                <li key="talk-head" className="rule-section">
-                  How hands talk
+                <li key={`${rule.source}-head`} className="rule-section">
+                  {sectionTitle}
                 </li>,
               );
             }
@@ -817,7 +820,7 @@ export function SidePanel({
                   <span className="rule-row__num">{index + 1}</span>
                   <div className="rule-row__text">
                     <p>{rule.text}</p>
-                    <small>{rule.source === 'Starter' ? 'Starter rule' : rule.source === 'How hands talk' ? 'How hands talk' : `Added by ${rule.source}`}</small>
+                    <small>{rule.source === 'Starter' ? 'Starter rule' : sectionTitle ? sectionTitle : `Added by ${rule.source}`}</small>
                   </div>
                   <div className="rule-row__tools">
                     <button
