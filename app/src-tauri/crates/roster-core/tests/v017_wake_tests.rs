@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use roster_core::chat::{system_prompt, FAILURE_LINE};
+use roster_core::chat::{system_prompt, FAILURE_LINE, MODEL_UNREACHABLE_LINE};
 use roster_core::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -434,7 +434,7 @@ async fn failed_direct_turn_says_so_once_keeps_the_message_and_retry_works() {
     assert_eq!(log.lock().unwrap().bodies.len(), 2, "one silent retry, then give up");
     let replies = hand_messages(&dir);
     assert_eq!(replies.len(), 1, "one plain line says the turn failed");
-    assert_eq!(replies[0].content, FAILURE_LINE);
+    assert_eq!(replies[0].content, MODEL_UNREACHABLE_LINE);
     assert_eq!(replies[0].channel, channel);
     let owners = user_messages(&dir);
     assert_eq!(owners.len(), 1, "the owner message stays in the chat for retry");
@@ -447,7 +447,7 @@ async fn failed_direct_turn_says_so_once_keeps_the_message_and_retry_works() {
     let _ = send_with(&dir, &channel, "What is my invoice total?").await;
     let replies = hand_messages(&dir);
     assert_eq!(replies.len(), 2, "the retry gets a real reply");
-    assert_eq!(replies[0].content, FAILURE_LINE);
+    assert_eq!(replies[0].content, MODEL_UNREACHABLE_LINE);
     assert_eq!(replies[1].content, "Back again with your answer.");
     assert!(replies.iter().all(|m| m.channel == channel));
     assert_eq!(log.lock().unwrap().bodies.len(), 3);

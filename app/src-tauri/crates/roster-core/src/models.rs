@@ -1004,6 +1004,10 @@ pub struct UpdateInfo {
     pub setup_url: Option<String>,
     #[serde(default)]
     pub setup_name: Option<String>,
+    /// SHA-256 of the setup exe, read from the release notes. The downloaded
+    /// file must match it before the installer is run.
+    #[serde(default)]
+    pub setup_sha256: Option<String>,
     /// Download URL for the portable exe in the release assets, when present.
     #[serde(default)]
     pub portable_url: Option<String>,

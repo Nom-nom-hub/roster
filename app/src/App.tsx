@@ -39,12 +39,12 @@ export default function App() {
   const [errors, setErrors] = useState<ChatError[]>([]);
   const [siteRequests, setSiteRequests] = useState<SiteRequest[]>([]);
   const [activeRequests, setActiveRequests] = useState<ActiveRequest[]>([]);
-  const [update] = useState<UpdateInfo | null>({
+  const [update, setUpdate] = useState<UpdateInfo | null>({
     status: 'current',
     currentVersion: __APP_VERSION__,
     latestVersion: null,
     url: null,
-    message: 'Roster runs fully on this machine. To update, run a newer installer.',
+    message: 'Checking GitHub Releases for a newer version.',
   });
   const [serviceLine, setServiceLine] = useState<string | null>(null);
   const prevServiceRunning = useRef<boolean | null>(null);
@@ -104,6 +104,35 @@ export default function App() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Startup and every six hours: check GitHub Releases for a newer version.
+  useEffect(() => {
+    let alive = true;
+    const check = () => {
+      api
+        .checkUpdate()
+        .then((info) => {
+          if (alive) setUpdate(info);
+        })
+        .catch((err) => {
+          if (alive) {
+            setUpdate({
+              status: 'error',
+              currentVersion: __APP_VERSION__,
+              latestVersion: null,
+              url: null,
+              message: `Update check failed: ${plainError(err)}`,
+            });
+          }
+        });
+    };
+    check();
+    const timer = window.setInterval(check, 6 * 60 * 60 * 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Watch the local service. If it crashes while the window is open, restart it
   // once and say so in one plain line. A stop from Settings stays stopped.

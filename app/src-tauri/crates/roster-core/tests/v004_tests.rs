@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use roster_core::chat::{looks_like_instruction, system_prompt, MODEL_FAILED_LINE};
+use roster_core::chat::{looks_like_instruction, system_prompt, MODEL_TIMEOUT_LINE};
 use roster_core::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -306,7 +306,7 @@ async fn hanging_model_call_times_out_and_posts_the_plain_line() {
     assert!(elapsed < Duration::from_secs(10), "the model call must time out quickly, even with the silent retry, took {elapsed:?}");
     let list = events.lock().unwrap().clone();
     assert!(
-        list.iter().any(|e| matches!(e, ChatEvent::Message { message, .. } if message.content == MODEL_FAILED_LINE)),
+        list.iter().any(|e| matches!(e, ChatEvent::Message { message, .. } if message.content == MODEL_TIMEOUT_LINE)),
         "the plain line is posted in the channel"
     );
     assert!(
@@ -317,8 +317,8 @@ async fn hanging_model_call_times_out_and_posts_the_plain_line() {
     assert!(!list.iter().any(|e| matches!(e, ChatEvent::Error { .. })), "no extra error bubble for a model timeout");
     let hand = hand_messages(&dir);
     assert_eq!(hand.len(), 1);
-    assert_eq!(hand[0].content, "I could not finish that. Try again.");
-    assert_eq!(MODEL_FAILED_LINE, "I could not finish that. Try again.");
+    assert_eq!(hand[0].content, MODEL_TIMEOUT_LINE);
+    assert!(MODEL_TIMEOUT_LINE.contains("did not reply in time"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use roster_core::chat::{system_prompt, MODEL_FAILED_LINE};
+use roster_core::chat::{system_prompt, MODEL_UNREACHABLE_LINE, QUIET_REPLY_LINE};
 use roster_core::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -283,7 +283,10 @@ async fn second_hand_that_adds_nothing_is_not_posted() {
     send_with(&dir, "general", "@everyone quick check in", None).await;
     let replies = hand_messages(&dir);
     let authors: Vec<&str> = replies.iter().map(|m| m.author.as_str()).collect();
-    assert_eq!(authors, vec!["Mara Chen", "June Lin", "Omar Diaz"], "the bare agreement from Theo is not posted");
+    assert_eq!(authors, vec!["Mara Chen", "Theo Park", "June Lin", "Omar Diaz"], "every addressed hand ends its turn");
+    let theo = replies.iter().find(|m| m.author == "Theo Park").unwrap();
+    assert_eq!(theo.content, QUIET_REPLY_LINE, "the bare agreement is replaced by one plain line");
+    assert!(!replies.iter().any(|m| m.content.trim() == "I agree."));
     assert_eq!(bodies.lock().unwrap().len(), 4, "all four hands still had their turn");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -321,7 +324,9 @@ async fn no_two_hands_share_an_opening_sentence_or_voice() {
     send_with(&dir, "general", "@everyone quick check in", None).await;
     let replies = hand_messages(&dir);
     assert!(openings_unique(&replies), "two posts must never share an opening sentence: {replies:?}");
-    assert_eq!(replies.len(), 3, "the repeated opening was not posted");
+    assert_eq!(replies.len(), 4, "every addressed hand ends its turn");
+    assert_eq!(replies.iter().filter(|m| m.content == QUIET_REPLY_LINE).count(), 1, "the repeated opening is replaced by one plain line");
+    assert_eq!(replies.iter().filter(|m| m.content.contains("The board is clear")).count(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -366,7 +371,8 @@ async fn hand_does_not_repeat_a_pending_ask_it_already_made() {
     send_with(&dir, "general", "anything else?", Some(vec![theo.id, mara_id])).await;
     let replies = hand_messages(&dir);
     let authors: Vec<&str> = replies.iter().map(|m| m.author.as_str()).collect();
-    assert_eq!(authors, vec!["Theo Park", "Mara Chen"], "the same pending ask is not posted twice");
+    assert_eq!(authors, vec!["Theo Park", "Theo Park", "Mara Chen"], "the same pending ask is not posted twice; the room turn ends with one plain line");
+    assert_eq!(replies[1].content, QUIET_REPLY_LINE);
     let seen = bodies.lock().unwrap();
     assert_eq!(seen.len(), 3);
     assert!(seen[1].contains("You already told the owner (do not repeat these):"), "the next prompt says not to nag");
@@ -412,8 +418,8 @@ async fn failing_hand_posts_its_own_line_and_the_turn_does_not_fail() {
     let authors: Vec<&str> = replies.iter().map(|m| m.author.as_str()).collect();
     assert!(authors.contains(&"Mara Chen") && authors.contains(&"June Lin"), "the rest carry on: {authors:?}");
     let theo_msg = replies.iter().find(|m| m.author == "Theo Park").expect("the failing hand posts its own line");
-    assert_eq!(theo_msg.content, MODEL_FAILED_LINE);
-    assert_eq!(theo_msg.content, "I could not finish that. Try again.");
+    assert_eq!(theo_msg.content, MODEL_UNREACHABLE_LINE);
+    assert!(theo_msg.content.contains("model is unreachable"));
     assert_eq!(replies.iter().filter(|m| m.author == "Theo Park").count(), 1, "the plain line is posted once");
     assert!(
         !events.iter().any(|e| matches!(e, ChatEvent::Error { .. })),

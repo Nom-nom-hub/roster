@@ -46,7 +46,7 @@ export function BotFace({
   return (
     <span
       className={`bot-face tone-${bot.tone} variant-${bot.variant} ${live ? 'is-live' : ''} ${stateClass} ${className}`}
-      style={{ ...life, ...style, fontSize: `${size}px` }}
+      style={{ ...life, ...style, fontSize: `${size}px`, width: `${size}px`, height: `${size}px` }}
       aria-hidden="true"
     >
       <span className="bot-face__eyes">
@@ -60,7 +60,11 @@ export function BotFace({
 
 export function HumanFace({ size = 30, label = '', tone = 'sand' }: { size?: number; label?: string; tone?: 'sand' | 'ink' }) {
   return (
-    <span className={`human-face human-face--${tone}`} style={{ fontSize: `${size}px` }} aria-hidden="true">
+    <span
+      className={`human-face human-face--${tone}`}
+      style={{ fontSize: `${size}px`, width: `${size}px`, height: `${size}px` }}
+      aria-hidden="true"
+    >
       <span>{(label.trim().slice(0, 1) || 'O').toUpperCase()}</span>
     </span>
   );

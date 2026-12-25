@@ -67,8 +67,9 @@ export interface RosterApi {
   allowPageSite(handId: number, channel: string, url: string): Promise<CompanyState>;
   testProvider(input: SettingsInput): Promise<TestResult>;
   checkUpdate(): Promise<UpdateInfo>;
-  downloadUpdate(url: string): Promise<string>;
+  downloadUpdate(url: string, sha256: string): Promise<string>;
   installUpdate(setupPath: string): Promise<void>;
+  restartApp(): Promise<void>;
   openExternal(url: string): Promise<void>;
   openDataFolder(): Promise<string>;
   createPlaybook(handId: number, name: string, steps: PlaybookStep[]): Promise<CompanyState>;
@@ -166,8 +167,9 @@ const tauriApi: RosterApi = {
   allowPageSite: (handId, channel, url) => invoke<CompanyState>('allow_page_site', { handId, channel, url }),
   testProvider: (input) => invoke<TestResult>('test_provider', { input }),
   checkUpdate: () => invoke<UpdateInfo>('check_update'),
-  downloadUpdate: (url) => invoke<string>('download_update', { url }),
+  downloadUpdate: (url, sha256) => invoke<string>('download_update', { url, expectedSha256: sha256 }),
   installUpdate: (setupPath) => invoke<void>('install_update', { setupPath }),
+  restartApp: () => invoke<void>('restart_app'),
   openExternal: (url) => invoke<void>('open_external', { url }),
   openDataFolder: () => invoke<string>('open_data_folder'),
   createPlaybook: (handId, name, steps) => invoke<CompanyState>('create_playbook', { handId, name, steps }),
@@ -256,7 +258,7 @@ function createBrowserApi(): RosterApi {
     running,
     port: running ? port : null,
     pid: running ? 4242 : null,
-    version: running ? '0.1.7' : null,
+    version: running ? '0.1.8' : null,
     uptimeMs: running ? Date.now() - started : null,
     databaseOpen: running ? true : null,
     state: running ? 'idle' : null,
@@ -284,7 +286,7 @@ function createBrowserApi(): RosterApi {
     ...base,
     async bootstrap() {
       const boot = await base.bootstrap();
-      return { ...boot, version: '0.1.7', state: boot.state ? localDefault(boot.state) : null };
+      return { ...boot, version: '0.1.8', state: boot.state ? localDefault(boot.state) : null };
     },
     async createCompany(input) {
       return localDefault(await base.createCompany(input));
@@ -295,7 +297,7 @@ function createBrowserApi(): RosterApi {
     async checkUpdate() {
       return {
         status: 'current',
-        currentVersion: '0.1.7',
+        currentVersion: '0.1.8',
         latestVersion: null,
         url: null,
         message: 'Roster runs fully on this machine. To update, run a newer installer.',

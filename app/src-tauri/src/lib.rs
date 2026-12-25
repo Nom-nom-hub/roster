@@ -606,12 +606,18 @@ async fn check_update() -> Result<core::UpdateInfo, String> {
 }
 
 #[tauri::command]
-async fn download_update(url: String) -> Result<String, String> {
+async fn download_update(url: String, expected_sha256: String) -> Result<String, String> {
     if !url.starts_with(core::update::RELEASE_DOWNLOAD_PREFIX) {
         return Err("The update link is not a Roster release file.".to_string());
     }
+    if expected_sha256.trim().len() != 64 {
+        return Err("The release notes do not list a SHA-256 for the setup file.".to_string());
+    }
     let dest = std::env::temp_dir().join("roster-update-setup.exe");
+    let _ = std::fs::remove_file(&dest);
     core::update::download_update_file(&url, &dest).await?;
+    // A mismatched file is deleted and the installer is never run.
+    core::update::verify_downloaded_update(&dest, &expected_sha256)?;
     Ok(dest.to_string_lossy().to_string())
 }
 
@@ -626,33 +632,47 @@ fn install_update(app: AppHandle, setup_path: String) -> Result<(), String> {
     if name != "roster-update-setup.exe" || !setup.is_file() {
         return Err("The downloaded update file is missing. Download the update again.".to_string());
     }
-    let exe = std::env::current_exe().map_err(|e| format!("Could not find the Roster app: {e}"))?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
-        let batch = std::env::temp_dir().join("roster-update-install.cmd");
-        let script = format!(
-            "@echo off\r\nping 127.0.0.1 -n 4 >nul\r\nstart /wait \"\" \"{}\" /S\r\nstart \"\" \"{}\"\r\n",
-            setup.display(),
-            exe.display()
-        );
-        std::fs::write(&batch, script).map_err(|e| format!("Could not prepare the installer: {e}"))?;
-        Command::new("cmd")
-            .args(["/C", batch.to_string_lossy().as_ref()])
+        // Run the NSIS setup quietly and wait for it to finish. The app stays
+        // open and then offers Restart.
+        let status = Command::new(&setup)
+            .arg("/S")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(0x08000000)
-            .spawn()
+            .status()
             .map_err(|e| format!("Could not start the installer: {e}"))?;
+        if !status.success() {
+            return Err("The installer did not finish. Restart Roster and try the update again.".to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("In-app updates install on Windows only.".to_string())
+    }
+}
+
+#[tauri::command]
+fn restart_app(app: AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().map_err(|e| format!("Could not find the Roster app: {e}"))?;
+        std::process::Command::new(exe)
+            .spawn()
+            .map_err(|e| format!("Could not restart Roster: {e}"))?;
         app.exit(0);
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, exe);
-        Err("In-app updates install on Windows only.".to_string())
+        let _ = app;
+        Err("Restart is available in the Windows app only.".to_string())
     }
 }
 
@@ -781,6 +801,7 @@ pub fn run() {
             check_update,
             download_update,
             install_update,
+            restart_app,
             open_external,
             send_message,
             stop_chat,

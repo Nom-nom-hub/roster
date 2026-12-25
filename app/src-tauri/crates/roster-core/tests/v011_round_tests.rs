@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use roster_core::chat::{
-    hand_tool_names, max_tool_rounds, split_reply, system_prompt, FAILURE_LINE, MAX_MESSAGE_CHARS,
+    hand_tool_names, max_tool_rounds, split_reply, system_prompt, FAILURE_LINE, MAX_MESSAGE_CHARS, MODEL_UNREACHABLE_LINE,
 };
 use roster_core::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -283,8 +283,8 @@ async fn failed_reply_retries_once_then_posts_one_plain_line() {
     assert_eq!(bodies.lock().unwrap().len(), 2, "one silent retry");
     let replies = hand_messages(&dir);
     assert_eq!(replies.len(), 1, "the plain line is posted once");
-    assert_eq!(replies[0].content, FAILURE_LINE);
-    assert_eq!(replies[0].content, "I could not finish that. Try again.");
+    assert_eq!(replies[0].content, MODEL_UNREACHABLE_LINE);
+    assert!(MODEL_UNREACHABLE_LINE.contains("model is unreachable"));
     assert!(
         !events.iter().any(|e| matches!(e, ChatEvent::Error { .. })),
         "no raw error bubble in chat"
