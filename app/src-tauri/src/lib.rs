@@ -343,7 +343,7 @@ fn start_hand_chat(app: AppHandle, hand_id: i64) -> Result<core::CompanyState, S
 
 #[tauri::command]
 fn search_chat_messages(app: AppHandle, query: String) -> Result<Vec<core::Message>, String> {
-    state_rpc(&app, "search_chat_messages", json!({ "query": query }))
+    typed_rpc(&app, "search_chat_messages", json!({ "query": query }))
 }
 
 #[tauri::command]
