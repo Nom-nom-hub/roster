@@ -8,6 +8,7 @@ import type {
   JobPatch,
   JobStatus,
   MachineInspect,
+  Message,
   NewCompany,
   OllamaInfo,
   ServiceHealth,
@@ -39,6 +40,9 @@ export interface RosterApi {
   deleteChannel(id: string): Promise<CompanyState>;
   reorderChannels(ids: string[]): Promise<CompanyState>;
   clearChat(channel: string): Promise<CompanyState>;
+  deleteChat(id: string): Promise<CompanyState>;
+  startHandChat(handId: number): Promise<CompanyState>;
+  searchChatMessages(query: string): Promise<Message[]>;
   moveJob(jobId: number, status: JobStatus): Promise<CompanyState>;
   approveApproval(id: number): Promise<CompanyState>;
   editApproval(id: number, content: string): Promise<CompanyState>;
@@ -109,6 +113,9 @@ const tauriApi: RosterApi = {
   deleteChannel: (id) => invoke<CompanyState>('delete_channel', { id }),
   reorderChannels: (ids) => invoke<CompanyState>('reorder_channels', { ids }),
   clearChat: (channel) => invoke<CompanyState>('clear_chat', { channel }),
+  deleteChat: (id) => invoke<CompanyState>('delete_chat', { id }),
+  startHandChat: (handId) => invoke<CompanyState>('start_hand_chat', { handId }),
+  searchChatMessages: (query) => invoke<Message[]>('search_chat_messages', { query }),
   moveJob: (jobId, status) => invoke<CompanyState>('move_job', { jobId, status }),
   approveApproval: (id) => invoke<CompanyState>('approve_approval', { id }),
   editApproval: (id, content) => invoke<CompanyState>('edit_approval', { id, content }),
@@ -221,7 +228,7 @@ function createBrowserApi(): RosterApi {
     running,
     port: running ? port : null,
     pid: running ? 4242 : null,
-    version: running ? '0.1.2' : null,
+    version: running ? '0.1.3' : null,
     uptimeMs: running ? Date.now() - started : null,
     databaseOpen: running ? true : null,
     state: running ? 'idle' : null,
@@ -248,7 +255,7 @@ function createBrowserApi(): RosterApi {
     ...base,
     async bootstrap() {
       const boot = await base.bootstrap();
-      return { ...boot, version: '0.1.2', state: boot.state ? localDefault(boot.state) : null };
+      return { ...boot, version: '0.1.3', state: boot.state ? localDefault(boot.state) : null };
     },
     async createCompany(input) {
       return localDefault(await base.createCompany(input));
@@ -259,7 +266,7 @@ function createBrowserApi(): RosterApi {
     async checkUpdate() {
       return {
         status: 'current',
-        currentVersion: '0.1.2',
+        currentVersion: '0.1.3',
         latestVersion: null,
         url: null,
         message: 'Roster runs fully on this machine. To update, run a newer installer.',

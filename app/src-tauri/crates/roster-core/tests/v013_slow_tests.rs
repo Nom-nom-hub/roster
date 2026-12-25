@@ -67,6 +67,7 @@ fn text_payload(text: &str) -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slow_hand_shows_thinking_and_others_still_post() {
     let dir = new_company();
+    let dir_wait = dir.clone();
     for (name, pos) in [
         ("Mara Chen", "chief-of-staff"),
         ("Theo Park", "finance"),
@@ -83,11 +84,35 @@ async fn slow_hand_shows_thinking_and_others_still_post() {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else { return; };
             let bodies = seen_task.clone();
+            let dir_task = dir_wait.clone();
             tokio::spawn(async move {
                 let body = read_full_request(&mut socket).await;
                 bodies.lock().unwrap().push(body.clone());
                 if body.contains("You are Mara Chen") {
-                    tokio::time::sleep(Duration::from_millis(2500)).await;
+                    // Wait until the fast hands have really posted, so a slow
+                    // Windows runner cannot reorder the replies.
+                    for _ in 0..200 {
+                        let ready = load_state(&dir_task)
+                            .map(|s| {
+                                let mut theo = false;
+                                let mut june = false;
+                                for m in s.messages.iter().filter(|m| m.role == "hand") {
+                                    if m.author == "Theo Park" {
+                                        theo = true;
+                                    }
+                                    if m.author == "June Lin" {
+                                        june = true;
+                                    }
+                                }
+                                theo && june
+                            })
+                            .unwrap_or(false);
+                        if ready {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
                 }
                 let (text, _) = if body.contains("You are Mara Chen") {
                     ("The board is clear; I'll keep the jobs moving.", true)

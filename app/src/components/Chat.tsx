@@ -231,7 +231,7 @@ export function Chat({
 
   const clearChat = async () => {
     if (clearing) return;
-    const ok = window.confirm(`Clear this chat? All visible messages in ${title} will be emptied. No hand is woken.`);
+    const ok = window.confirm('Clear this chat? The messages in it are removed. No hand is woken.');
     if (!ok) return;
     setClearing(true);
     try {
@@ -239,7 +239,7 @@ export function Chat({
       onState(next);
       notify('info', 'Chat cleared. No hand was woken.');
     } catch (err) {
-      notify('error', String(err));
+      notify('error', err instanceof Error ? err.message : String(err));
     } finally {
       setClearing(false);
     }

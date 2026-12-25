@@ -10,7 +10,8 @@ use crate::db::{
     consume_notifications_conn, get_channel, hand_allows_tool, insert_message, insert_message_with_tools,
     latest_message_id_conn, latest_user_message_id, list_approvals, list_hands, list_jobs, list_messages,
     list_owner_asks_conn, list_rules, load_settings, mark_owner_messages_handled_through_conn,
-    message_handled_conn, open_db, record_owner_ask_conn, record_usage_conn, take_unhandled_owner_messages_conn,
+    message_handled_conn, message_in_channel_conn, open_db, record_owner_ask_conn, record_usage_conn,
+    take_unhandled_owner_messages_conn,
 };
 use crate::models::{ChatEvent, Company, Hand, Job, Message, Settings, ToolAction};
 use crate::provider::{ChatProvider, ChatRequest, OpenAiCompat, ProviderEvent, ToolCall, WireMessage};
@@ -1516,6 +1517,13 @@ pub fn split_reply(text: &str, max_chars: usize) -> Vec<String> {
 
 /// Post the one plain failure line unless this hand already posted it in this
 /// channel after the message that started the turn. Never twice for one job.
+fn turn_message_present(folder: &Path, channel: &str, trigger_id: i64) -> bool {
+    if trigger_id <= 0 {
+        return true;
+    }
+    with_db(folder, |conn| message_in_channel_conn(conn, trigger_id, channel)).unwrap_or(false)
+}
+
 fn post_failure_line_once(
     folder: &Path,
     channel: &str,
@@ -1524,6 +1532,14 @@ fn post_failure_line_once(
     trigger_id: i64,
     sink: &EventSink,
 ) {
+    if !turn_message_present(folder, channel, trigger_id) {
+        sink(ChatEvent::TurnEnd {
+            request_id: request_id.to_string(),
+            hand_id: hand.id,
+        });
+        sink(ChatEvent::Refresh);
+        return;
+    }
     let already = with_db(folder, |conn| {
         let all = list_messages(conn)?;
         Ok::<_, String>(
@@ -1611,7 +1627,7 @@ async fn run_hand_turn(
     hand: &Hand,
     channel: &str,
     request_id: &str,
-    _trigger_id: i64,
+    trigger_id: i64,
     sink: &EventSink,
     cancel: &CancellationToken,
     settings: &Settings,
@@ -1920,6 +1936,21 @@ async fn run_hand_turn(
                     Err(error) if error.starts_with("SITE_BLOCKED:") => {
                         let body = error.trim_start_matches("SITE_BLOCKED:");
                         let (host, url) = body.split_once("::").unwrap_or((body, ""));
+                        if !turn_message_present(folder, channel, trigger_id) {
+                            sink(ChatEvent::TurnEnd {
+                                request_id: request_id.to_string(),
+                                hand_id: hand.id,
+                            });
+                            sink(ChatEvent::Refresh);
+                            return TurnOutcome {
+                                stopped: false,
+                                errored: false,
+                                failed: false,
+                                skipped: true,
+                                reply: None,
+                                wake: Vec::new(),
+                            };
+                        }
                         let ask = site_ask_line(hand, host);
                         let summary = format!("asked the owner to allow {host}");
                         let chip = ToolAction {
@@ -2134,7 +2165,7 @@ async fn run_hand_turn(
     if cancel.is_cancelled() {
         let trimmed = full_text.trim();
         let mut partial = None;
-        if !trimmed.is_empty() {
+        if !trimmed.is_empty() && turn_message_present(folder, channel, trigger_id) {
             if let Ok(message) = with_db(folder, |conn| {
                 insert_message_with_tools(conn, channel, "hand", &hand.name, Some(hand.id), trimmed, &tool_actions)
             }) {
@@ -2192,7 +2223,24 @@ async fn run_hand_turn(
         };
     };
     // A long reply arrives whole: split at a clean boundary and post each part
-    // in order. Tools (chips) ride on the first part only.
+    // in order. Tools (chips) ride on the first part only. If the owner cleared
+    // or deleted this chat while the hand was mid-reply, the work already done
+    // (jobs, records) stays, but no reply is written back into the cleared chat.
+    if !turn_message_present(folder, channel, trigger_id) {
+        sink(ChatEvent::TurnEnd {
+            request_id: request_id.to_string(),
+            hand_id: hand.id,
+        });
+        sink(ChatEvent::Refresh);
+        return TurnOutcome {
+            stopped: false,
+            errored: false,
+            failed: false,
+            skipped: true,
+            reply: None,
+            wake: wake_hands,
+        };
+    }
     let chunks = split_reply(&final_text, MAX_MESSAGE_CHARS);
     let mut posted_all = true;
     for (index, chunk) in chunks.iter().enumerate() {

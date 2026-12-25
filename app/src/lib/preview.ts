@@ -43,6 +43,24 @@ import type { RosterApi } from './api';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 const MACHINE_KEY = 'roster-browser-preview-machines-v1';
+const DELETED_CHAT_KEY = 'roster-browser-preview-deleted-chats-v1';
+
+function loadDeletedChats(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELETED_CHAT_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDeletedChats(ids: Set<string>) {
+  try {
+    localStorage.setItem(DELETED_CHAT_KEY, JSON.stringify([...ids]));
+  } catch {
+    /* storage is full or blocked */
+  }
+}
 
 interface VirtualFile {
   name: string;
@@ -348,8 +366,10 @@ function normalizeChannels(state: CompanyState): Channel[] {
     list.unshift({ id: 'general', name: 'general', kind: 'channel', handIds: [], position: 0, createdAt: state.company.createdAt || Date.now() });
   }
   let pos = list.reduce((max, c) => Math.max(max, c.position), 0);
+  const deletedChats = loadDeletedChats();
   for (const hand of state.hands ?? []) {
     const id = `hand-${hand.id}`;
+    if (deletedChats.has(id)) continue;
     const existing = list.find((c) => c.id === id);
     if (!existing) {
       pos += 1;
@@ -1202,6 +1222,7 @@ export function createPreviewApi(): RosterApi {
       const current = state.channels.find((c) => c.id === id);
       if (!current) throw new Error(`Channel ${id} does not exist.`);
       if (current.kind !== 'channel') throw new Error('Direct chats cannot be deleted.');
+      if (state.channels.filter((c) => c.kind === 'channel').length <= 1) throw new Error('This is the last channel and cannot be deleted.');
       if (current.id === 'general') throw new Error('# general is the main room and cannot be deleted.');
       const removed = state.messages.filter((m) => m.channel === id).length;
       return commit({
@@ -1210,9 +1231,45 @@ export function createPreviewApi(): RosterApi {
         messages: state.messages.filter((m) => m.channel !== id),
         audit: [
           auditRow(state, ownerOf(state), null, 'channel', 'deleted', `Deleted channel #${current.name} with ${removed} ${removed === 1 ? 'message' : 'messages'}`, 'channel', id),
-          ...(state.audit ?? []),
+          ...(state.audit ?? []).filter((entry) => !(entry.kind === 'message' && entry.refKind === 'chat' && entry.refId === id)),
         ],
       });
+    },
+    async deleteChat(id: string) {
+      const state = require();
+      const current = state.channels.find((c) => c.id === id);
+      if (!current) throw new Error(`Chat ${id} does not exist.`);
+      if (current.kind !== 'direct' && current.kind !== 'hand') throw new Error('Only direct chats can be deleted here.');
+      if (current.kind === 'direct') {
+        const deleted = loadDeletedChats();
+        deleted.add(id);
+        saveDeletedChats(deleted);
+      }
+      const removed = state.messages.filter((m) => m.channel === id).length;
+      return commit({
+        ...state,
+        channels: state.channels.filter((c) => c.id !== id),
+        messages: state.messages.filter((m) => m.channel !== id),
+        audit: [
+          auditRow(state, ownerOf(state), null, 'channel', 'deleted', `Deleted chat ${current.name} with ${removed} ${removed === 1 ? 'message' : 'messages'}`, 'channel', id),
+          ...(state.audit ?? []).filter((entry) => !(entry.kind === 'message' && entry.refKind === 'chat' && entry.refId === id)),
+        ],
+      });
+    },
+    async startHandChat(handId: number) {
+      const state = require();
+      if (!state.hands.some((h) => h.id === handId)) throw new Error('That hand is no longer on the team.');
+      const deleted = loadDeletedChats();
+      deleted.delete(`hand-${handId}`);
+      saveDeletedChats(deleted);
+      return commit({ ...state, channels: [...state.channels] });
+    },
+    async searchChatMessages(query: string) {
+      const state = require();
+      const clean = query.trim().toLowerCase();
+      if (!clean) return [];
+      const live = new Set(state.channels.map((c) => c.id));
+      return state.messages.filter((m) => live.has(m.channel) && m.content.toLowerCase().includes(clean));
     },
     async reorderChannels(ids: string[]) {
       const state = require();
@@ -1229,7 +1286,11 @@ export function createPreviewApi(): RosterApi {
     async clearChat(channel: string) {
       const state = require();
       if (!state.channels.some((c) => c.id === channel)) throw new Error(`Channel ${channel} does not exist.`);
-      return commit({ ...state, messages: state.messages.filter((m) => m.channel !== channel) });
+      return commit({
+        ...state,
+        messages: state.messages.filter((m) => m.channel !== channel),
+        audit: (state.audit ?? []).filter((entry) => !(entry.kind === 'message' && entry.refKind === 'chat' && entry.refId === channel)),
+      });
     },
     async approveApproval(id: number) {
       const state = require();
