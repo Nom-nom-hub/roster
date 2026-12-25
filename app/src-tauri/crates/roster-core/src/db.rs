@@ -955,6 +955,7 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         waiting_on: row.get(14)?,
         has_update: false,
         comments: Vec::new(),
+        files: Vec::new(),
         schedule: None,
     })
 }
@@ -1004,6 +1005,7 @@ pub fn list_jobs(conn: &Connection) -> Result<Vec<Job>, String> {
         .map_err(|e| format!("Could not read the job board: {e}"))?;
     for job in &mut jobs {
         job.comments = comments_for_job(conn, job.id)?;
+        job.files = crate::machines::files_for_job(conn, job.id)?;
         job.has_update = target_has_unread(conn, "job", job.id);
     }
     Ok(jobs)
@@ -1022,6 +1024,7 @@ pub fn list_archived_jobs(conn: &Connection) -> Result<Vec<Job>, String> {
         .map_err(|e| format!("Could not read the archive: {e}"))?;
     for job in &mut jobs {
         job.comments = comments_for_job(conn, job.id)?;
+        job.files = crate::machines::files_for_job(conn, job.id)?;
         job.has_update = target_has_unread(conn, "job", job.id);
     }
     Ok(jobs)
@@ -1035,6 +1038,7 @@ pub fn get_job(conn: &Connection, id: i64) -> Result<Option<Job>, String> {
     match job {
         Some(mut job) => {
             job.comments = comments_for_job(conn, id)?;
+            job.files = crate::machines::files_for_job(conn, id)?;
             job.has_update = target_has_unread(conn, "job", job.id);
             Ok(Some(job))
         }
@@ -3326,8 +3330,8 @@ pub fn start_fresh(folder: &Path, confirm: &str) -> Result<crate::models::StartF
     if !backup_path.is_file() || fs::metadata(&backup_path).map(|m| m.len()).unwrap_or(0) == 0 {
         return Err("The backup file was not written, so nothing was cleared.".to_string());
     }
-    let machines_dir = folder.join("machines");
-    if let Err(error) = crate::backup::create_backup_zip(&backup_path, &machines_dir, &zip_path) {
+    let hands_dir = folder.join("hands");
+    if let Err(error) = crate::backup::create_backup_zip(&backup_path, &hands_dir, &zip_path) {
         let _ = fs::remove_file(&zip_path);
         return Err(format!(
             "The backup zip with the database and hand folders could not be written and verified, so nothing was cleared: {error}"
@@ -3337,7 +3341,7 @@ pub fn start_fresh(folder: &Path, confirm: &str) -> Result<crate::models::StartF
     let clear = (|| -> Result<(), String> {
         conn.execute_batch("PRAGMA foreign_keys = OFF;").map_err(|e| format!("Could not pause the table links: {e}"))?;
         let tables = [
-            "messages", "job_comments", "job_schedules", "jobs", "approvals", "approval_log",
+            "messages", "job_comments", "job_files", "job_schedules", "jobs", "approvals", "approval_log",
             "audit_log", "notifications", "candidates", "owner_asks", "incidents", "rules",
             "channels", "hands", "machines", "playbooks", "playbook_runs", "allowed_sites",
             "sales_contacts", "sales_deals", "support_tickets", "support_notes", "support_refunds",
@@ -3371,8 +3375,8 @@ pub fn start_fresh(folder: &Path, confirm: &str) -> Result<crate::models::StartF
     }
     // Only after the backup zip is verified and the database is cleared, remove
     // the old machine folders so new hands start with empty machines.
-    if machines_dir.is_dir() {
-        let _ = fs::remove_dir_all(&machines_dir);
+    if hands_dir.is_dir() {
+        let _ = fs::remove_dir_all(&hands_dir);
     }
     let state = load_state_conn(&conn, folder)?;
     Ok(crate::models::StartFreshResult {

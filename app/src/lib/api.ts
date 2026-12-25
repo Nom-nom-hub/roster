@@ -71,6 +71,7 @@ export interface RosterApi {
   tickSchedules(): Promise<CompanyState>;
   createMachine(handId: number): Promise<CompanyState>;
   openMachineFolder(handId: number): Promise<string>;
+  openHandFile(handId: number, path: string): Promise<string>;
   inspectMachine(handId: number): Promise<MachineInspect>;
   resetMachine(handId: number): Promise<CompanyState>;
   setMachineEnabled(handId: number, enabled: boolean): Promise<CompanyState>;
@@ -147,6 +148,7 @@ const tauriApi: RosterApi = {
   tickSchedules: () => invoke<CompanyState>('tick_schedules'),
   createMachine: (handId) => invoke<CompanyState>('create_machine', { handId }),
   openMachineFolder: (handId) => invoke<string>('open_machine_folder', { handId }),
+  openHandFile: (handId, path) => invoke<string>('open_hand_file', { handId, path }),
   inspectMachine: (handId) => invoke<MachineInspect>('inspect_machine', { handId }),
   resetMachine: (handId) => invoke<CompanyState>('reset_machine', { handId }),
   setMachineEnabled: (handId, enabled) => invoke<CompanyState>('set_machine_enabled', { handId, enabled }),
@@ -219,7 +221,7 @@ function createBrowserApi(): RosterApi {
     running,
     port: running ? port : null,
     pid: running ? 4242 : null,
-    version: running ? '0.1.1' : null,
+    version: running ? '0.1.2' : null,
     uptimeMs: running ? Date.now() - started : null,
     databaseOpen: running ? true : null,
     state: running ? 'idle' : null,
@@ -246,7 +248,7 @@ function createBrowserApi(): RosterApi {
     ...base,
     async bootstrap() {
       const boot = await base.bootstrap();
-      return { ...boot, version: '0.1.1', state: boot.state ? localDefault(boot.state) : null };
+      return { ...boot, version: '0.1.2', state: boot.state ? localDefault(boot.state) : null };
     },
     async createCompany(input) {
       return localDefault(await base.createCompany(input));
@@ -257,7 +259,7 @@ function createBrowserApi(): RosterApi {
     async checkUpdate() {
       return {
         status: 'current',
-        currentVersion: '0.1.1',
+        currentVersion: '0.1.2',
         latestVersion: null,
         url: null,
         message: 'Roster runs fully on this machine. To update, run a newer installer.',

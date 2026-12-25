@@ -71,10 +71,16 @@ pub struct PositionView {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolAction {
-    /// "job", "approval" or "note".
+    /// "job", "approval", "file", "page" or "note".
     pub kind: String,
     pub id: Option<i64>,
     pub label: String,
+    /// Real full path of the file this action made, when it made one.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// File size in bytes, when this action made a file.
+    #[serde(default)]
+    pub size: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -279,9 +285,30 @@ pub struct Job {
     pub has_update: bool,
     #[serde(default)]
     pub comments: Vec<JobComment>,
+    /// Real files a hand made for this job, one line per file.
+    #[serde(default)]
+    pub files: Vec<JobFile>,
     /// A repeating playbook run for this job, when one is set.
     #[serde(default)]
     pub schedule: Option<JobSchedule>,
+}
+
+/// One real file a hand wrote, edited or captured as a screenshot for a job.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JobFile {
+    pub id: i64,
+    pub job_id: i64,
+    pub hand_id: i64,
+    pub hand_name: String,
+    /// Path inside the hand's workspace, for example notes.md.
+    pub name: String,
+    pub size: i64,
+    /// Real full path on this computer.
+    pub full_path: String,
+    /// wrote, edited or screenshot.
+    pub action: String,
+    pub created_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -984,11 +1011,16 @@ pub enum ChatEvent {
     #[serde(rename_all = "camelCase")]
     Tool {
         request_id: String,
+        hand_id: i64,
         hand_name: String,
         summary: String,
         label: String,
         kind: String,
         target_id: Option<i64>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        size: Option<i64>,
     },
     #[serde(rename_all = "camelCase")]
     Refresh,

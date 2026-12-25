@@ -379,7 +379,7 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
             ),
             "my_machine" => tool_spec(
                 name,
-                "Show the real state of your own machine: its folder path on this computer, whether it is on or off, how many files it holds, total size in bytes and last activity.",
+                "Show the real state of your own machine and workspace: its folder path on this computer (<company folder>/hands/<hand-slug>/), whether it is on or off, how many files it holds, total size in bytes and last activity.",
                 json!({}),
                 &[],
             ),
@@ -401,7 +401,7 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
             ),
             "write_my_file" => tool_spec(
                 name,
-                "Write a file inside your own machine folder. Creates folders as needed. Paths outside your folder, parent paths (..), absolute paths and links that point outside are refused. Each write is limited to 256 KB.",
+                "Write a file inside your own workspace folder (<company folder>/hands/<hand-slug>/). Creates folders as needed. Paths outside your folder, parent paths (..), absolute paths and links that point outside are refused with the folder path. Each write is limited to 256 KB. The result gives the real full path; only say a file was saved when this succeeds.",
                 json!({
                     "path": { "type": "string", "description": "Path inside your own machine folder, for example index.html or styles.css." },
                     "content": { "type": "string", "description": "The full text to write. Up to 256 KB." }
@@ -436,7 +436,7 @@ pub fn tool_specs(allowed: &[String]) -> Vec<Value> {
             ),
             "read_page" => tool_spec(
                 name,
-                "Read the visible text of the page you opened (trimmed to 4000 characters) and save a screenshot in your own machine folder under screenshots/.",
+                "Read the visible text of the page you opened (trimmed to 4000 characters) and save a screenshot in your own workspace under screenshots/. The result gives the screenshot's real full path. If the browser cannot start, one plain line says so and you carry on with the rest of the job.",
                 json!({}),
                 &[],
             ),
@@ -1783,48 +1783,130 @@ fn failure_reason(result: &str) -> String {
 
 /// A short lowercase chip for the chat UI plus what it opens when clicked.
 pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction {
+    tool_chip_with(None, None, name, args, result, ok)
+}
+
+fn file_chip_info(conn: Option<&Connection>, hand: Option<&Hand>, rel: &str) -> (Option<String>, Option<i64>) {
+    let (Some(conn), Some(hand)) = (conn, hand) else {
+        return (None, None);
+    };
+    let clean = rel.trim();
+    if clean.is_empty() {
+        return (None, None);
+    }
+    let Ok((root, _, _)) = crate::machines::machine_root_info(conn, hand.id) else {
+        return (None, None);
+    };
+    let joined = root.join(clean.replace('/', std::path::MAIN_SEPARATOR_STR));
+    if joined.is_file() {
+        let full = joined.canonicalize().unwrap_or(joined);
+        let size = full.metadata().map(|m| m.len() as i64).ok();
+        (Some(full.to_string_lossy().to_string()), size)
+    } else {
+        (None, None)
+    }
+}
+
+/// Like tool_chip, with the real workspace path and size for file lines.
+pub fn tool_chip_with(
+    conn: Option<&Connection>,
+    hand: Option<&Hand>,
+    name: &str,
+    args: &Value,
+    result: &str,
+    ok: bool,
+) -> ToolAction {
     if !ok {
         let _ = result;
         // Never show raw tool error text in chat. The hand retries silently;
         // a plain line follows only if the turn still cannot finish.
+        let label = if name == "write_my_file" || name == "edit_my_file" {
+            "did not save a file".to_string()
+        } else {
+            format!("{} did not go through", name.replace('_', " "))
+        };
         return ToolAction {
             kind: "note".to_string(),
             id: None,
-            label: format!("{} did not go through", name.replace('_', " ")),
+            label,
+            path: None,
+            size: None,
+        };
+    }
+    if name == "open_page" && result.starts_with(crate::machine_tools::BROWSER_UNAVAILABLE_LINE) {
+        return ToolAction {
+            kind: "note".to_string(),
+            id: None,
+            label: "browser could not start".to_string(),
+            path: None,
+            size: None,
+        };
+    }
+    if name == "read_page" && result.starts_with(crate::machine_tools::BROWSER_UNAVAILABLE_LINE) {
+        return ToolAction {
+            kind: "note".to_string(),
+            id: None,
+            label: "browser could not start".to_string(),
+            path: None,
+            size: None,
         };
     }
     match name {
-        "my_machine" => ToolAction { kind: "note".to_string(), id: None, label: "checked own machine".to_string() },
-        "list_my_files" => ToolAction { kind: "note".to_string(), id: None, label: "listed own files".to_string() },
-        "read_my_file" => ToolAction {
-            kind: "file".to_string(),
-            id: None,
-            label: format!("read {}", arg_str(args, "path").unwrap_or("a file")),
-        },
-        "write_my_file" => ToolAction {
-            kind: "file".to_string(),
-            id: None,
-            label: format!("wrote {}", arg_str(args, "path").unwrap_or("a file")),
-        },
-        "edit_my_file" => ToolAction {
-            kind: "file".to_string(),
-            id: None,
-            label: format!("edited {}", arg_str(args, "path").unwrap_or("a file")),
-        },
+        "my_machine" => ToolAction { kind: "note".to_string(), id: None, label: "checked own machine".to_string(), path: None, size: None },
+        "list_my_files" => ToolAction { kind: "note".to_string(), id: None, label: "listed own files".to_string(), path: None, size: None },
+        "read_my_file" => {
+            let rel = arg_str(args, "path").unwrap_or("a file");
+            let (path, size) = file_chip_info(conn, hand, rel);
+            ToolAction {
+                kind: "file".to_string(),
+                id: None,
+                label: format!("read {rel}"),
+                path,
+                size,
+            }
+        }
+        "write_my_file" => {
+            let rel = arg_str(args, "path").unwrap_or("a file");
+            let (path, size) = file_chip_info(conn, hand, rel);
+            ToolAction {
+                kind: "file".to_string(),
+                id: None,
+                label: format!("wrote {rel}"),
+                path,
+                size,
+            }
+        }
+        "edit_my_file" => {
+            let rel = arg_str(args, "path").unwrap_or("a file");
+            let (path, size) = file_chip_info(conn, hand, rel);
+            ToolAction {
+                kind: "file".to_string(),
+                id: None,
+                label: format!("edited {rel}"),
+                path,
+                size,
+            }
+        }
         "run_command" => ToolAction {
             kind: "command".to_string(),
             id: None,
             label: format!("ran {}", arg_str(args, "command").unwrap_or("a command").chars().take(60).collect::<String>()),
+            path: None,
+            size: None,
         },
         "open_page" => ToolAction {
             kind: "page".to_string(),
             id: None,
             label: format!("opened {}", arg_str(args, "url").unwrap_or("a page")),
+            path: None,
+            size: None,
         },
         "read_page" => ToolAction {
             kind: "page".to_string(),
             id: None,
             label: "read page and saved screenshot".to_string(),
+            path: None,
+            size: None,
         },
         "add_job" => {
             let id = first_number_after(result, "Added job #");
@@ -1832,6 +1914,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
                 id,
                 label: id.map(|i| format!("added job #{i}")).unwrap_or_else(|| "added a job".to_string()),
+                path: None,
+                size: None,
             }
         }
         "move_job" => {
@@ -1856,6 +1940,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                     Some(i) => format!("moved job #{i} to {status}"),
                     None => format!("moved a job to {status}"),
                 },
+                path: None,
+                size: None,
             }
         }
         "edit_job" => {
@@ -1864,6 +1950,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
                 id,
                 label: id.map(|i| format!("edited job #{i}")).unwrap_or_else(|| "edited a job".to_string()),
+                path: None,
+                size: None,
             }
         }
         "remove_job" => {
@@ -1872,9 +1960,11 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: "note".to_string(),
                 id: None,
                 label: id.map(|i| format!("archived job #{i}")).unwrap_or_else(|| "archived a job".to_string()),
+                path: None,
+                size: None,
             }
         }
-        "clear_done" => ToolAction { kind: "note".to_string(), id: None, label: "cleared finished jobs".to_string() },
+        "clear_done" => ToolAction { kind: "note".to_string(), id: None, label: "cleared finished jobs".to_string(), path: None, size: None },
         "hand_off_job" => {
             let id = first_number_after(result, "Handed off job #");
             let to = result.split_once(" to ").map(|(_, rest)| rest.split(" (hand #").next().unwrap_or(rest).trim().to_string()).unwrap_or_default();
@@ -1886,15 +1976,19 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                     (Some(i), true) => format!("handed off job #{i}"),
                     _ => "handed off a job".to_string(),
                 },
+                path: None,
+                size: None,
             }
         }
-        "job_thread" => ToolAction { kind: "note".to_string(), id: None, label: "read the job thread".to_string() },
+        "job_thread" => ToolAction { kind: "note".to_string(), id: None, label: "read the job thread".to_string(), path: None, size: None },
         "add_comment" => {
             let id = first_number_after(result, "added to job #");
             ToolAction {
                 kind: if id.is_some() { "job".to_string() } else { "note".to_string() },
                 id,
                 label: id.map(|i| format!("commented on job #{i}")).unwrap_or_else(|| "commented on a job".to_string()),
+                path: None,
+                size: None,
             }
         }
         "assign_job" => {
@@ -1908,16 +2002,20 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                     Some(i) => format!("assigned job #{i}"),
                     None => "assigned a job".to_string(),
                 },
+                path: None,
+                size: None,
             }
         }
-        "draft_approval" => ToolAction { kind: "note".to_string(), id: None, label: "drafted a card without raising it".to_string() },
-        "my_cards" => ToolAction { kind: "note".to_string(), id: None, label: "read own cards".to_string() },
+        "draft_approval" => ToolAction { kind: "note".to_string(), id: None, label: "drafted a card without raising it".to_string(), path: None, size: None },
+        "my_cards" => ToolAction { kind: "note".to_string(), id: None, label: "read own cards".to_string(), path: None, size: None },
         "request_approval" => {
             let id = first_number_after(result, "Approval #");
             ToolAction {
                 kind: if id.is_some() { "approval".to_string() } else { "note".to_string() },
                 id,
                 label: id.map(|i| format!("raised approval card #{i}")).unwrap_or_else(|| "raised a card for approval".to_string()),
+                path: None,
+                size: None,
             }
         }
         "create_channel" => {
@@ -1927,6 +2025,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: if id.is_some() { "approval".to_string() } else { "note".to_string() },
                 id,
                 label: id.map(|i| format!("asked for channel card #{i}")).unwrap_or_else(|| "asked to create a channel".to_string()),
+                path: None,
+                size: None,
             }
         }
         "set_waiting" => {
@@ -1939,17 +2039,21 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                     Some(i) => format!("job #{i} waiting on {who}"),
                     None => format!("waiting on {who}"),
                 },
+                path: None,
+                size: None,
             }
         }
         "start_direct_chat" => ToolAction {
             kind: "note".to_string(),
             id: None,
             label: format!("opened a direct chat with {}", arg_str(args, "hand").unwrap_or("a hand")),
+            path: None,
+            size: None,
         },
         "propose_hire" => {
             let id = first_number_after(result, "Approval #");
             if let Some(i) = id {
-                ToolAction { kind: "approval".to_string(), id: Some(i), label: format!("sent hire card #{i}") }
+                ToolAction { kind: "approval".to_string(), id: Some(i), label: format!("sent hire card #{i}"), path: None, size: None }
             } else {
                 let candidate = first_number_after(result, "candidate #");
                 ToolAction {
@@ -1958,13 +2062,15 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                     label: candidate
                         .map(|c| format!("proposed candidate #{c} to the Chief of Staff"))
                         .unwrap_or_else(|| "proposed a hire".to_string()),
+                    path: None,
+                    size: None,
                 }
             }
         }
         "endorse_hire" => {
             let id = first_number_after(result, "Approval #");
             if let Some(i) = id {
-                ToolAction { kind: "approval".to_string(), id: Some(i), label: format!("sent hire card #{i}") }
+                ToolAction { kind: "approval".to_string(), id: Some(i), label: format!("sent hire card #{i}"), path: None, size: None }
             } else if result.contains("Turned down") {
                 let candidate = first_number_after(result, "candidate #");
                 ToolAction {
@@ -1973,9 +2079,11 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                     label: candidate
                         .map(|c| format!("turned down candidate #{c}"))
                         .unwrap_or_else(|| "turned down a hire".to_string()),
+                    path: None,
+                    size: None,
                 }
             } else {
-                ToolAction { kind: "note".to_string(), id: None, label: "endorsed a hire".to_string() }
+                ToolAction { kind: "note".to_string(), id: None, label: "endorsed a hire".to_string(), path: None, size: None }
             }
         }
         "open_candidate" => {
@@ -1984,6 +2092,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: "note".to_string(),
                 id: None,
                 label: id.map(|i| format!("opened candidate #{i}")).unwrap_or_else(|| "opened a candidate".to_string()),
+                path: None,
+                size: None,
             }
         }
         "ask_candidate" => {
@@ -1992,6 +2102,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: "note".to_string(),
                 id: None,
                 label: id.map(|i| format!("interviewed candidate #{i}")).unwrap_or_else(|| "interviewed a candidate".to_string()),
+                path: None,
+                size: None,
             }
         }
         "propose_rule" => {
@@ -2000,6 +2112,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: "note".to_string(),
                 id: None,
                 label: id.map(|i| format!("added rule #{i}")).unwrap_or_else(|| "added a rule".to_string()),
+                path: None,
+                size: None,
             }
         }
         "report_incident" => {
@@ -2008,6 +2122,8 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: "note".to_string(),
                 id: None,
                 label: id.map(|i| format!("reported incident #{i}")).unwrap_or_else(|| "reported an incident".to_string()),
+                path: None,
+                size: None,
             }
         }
         "amend_incident" => {
@@ -2016,47 +2132,51 @@ pub fn tool_chip(name: &str, args: &Value, result: &str, ok: bool) -> ToolAction
                 kind: "note".to_string(),
                 id: None,
                 label: id.map(|i| format!("amended incident #{i}")).unwrap_or_else(|| "amended an incident".to_string()),
+                path: None,
+                size: None,
             }
         }
         "retract_approval" => {
             let id = arg_i64(args, "approval").unwrap_or(0);
-            ToolAction { kind: "approval".to_string(), id: Some(id), label: format!("updated approval #{id}") }
+            ToolAction { kind: "approval".to_string(), id: Some(id), label: format!("updated approval #{id}"), path: None, size: None }
         }
-        "list_board" => ToolAction { kind: "note".to_string(), id: None, label: "read the board".to_string() },
-        "search_board" => ToolAction { kind: "note".to_string(), id: None, label: "searched the board".to_string() },
-        "list_hands" => ToolAction { kind: "note".to_string(), id: None, label: "read the team".to_string() },
-        "get_settings" => ToolAction { kind: "note".to_string(), id: None, label: "read the spend cap".to_string() },
-        "list_incidents" => ToolAction { kind: "note".to_string(), id: None, label: "read recent incidents".to_string() },
-        "list_approvals" => ToolAction { kind: "note".to_string(), id: None, label: "read approval history".to_string() },
-        "waiting_on_owner" => ToolAction { kind: "note".to_string(), id: None, label: "read what is waiting on the owner".to_string() },
-        "read_rules" => ToolAction { kind: "note".to_string(), id: None, label: "read the handbook".to_string() },
-        "list_channel" => ToolAction { kind: "note".to_string(), id: None, label: "read a channel".to_string() },
-        "sales_records" => ToolAction { kind: "note".to_string(), id: None, label: "read sales records".to_string() },
-        "save_contact" => ToolAction { kind: "note".to_string(), id: None, label: "saved a contact".to_string() },
-        "save_deal" => ToolAction { kind: "note".to_string(), id: None, label: "saved a deal".to_string() },
-        "support_records" => ToolAction { kind: "note".to_string(), id: None, label: "read support records".to_string() },
-        "save_ticket" => ToolAction { kind: "note".to_string(), id: None, label: "saved a ticket".to_string() },
-        "add_ticket_note" => ToolAction { kind: "note".to_string(), id: None, label: "added a ticket note".to_string() },
+        "list_board" => ToolAction { kind: "note".to_string(), id: None, label: "read the board".to_string(), path: None, size: None },
+        "search_board" => ToolAction { kind: "note".to_string(), id: None, label: "searched the board".to_string(), path: None, size: None },
+        "list_hands" => ToolAction { kind: "note".to_string(), id: None, label: "read the team".to_string(), path: None, size: None },
+        "get_settings" => ToolAction { kind: "note".to_string(), id: None, label: "read the spend cap".to_string(), path: None, size: None },
+        "list_incidents" => ToolAction { kind: "note".to_string(), id: None, label: "read recent incidents".to_string(), path: None, size: None },
+        "list_approvals" => ToolAction { kind: "note".to_string(), id: None, label: "read approval history".to_string(), path: None, size: None },
+        "waiting_on_owner" => ToolAction { kind: "note".to_string(), id: None, label: "read what is waiting on the owner".to_string(), path: None, size: None },
+        "read_rules" => ToolAction { kind: "note".to_string(), id: None, label: "read the handbook".to_string(), path: None, size: None },
+        "list_channel" => ToolAction { kind: "note".to_string(), id: None, label: "read a channel".to_string(), path: None, size: None },
+        "sales_records" => ToolAction { kind: "note".to_string(), id: None, label: "read sales records".to_string(), path: None, size: None },
+        "save_contact" => ToolAction { kind: "note".to_string(), id: None, label: "saved a contact".to_string(), path: None, size: None },
+        "save_deal" => ToolAction { kind: "note".to_string(), id: None, label: "saved a deal".to_string(), path: None, size: None },
+        "support_records" => ToolAction { kind: "note".to_string(), id: None, label: "read support records".to_string(), path: None, size: None },
+        "save_ticket" => ToolAction { kind: "note".to_string(), id: None, label: "saved a ticket".to_string(), path: None, size: None },
+        "add_ticket_note" => ToolAction { kind: "note".to_string(), id: None, label: "added a ticket note".to_string(), path: None, size: None },
         "escalate_ticket" => {
             let id = first_number_after(result, "Approval #");
             ToolAction {
                 kind: if id.is_some() { "approval".to_string() } else { "note".to_string() },
                 id,
                 label: id.map(|i| format!("raised approval card #{i}")).unwrap_or_else(|| "escalated a ticket".to_string()),
+                path: None,
+                size: None,
             }
         }
-        "log_refund" => ToolAction { kind: "note".to_string(), id: None, label: "logged a refund".to_string() },
-        "finance_records" => ToolAction { kind: "note".to_string(), id: None, label: "read finance records".to_string() },
-        "save_spend" => ToolAction { kind: "note".to_string(), id: None, label: "saved a spend entry".to_string() },
-        "save_invoice" => ToolAction { kind: "note".to_string(), id: None, label: "saved an invoice".to_string() },
-        "ops_records" => ToolAction { kind: "note".to_string(), id: None, label: "read ops records".to_string() },
-        "save_supplier" => ToolAction { kind: "note".to_string(), id: None, label: "saved a supplier".to_string() },
-        "save_order" => ToolAction { kind: "note".to_string(), id: None, label: "saved an order".to_string() },
-        "save_schedule" => ToolAction { kind: "note".to_string(), id: None, label: "saved a schedule".to_string() },
+        "log_refund" => ToolAction { kind: "note".to_string(), id: None, label: "logged a refund".to_string(), path: None, size: None },
+        "finance_records" => ToolAction { kind: "note".to_string(), id: None, label: "read finance records".to_string(), path: None, size: None },
+        "save_spend" => ToolAction { kind: "note".to_string(), id: None, label: "saved a spend entry".to_string(), path: None, size: None },
+        "save_invoice" => ToolAction { kind: "note".to_string(), id: None, label: "saved an invoice".to_string(), path: None, size: None },
+        "ops_records" => ToolAction { kind: "note".to_string(), id: None, label: "read ops records".to_string(), path: None, size: None },
+        "save_supplier" => ToolAction { kind: "note".to_string(), id: None, label: "saved a supplier".to_string(), path: None, size: None },
+        "save_order" => ToolAction { kind: "note".to_string(), id: None, label: "saved an order".to_string(), path: None, size: None },
+        "save_schedule" => ToolAction { kind: "note".to_string(), id: None, label: "saved a schedule".to_string(), path: None, size: None },
         "set_blocker" => {
             let label = if result.contains("cleared") { "cleared the ops blocker" } else { "set the ops blocker" };
-            ToolAction { kind: "note".to_string(), id: None, label: label.to_string() }
+            ToolAction { kind: "note".to_string(), id: None, label: label.to_string(), path: None, size: None }
         }
-        _ => ToolAction { kind: "note".to_string(), id: None, label: "used a tool".to_string() },
+        _ => ToolAction { kind: "note".to_string(), id: None, label: "used a tool".to_string(), path: None, size: None },
     }
 }

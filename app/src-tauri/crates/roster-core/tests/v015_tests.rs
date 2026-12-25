@@ -258,8 +258,8 @@ fn start_fresh_writes_verified_zip_with_database_and_hand_folders_and_restores_a
     // Every entry passes the CRC and size check.
     let names = backup::zip_names(&zip_path).unwrap();
     assert!(names.iter().any(|n| n == "roster.db"), "{names:?}");
-    let hand_entry = format!("machines/{folder}/index.html");
-    let logo_entry = format!("machines/{folder}/assets/logo.svg");
+    let hand_entry = format!("{folder}/index.html");
+    let logo_entry = format!("{folder}/assets/logo.svg");
     assert!(names.iter().any(|n| n == &hand_entry), "{names:?}");
     assert!(names.iter().any(|n| n == &logo_entry), "{names:?}");
 
@@ -283,7 +283,7 @@ fn start_fresh_writes_verified_zip_with_database_and_hand_folders_and_restores_a
 
     // Only after the zip is verified are the old machine folders removed.
     assert!(!old_root.exists(), "old hand folder is gone after fresh");
-    assert!(!dir.join("machines").exists() || std::fs::read_dir(dir.join("machines")).unwrap().flatten().count() == 0);
+    assert!(!dir.join("hands").exists() || std::fs::read_dir(dir.join("hands")).unwrap().flatten().count() == 0);
     let after = load_state(&dir).unwrap();
     assert!(after.hands.is_empty());
     assert!(after.machines.is_empty());

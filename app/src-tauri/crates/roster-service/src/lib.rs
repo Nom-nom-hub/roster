@@ -537,7 +537,7 @@ pub fn dispatch(folder: &Path, method: &str, params: &Value) -> Result<Value, St
             let hand_id: i64 = arg(params, "handId")?;
             let channel: String = arg(params, "channel")?;
             let url: String = arg(params, "url")?;
-            let mut driver = core::playbooks::NoBrowserDriver;
+            let mut driver = core::browser::BasicBrowserDriver::default();
             to_value(core::machine_tools::allow_page_site(folder, hand_id, &channel, &url, &owner(), &mut driver)?)
         }
         "create_playbook" => {
@@ -606,6 +606,13 @@ pub fn dispatch(folder: &Path, method: &str, params: &Value) -> Result<Value, St
             let hand_id: i64 = arg(params, "handId")?;
             let path: String = arg(params, "path")?;
             to_value(core::machines::read_screenshot(folder, hand_id, &path)?)
+        }
+        "resolve_hand_file" => {
+            let hand_id: i64 = arg(params, "handId")?;
+            let path: String = arg(params, "path")?;
+            let conn = core::open_db(folder)?;
+            core::machines::ensure_tables(&conn)?;
+            to_value(core::machines::resolve_hand_file(&conn, hand_id, &path)?)
         }
         "ollama_models" => to_value(ollama_info()),
         "diagnostics" => {
@@ -919,7 +926,9 @@ fn handle_connection(state: Arc<ServiceState>, mut stream: TcpStream) -> Result<
             }
             state.active_turns.fetch_add(1, Ordering::SeqCst);
             let folder = state.folder.clone();
-            state.runtime.block_on(core::send_message_with_recipients(
+            let driver: core::SharedBrowser =
+                Arc::new(Mutex::new(Box::new(core::browser::BasicBrowserDriver::default())));
+            state.runtime.block_on(core::send_message_with_driver(
                 folder,
                 channel,
                 text,
@@ -927,6 +936,7 @@ fn handle_connection(state: Arc<ServiceState>, mut stream: TcpStream) -> Result<
                 sink,
                 cancel,
                 recipients,
+                Some(driver),
             ));
             state.active_turns.fetch_sub(1, Ordering::SeqCst);
             if let Ok(mut map) = state.chats.lock() {

@@ -613,9 +613,9 @@ pub fn system_prompt_with_since(
         company_name
     ));
 
-    // One short block about the hand's own machine and what it can really do.
+    // One short block about the hand's own workspace and what it can really do.
     out.push_str(&format!(
-        "Your machine: you work on your own machine, folder `{machine_folder}`. You can open pages, read and write files and run commands there. You are a bot in this app, not a person.\n\n"
+        "Your machine: you work on your own machine, folder `{machine_folder}`. You can open pages, read and write files and run commands there. Your own workspace folder is `{machine_folder}`, and every file you make belongs there. File tools always return the real full path. Only say a file was saved when write_my_file or edit_my_file succeeded; if a write fails, tell the owner in one plain line why. If the browser cannot start, say so in one plain line and carry on with the rest of the job. You are a bot in this app, not a person.\n\n"
     ));
 
     // Voice: built from role, tone and the hand's own past lines.
@@ -1645,6 +1645,7 @@ async fn run_hand_turn(
     let mut nudged = false;
     let mut made_tool_call = false;
     let mut tool_actions: Vec<ToolAction> = Vec::new();
+    let mut write_failure: Option<(String, String)> = None;
     let mut last_fail: Option<(String, u32)> = None;
     let mut tool_failed_twice = false;
     let mut wake_hands: Vec<i64> = Vec::new();
@@ -1925,6 +1926,8 @@ async fn run_hand_turn(
                             kind: "note".to_string(),
                             id: None,
                             label: summary.clone(),
+                            path: None,
+                            size: None,
                         };
                         sink(ChatEvent::SiteRequest {
                             request_id: request_id.to_string(),
@@ -1936,11 +1939,14 @@ async fn run_hand_turn(
                         });
                         sink(ChatEvent::Tool {
                             request_id: request_id.to_string(),
+                            hand_id: hand.id,
                             hand_name: hand.name.clone(),
                             summary,
                             label: chip.label.clone(),
                             kind: chip.kind.clone(),
                             target_id: None,
+                            path: None,
+                            size: None,
                         });
                         match with_db(folder, |conn| {
                             insert_message_with_tools(
@@ -1994,19 +2000,39 @@ async fn run_hand_turn(
                             }
                         }
                     }
-                    Err(error) => (
-                        format!(
-                            "Tool {} failed. Reason: {error}. Fix the arguments and try once more.",
-                            call.function.name
-                        ),
-                        format!("{} did not go through", call.function.name.replace('_', " ")),
-                        false,
-                    ),
+                    Err(error) => {
+                        let write_tool = call.function.name == "write_my_file" || call.function.name == "edit_my_file";
+                        if write_tool {
+                            let target = args
+                                .get("path")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("the file")
+                                .to_string();
+                            write_failure = Some((target, crate::machine_tools::plain_write_reason(&error)));
+                            let reason = write_failure.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
+                            (
+                                format!(
+                                    "Tool {} failed. Reason: {error}. Do not say the file was saved. Tell the owner in one plain line that it could not be saved because {reason}.",
+                                    call.function.name
+                                ),
+                                "did not save a file".to_string(),
+                                false,
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "Tool {} failed. Reason: {error}. Fix the arguments and try once more.",
+                                    call.function.name
+                                ),
+                                format!("{} did not go through", call.function.name.replace('_', " ")),
+                                false,
+                            )
+                        }
+                    }
                 }
             };
-            if ok {
-                made_tool_call = true;
-            }
+            // Any tool call counts as work; a failed write must not trigger a nudge.
+            made_tool_call = true;
             if ok && (call.function.name == "move_job" || call.function.name == "add_job") {
                 worked = true;
             }
@@ -2030,19 +2056,58 @@ async fn run_hand_turn(
                 last_fail = None;
             }
             let chip = if site_blocked {
-                ToolAction { kind: "note".to_string(), id: None, label: summary.clone() }
+                ToolAction { kind: "note".to_string(), id: None, label: summary.clone(), path: None, size: None }
             } else {
-                crate::tools::tool_chip(&call.function.name, &args, &content, ok)
+                with_db(folder, |conn| {
+                    Ok(crate::tools::tool_chip_with(
+                        Some(conn),
+                        Some(hand),
+                        &call.function.name,
+                        &args,
+                        &content,
+                        ok,
+                    ))
+                })
+                .unwrap_or_else(|_| crate::tools::tool_chip(&call.function.name, &args, &content, ok))
             };
             tool_actions.push(chip.clone());
             sink(ChatEvent::Tool {
                 request_id: request_id.to_string(),
+                hand_id: hand.id,
                 hand_name: hand.name.clone(),
-                summary,
-                label: chip.label,
-                kind: chip.kind,
+                summary: summary.clone(),
+                label: chip.label.clone(),
+                kind: chip.kind.clone(),
                 target_id: chip.id,
+                path: chip.path.clone(),
+                size: chip.size,
             });
+            // A screenshot saved by read_page is a real file line in chat.
+            if ok && call.function.name == "read_page" && content.contains("Screenshot saved:") {
+                if let Ok(Some((rel, full, size))) = with_db(folder, |conn| {
+                    crate::machines::latest_screenshot_file(conn, hand.id)
+                }) {
+                    let file_chip = ToolAction {
+                        kind: "file".to_string(),
+                        id: None,
+                        label: format!("saved screenshot {rel}"),
+                        path: Some(full),
+                        size: Some(size),
+                    };
+                    tool_actions.push(file_chip.clone());
+                    sink(ChatEvent::Tool {
+                        request_id: request_id.to_string(),
+                        hand_id: hand.id,
+                        hand_name: hand.name.clone(),
+                        summary: "saved a screenshot".to_string(),
+                        label: file_chip.label.clone(),
+                        kind: file_chip.kind.clone(),
+                        target_id: None,
+                        path: file_chip.path.clone(),
+                        size: file_chip.size,
+                    });
+                }
+            }
             if ok && call.function.name == "hand_off_job" {
                 if let Some(id) = number_after(&content, "(hand #") {
                     if id != hand.id && !wake_hands.contains(&id) {
@@ -2095,9 +2160,13 @@ async fn run_hand_turn(
         };
     }
 
-    let trimmed = full_text.trim().to_string();
+    let mut trimmed = full_text.trim().to_string();
+    if let Some((target, reason)) = &write_failure {
+        // A failed write never becomes a "saved it" line. Name the reason in
+        // plain words and keep the job free of a file claim.
+        trimmed = format!("I could not save {target}: {reason}.");
+    }
     if trimmed.is_empty() || contains_raw_tool_error(&trimmed) {
-        // No model reply, or raw tool error text. Never show it in chat: the
         // caller retries once silently, then posts one plain line.
         sink(ChatEvent::TurnEnd {
             request_id: request_id.to_string(),

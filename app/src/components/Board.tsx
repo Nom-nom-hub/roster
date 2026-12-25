@@ -14,6 +14,12 @@ function todayLocal(): string {
   return `${y}-${m}-${d}`;
 }
 
+function fileSizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function isOverdue(job: Job): boolean {
   return Boolean(job.dueDate) && !job.archived && job.status !== 'done' && job.dueDate < todayLocal();
 }
@@ -629,6 +635,31 @@ export function Board({
                 placeholder="What does done look like?"
               />
             </label>
+
+            {detailJob.files && detailJob.files.length > 0 ? (
+              <div className="job-files">
+                <span className="field__label">Files</span>
+                <ul className="job-files__list">
+                  {detailJob.files.map((file) => (
+                    <li key={file.id}>
+                      <button
+                        type="button"
+                        className="file-line"
+                        title={`Open ${file.fullPath} in its folder`}
+                        onClick={() => {
+                          void api.openHandFile(file.handId, file.fullPath).catch((error) => notify('error', String(error)));
+                        }}
+                      >
+                        <Icon name="folder" size={13} />
+                        <strong>{file.name}</strong>
+                        <span>{fileSizeLabel(file.size)}</span>
+                        <code>{file.fullPath}</code>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {editError ? (
               <p className="form-note form-note--error" role="alert">

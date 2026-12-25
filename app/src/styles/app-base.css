@@ -1502,6 +1502,65 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
+.job-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.job-files__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.file-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.file-line:hover {
+  border-color: rgba(201, 139, 74, 0.6);
+  background: var(--surface-3);
+}
+.file-line:focus-visible {
+  outline: 2px solid rgba(201, 139, 74, 0.75);
+  outline-offset: 2px;
+}
+.file-line .icon {
+  flex: none;
+  color: var(--muted);
+}
+.file-line strong {
+  font-weight: 580;
+  overflow-wrap: anywhere;
+}
+.file-line span {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.file-line code {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .job-detail__warn {
   display: inline-flex;
   align-items: center;

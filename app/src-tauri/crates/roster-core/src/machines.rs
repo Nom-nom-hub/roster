@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::{audit_conn, get_hand, list_hands, load_state_conn, open_db};
-use crate::models::{CompanyState, MachineFile, MachineInspect, MachineView};
+use crate::models::{CompanyState, JobFile, MachineFile, MachineInspect, MachineView};
 
 pub const SCREENSHOT_LIMIT: usize = 20;
 
@@ -21,9 +21,87 @@ pub fn ensure_tables(conn: &Connection) -> Result<(), String> {
             created_at INTEGER NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1
         );
+        CREATE TABLE IF NOT EXISTS job_files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id INTEGER NOT NULL,
+            hand_id INTEGER NOT NULL,
+            hand_name TEXT NOT NULL,
+            name TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            full_path TEXT NOT NULL,
+            action TEXT NOT NULL DEFAULT 'wrote',
+            created_at INTEGER NOT NULL,
+            UNIQUE(job_id, name)
+        );
         "#,
     )
-    .map_err(|e| format!("Could not prepare the machines table: {e}"))
+    .map_err(|e| format!("Could not prepare the machines table: {e}"))?;
+    migrate_machine_folders(conn)
+}
+
+fn copy_dir_all(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("Could not create {}: {e}", to.display()))?;
+    for entry in fs::read_dir(from).map_err(|e| format!("Could not read {}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| format!("Could not read {}: {e}", from.display()))?;
+        let path = entry.path();
+        let dest = to.join(entry.file_name());
+        let kind = entry.file_type().map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        if kind.is_dir() {
+            copy_dir_all(&path, &dest)?;
+        } else if kind.is_file() {
+            fs::copy(&path, &dest).map_err(|e| format!("Could not copy {}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Move hand folders from the old `<company>/machines/<company>/<hand>` layout
+/// to one workspace per hand at `<company>/hands/<hand-slug>`.
+fn migrate_machine_folders(conn: &Connection) -> Result<(), String> {
+    let Some(folder) = folder_from_conn(conn) else {
+        return Ok(());
+    };
+    let mut stmt = match conn.prepare(
+        "SELECT m.hand_id, m.folder, h.name FROM machines m JOIN hands h ON h.id = m.hand_id",
+    ) {
+        Ok(stmt) => stmt,
+        Err(_) => return Ok(()),
+    };
+    let rows: Vec<(i64, String, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .map_err(|e| format!("Could not read the machines: {e}"))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    for (hand_id, old_rel, hand_name) in rows {
+        let new_rel = format!("hands/{}", slugify(&hand_name));
+        if old_rel == new_rel {
+            continue;
+        }
+        let old_dir = if old_rel.starts_with("machines/") || old_rel.starts_with("hands/") {
+            folder.join(&old_rel)
+        } else {
+            folder.join("machines").join(&old_rel)
+        };
+        let new_dir = folder.join(&new_rel);
+        if old_dir.is_dir() && !new_dir.exists() {
+            if let Some(parent) = new_dir.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::rename(&old_dir, &new_dir).is_err() {
+                copy_dir_all(&old_dir, &new_dir)?;
+                let _ = fs::remove_dir_all(&old_dir);
+            }
+        } else if !new_dir.is_dir() {
+            let _ = fs::create_dir_all(&new_dir);
+        }
+        conn.execute(
+            "UPDATE machines SET folder = ?1 WHERE hand_id = ?2",
+            params![new_rel, hand_id],
+        )
+        .map_err(|e| format!("Could not move the hand folder: {e}"))?;
+    }
+    Ok(())
 }
 
 pub fn slugify(name: &str) -> String {
@@ -65,16 +143,12 @@ fn company_name(conn: &Connection) -> String {
     }
 }
 
-fn root(folder: &Path) -> PathBuf {
-    folder.join("machines")
-}
-
-fn hand_rel(conn: &Connection, hand_name: &str) -> String {
-    format!("{}/{}", slugify(&company_name(conn)), slugify(hand_name))
+fn hand_rel(_conn: &Connection, hand_name: &str) -> String {
+    format!("hands/{}", slugify(hand_name))
 }
 
 fn hand_dir(folder: &Path, rel: &str) -> PathBuf {
-    let mut path = root(folder);
+    let mut path = folder.to_path_buf();
     for part in rel.split('/') {
         if !part.is_empty() {
             path = path.join(part);
@@ -123,7 +197,7 @@ pub fn machine_root_info(conn: &Connection, hand_id: i64) -> Result<(PathBuf, St
 pub fn folder_label(conn: &Connection, hand_id: i64) -> Result<String, String> {
     Ok(machine_row(conn, hand_id)?
         .map(|r| r.folder)
-        .unwrap_or_else(|| format!("{}/hand-{hand_id}", slugify(&company_name(conn)))))
+        .unwrap_or_else(|| format!("hands/hand-{hand_id}")))
 }
 
 pub fn list_files_public(dir: &Path, base: &Path, out: &mut Vec<MachineFile>) -> Result<(), String> {
@@ -138,6 +212,104 @@ pub fn machine_file_path(conn: &Connection, hand_id: i64, rel: &str) -> Result<S
         return Err("Path refused.".to_string());
     }
     Ok(dir.join(clean.replace('/', std::path::MAIN_SEPARATOR_STR)).to_string_lossy().to_string())
+}
+
+/// The job a hand is working on right now: doing first, then waiting, then open.
+pub fn active_job_id(conn: &Connection, hand_id: i64) -> Result<Option<i64>, String> {
+    conn.query_row(
+        "SELECT id FROM jobs WHERE owner_id = ?1 AND archived = 0 AND status IN ('doing', 'waiting', 'open')
+         ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END, updated_at DESC, id DESC LIMIT 1",
+        params![hand_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .optional()
+    .map_err(|e| format!("Could not read the job for this file: {e}"))
+}
+
+/// Save or refresh one real file line on the job the hand is working on.
+pub fn record_job_file(
+    conn: &Connection,
+    hand: &crate::models::Hand,
+    rel: &str,
+    full_path: &str,
+    size: i64,
+    action: &str,
+) -> Result<(), String> {
+    let Some(job_id) = active_job_id(conn, hand.id)? else {
+        return Ok(());
+    };
+    let name = rel.trim().replace('\\', "/");
+    conn.execute(
+        "INSERT INTO job_files(job_id, hand_id, hand_name, name, size, full_path, action, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(job_id, name) DO UPDATE SET
+           hand_id = excluded.hand_id, hand_name = excluded.hand_name, size = excluded.size,
+           full_path = excluded.full_path, action = excluded.action, created_at = excluded.created_at",
+        params![job_id, hand.id, hand.name, name, size, full_path, action, now_ms()],
+    )
+    .map_err(|e| format!("Could not save the file line for the job: {e}"))?;
+    Ok(())
+}
+
+/// Every real file recorded for one job, oldest first.
+pub fn files_for_job(conn: &Connection, job_id: i64) -> Result<Vec<JobFile>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, job_id, hand_id, hand_name, name, size, full_path, action, created_at
+             FROM job_files WHERE job_id = ?1 ORDER BY created_at, id",
+        )
+        .map_err(|e| format!("Could not read the job files: {e}"))?;
+    let rows = stmt
+        .query_map(params![job_id], |row| {
+            Ok(JobFile {
+                id: row.get(0)?,
+                job_id: row.get(1)?,
+                hand_id: row.get(2)?,
+                hand_name: row.get(3)?,
+                name: row.get(4)?,
+                size: row.get(5)?,
+                full_path: row.get(6)?,
+                action: row.get(7)?,
+                created_at: row.get(8)?,
+            })
+        })
+        .map_err(|e| format!("Could not read the job files: {e}"))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Could not read the job files: {e}"))
+}
+
+/// Validate that a file is really inside one hand's workspace and return its
+/// real full path. Used when the owner clicks a file line.
+pub fn resolve_hand_file(conn: &Connection, hand_id: i64, path: &str) -> Result<String, String> {
+    let (root, rel, _) = machine_root_info(conn, hand_id)?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("Could not read the hand folder {rel}: {e}"))?;
+    let raw = Path::new(path.trim());
+    let resolved = if raw.is_absolute() {
+        raw.canonicalize()
+            .map_err(|_| format!("The file {path} is missing from the hand folder {rel}."))?
+    } else {
+        crate::machine_tools::safe_path(&root, path)?
+    };
+    if !resolved.starts_with(&canonical_root) {
+        return Err(format!("Path refused: {path} is outside the hand folder {rel}."));
+    }
+    if !resolved.is_file() {
+        return Err(format!("The file {path} is missing from the hand folder {rel}."));
+    }
+    Ok(resolved.to_string_lossy().to_string())
+}
+
+/// Newest screenshot in a hand's workspace: (relative, full path, size).
+pub fn latest_screenshot_file(conn: &Connection, hand_id: i64) -> Result<Option<(String, String, i64)>, String> {
+    let (dir, _, _) = machine_root_info(conn, hand_id)?;
+    let Some(rel) = latest_screenshot_path(&dir) else {
+        return Ok(None);
+    };
+    let full = dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let size = fs::metadata(&full).map(|m| m.len() as i64).unwrap_or(0);
+    Ok(Some((rel, full.to_string_lossy().to_string(), size)))
 }
 
 pub fn folder_from_conn(conn: &Connection) -> Option<PathBuf> {
