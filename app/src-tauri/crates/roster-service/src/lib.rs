@@ -405,7 +405,14 @@ pub fn dispatch(folder: &Path, method: &str, params: &Value) -> Result<Value, St
                 )
                 .map_err(|e| format!("Could not save the local AI defaults: {e}"))?;
             }
+            if let Some(starter) = input.starter.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+                core::apply_starter_company(&path, starter)?;
+            }
             to_value(core::load_state(&path)?)
+        }
+        "apply_starter" => {
+            let starter: String = arg(params, "starter")?;
+            to_value(core::apply_starter_company(folder, &starter)?)
         }
         "hire_hand" => {
             let name: String = arg(params, "name")?;

@@ -962,6 +962,9 @@ pub struct NewCompany {
     pub off_plate: String,
     #[serde(default)]
     pub owner_name: String,
+    /// Starter company id: "studio", "shop", "agency", or empty for empty.
+    #[serde(default)]
+    pub starter: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

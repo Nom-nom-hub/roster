@@ -601,6 +601,16 @@ export interface NewCompany {
   does: string;
   offPlate: string;
   ownerName: string;
+  starter?: string | null;
+}
+
+export interface StarterApplyResult {
+  state: CompanyState;
+  message: string;
+  addedHands: number;
+  addedChannels: number;
+  addedJobs: number;
+  renamed: string[];
 }
 
 export interface TestResult {

@@ -10,6 +10,7 @@ pub mod playbooks;
 pub mod positions;
 pub mod provider;
 pub mod records;
+pub mod starters;
 pub mod tools;
 pub mod update;
 
@@ -21,6 +22,7 @@ pub use db::*;
 pub use models::*;
 pub use positions::{position_views, ALL_TOOLS, POSITIONS};
 pub use provider::{chat_endpoint, ChatProvider, OpenAiCompat};
+pub use starters::*;
 pub use update::check_update;
 
 /// Version of the desktop app. Kept in one place for the update check and About.
