@@ -42,7 +42,9 @@ export function Board({
   const [overColumn, setOverColumn] = useState<JobStatus | null>(null);
   const [clearing, setClearing] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const [restoringId, setRestoringId] = useState<number | null>(null);
+  const [archivingId, setArchivingId] = useState<number | null>(null);
   const suppressClick = useRef(false);
 
   // Job detail editor
@@ -82,7 +84,8 @@ export function Board({
   }, [state.hands, ownerId]);
 
   const active = activeJobs.filter((j) => j.status === 'open' || j.status === 'doing' || j.status === 'waiting').length;
-  const doneCount = activeJobs.filter((j) => j.status === 'done').length;
+  const doneJobs = activeJobs.filter((j) => j.status === 'done');
+  const doneCount = doneJobs.length;
   const archivedJobs = state.archivedJobs ?? [];
 
   const move = async (job: Job, status: JobStatus) => {
@@ -227,14 +230,10 @@ export function Board({
 
   const archiveJob = async () => {
     if (!detailJob || archiveBusy) return;
-    if (!archiveReason.trim()) {
-      setEditError('Give a reason for archiving this job.');
-      return;
-    }
     setArchiveBusy(true);
     setEditError(null);
     try {
-      const next = await api.archiveJob(detailJob.id, archiveReason);
+      const next = await api.archiveJob(detailJob.id, archiveReason.trim() || 'Removed by the owner');
       onState(next);
       notify('ok', `Job #${detailJob.id} archived`);
       setDetailId(null);
@@ -242,6 +241,119 @@ export function Board({
       setEditError(String(err));
       setArchiveBusy(false);
     }
+  };
+
+  const archiveFromCard = async (job: Job) => {
+    if (archivingId !== null) return;
+    setArchivingId(job.id);
+    try {
+      const next = await api.archiveJob(job.id, 'Archived by the board');
+      onState(next);
+      notify('ok', `Job #${job.id} archived`);
+    } catch (err) {
+      notify('error', String(err));
+    } finally {
+      setArchivingId(null);
+    }
+  };
+
+  const renderJobCard = (job: Job) => {
+    const overdue = isOverdue(job);
+    return (
+      <article
+        key={job.id}
+        id={`job-card-${job.id}`}
+        className={`job-card ${dragging === job.id ? 'is-dragging' : ''} ${job.status === 'done' ? 'job-card--done' : ''} ${overdue ? 'job-card--overdue' : ''}`}
+        draggable
+        onDragStart={(e) => onDragStart(e, job)}
+        onDragEnd={() => { setDragging(null); setOverColumn(null); window.setTimeout(() => { suppressClick.current = false; }, 80); }}
+        onClick={(e) => {
+          const target = e.target as HTMLElement;
+          if (suppressClick.current || dragging !== null || target.closest('select, button, input, textarea')) return;
+          openJob(job);
+        }}
+      >
+        <div className="job-card__top">
+          <BotFace
+            bot={{ name: job.ownerName, tone: job.ownerTone, variant: job.ownerVariant }}
+            size={22}
+            live
+            state={job.status === 'doing' ? 'working' : job.status === 'done' ? 'happy' : 'idle'}
+          />
+          <strong>{job.title}</strong>
+          {job.hasUpdate ? (
+            <i className="update-dot" title="This job has news for its hand" aria-label="New update for the hand" />
+          ) : null}
+          {job.status === 'done' ? (
+            <span className="check-dot" aria-hidden="true">
+              <Icon name="check" size={11} />
+            </span>
+          ) : null}
+        </div>
+        {job.detail ? <p className="job-card__detail">{job.detail}</p> : null}
+        {job.status === 'waiting' ? (
+          <span className="job-card__waiting">
+            <Icon name="clock" size={11} /> Waiting on {job.waitingOn || 'someone'}
+          </span>
+        ) : null}
+        <div className="job-card__foot">
+          <span className="job-card__owner">
+            {job.ownerName}
+            {job.ownerTitle ? ` · ${job.ownerTitle}` : ''} · #{job.id}
+          </span>
+          <select
+            className="job-card__move"
+            value={job.status}
+            aria-label={`Column for job ${job.id}: ${job.title}`}
+            onChange={(e) => void move(job, e.target.value as JobStatus)}
+          >
+            {MOVE_COLUMNS.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+            {job.status === 'waiting' ? <option value="waiting">Waiting</option> : null}
+          </select>
+        </div>
+        {job.status === 'done' ? (
+          <span className="job-card__when">Updated {formatWhen(job.updatedAt)}</span>
+        ) : null}
+        <div className="job-card__meta">
+          {job.dueDate ? (
+            <span className={`job-card__due ${overdue ? 'job-card__due--overdue' : ''}`}>
+              <Icon name="clock" size={11} /> {overdue ? 'Overdue · ' : 'Due '}
+              {job.dueDate}
+            </span>
+          ) : (
+            <span className="job-card__when">Updated {formatWhen(job.updatedAt)}</span>
+          )}
+          {job.comments.length > 0 ? (
+            <span className="job-card__comments">
+              <Icon name="chat" size={11} /> {job.comments.length}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className="icon-btn job-card__archive"
+            aria-label={`Archive job ${job.id}: ${job.title}`}
+            title="Archive job"
+            disabled={archivingId === job.id}
+            onClick={(e) => { e.stopPropagation(); void archiveFromCard(job); }}
+          >
+            <Icon name="trash" size={12} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn job-card__edit"
+            aria-label={`Open job ${job.id}: ${job.title}`}
+            title="Open job"
+            onClick={() => openJob(job)}
+          >
+            <Icon name="edit" size={12} />
+          </button>
+        </div>
+      </article>
+    );
   };
 
   const onDragStart = (event: DragEvent<HTMLElement>, job: Job) => {
@@ -363,7 +475,7 @@ export function Board({
           ) : null}
 
           <div className="board">
-            {JOB_COLUMNS.map((col) => {
+            {JOB_COLUMNS.filter((col) => col.id !== 'done').map((col) => {
               const jobs = activeJobs.filter((j) => j.status === col.id);
               const isOver = overColumn === col.id;
               return (
@@ -392,94 +504,7 @@ export function Board({
                     {jobs.length === 0 ? (
                       <div className="board-empty">{isOver ? `Drop here to move to ${col.label}` : 'No jobs here yet'}</div>
                     ) : (
-                      jobs.map((job) => {
-                        const overdue = isOverdue(job);
-                        return (
-                          <article
-                            key={job.id}
-                            id={`job-card-${job.id}`}
-                            className={`job-card ${dragging === job.id ? 'is-dragging' : ''} ${job.status === 'done' ? 'job-card--done' : ''} ${overdue ? 'job-card--overdue' : ''}`}
-                            draggable
-                            onDragStart={(e) => onDragStart(e, job)}
-                            onDragEnd={() => { setDragging(null); setOverColumn(null); window.setTimeout(() => { suppressClick.current = false; }, 80); }}
-                            onClick={(e) => {
-                              const target = e.target as HTMLElement;
-                              if (suppressClick.current || dragging !== null || target.closest('select, button, input, textarea')) return;
-                              openJob(job);
-                            }}
-                          >
-                            <div className="job-card__top">
-                              <BotFace
-                                bot={{ name: job.ownerName, tone: job.ownerTone, variant: job.ownerVariant }}
-                                size={22}
-                                live
-                                state={job.status === 'doing' ? 'working' : job.status === 'done' ? 'happy' : 'idle'}
-                              />
-                              <strong>{job.title}</strong>
-                              {job.hasUpdate ? (
-                                <i className="update-dot" title="This job has news for its hand" aria-label="New update for the hand" />
-                              ) : null}
-                              {job.status === 'done' ? (
-                                <span className="check-dot" aria-hidden="true">
-                                  <Icon name="check" size={11} />
-                                </span>
-                              ) : null}
-                            </div>
-                            {job.detail ? <p className="job-card__detail">{job.detail}</p> : null}
-                            {job.status === 'waiting' ? (
-                              <span className="job-card__waiting">
-                                <Icon name="clock" size={11} /> Waiting on {job.waitingOn || 'someone'}
-                              </span>
-                            ) : null}
-                            <div className="job-card__foot">
-                              <span className="job-card__owner">
-                                {job.ownerName}
-                                {job.ownerTitle ? ` · ${job.ownerTitle}` : ''} · #{job.id}
-                              </span>
-                              <select
-                                className="job-card__move"
-                                value={job.status}
-                                aria-label={`Column for job ${job.id}: ${job.title}`}
-                                onChange={(e) => void move(job, e.target.value as JobStatus)}
-                              >
-                                {MOVE_COLUMNS.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.label}
-                                  </option>
-                                ))}
-                                {job.status === 'waiting' ? <option value="waiting">Waiting</option> : null}
-                              </select>
-                            </div>
-                            {job.status === 'done' ? (
-                              <span className="job-card__when">Updated {formatWhen(job.updatedAt)}</span>
-                            ) : null}
-                            <div className="job-card__meta">
-                              {job.dueDate ? (
-                                <span className={`job-card__due ${overdue ? 'job-card__due--overdue' : ''}`}>
-                                  <Icon name="clock" size={11} /> {overdue ? 'Overdue · ' : 'Due '}
-                                  {job.dueDate}
-                                </span>
-                              ) : (
-                                <span className="job-card__when">Updated {formatWhen(job.updatedAt)}</span>
-                              )}
-                              {job.comments.length > 0 ? (
-                                <span className="job-card__comments">
-                                  <Icon name="chat" size={11} /> {job.comments.length}
-                                </span>
-                              ) : null}
-                              <button
-                                type="button"
-                                className="icon-btn job-card__edit"
-                                aria-label={`Open job ${job.id}: ${job.title}`}
-                                title="Open job"
-                                onClick={() => openJob(job)}
-                              >
-                                <Icon name="edit" size={12} />
-                              </button>
-                            </div>
-                          </article>
-                        );
-                      })
+                      jobs.map((job) => renderJobCard(job))
                     )}
                   </div>
                 </div>
@@ -487,8 +512,27 @@ export function Board({
             })}
           </div>
           <p className="board-foot">
-            Drag a card to another column, or use the column menu. Click a card to edit it, set a due date, comment or archive it.
+            Drag a card to another column, or use the column menu. Click a card to edit it, set a due date, comment or archive it. Done jobs fold under the Done line.
           </p>
+          <div className="archive-box done-box">
+            <button
+              type="button"
+              className="archive-box__toggle"
+              aria-expanded={showDone}
+              onClick={() => setShowDone((v) => !v)}
+            >
+              <Icon name="chevron" size={13} className={showDone ? 'is-open' : ''} />
+              Done ({doneCount})
+              <span>{showDone ? 'Hide' : 'Show done jobs'}</span>
+            </button>
+            {showDone ? (
+              doneCount === 0 ? (
+                <p className="side-empty">No done jobs yet. Move a finished job to Done and it folds here.</p>
+              ) : (
+                <div className="done-list">{doneJobs.map((job) => renderJobCard(job))}</div>
+              )
+            ) : null}
+          </div>
           <div className="archive-box">
             <button
               type="button"
@@ -650,24 +694,51 @@ export function Board({
             </form>
           </div>
 
+          {(() => {
+            const history = (state.audit ?? []).filter((entry) => entry.refKind === 'job' && entry.refId === String(detailJob.id));
+            return (
+              <div className="job-history">
+                <div className="job-comments__head">
+                  <strong>History</strong>
+                  <span className="mini-pill">{history.length}</span>
+                </div>
+                {history.length === 0 ? (
+                  <p className="side-empty">No history yet. Moves, edits, comments and handoffs for this job appear here.</p>
+                ) : (
+                  <ul className="job-history__list">
+                    {history.map((entry) => (
+                      <li key={entry.id} className="job-history__row">
+                        <strong>{entry.actor}</strong>
+                        <span>{entry.summary}</span>
+                        <time dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>
+                          {formatWhen(entry.at)}
+                        </time>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="job-archive">
             <div>
               <strong>Archive this job</strong>
-              <p>Archived jobs leave the board and the hand prompt. They stay in the company database with the reason.</p>
+              <p>Archived jobs leave the board and the hand prompt. They stay in the company database with the reason. Leave the reason empty to record it as “Removed by the owner”.</p>
             </div>
             <div className="job-archive__row">
               <input
                 className="field__input"
                 value={archiveReason}
                 onChange={(e) => setArchiveReason(e.target.value)}
-                placeholder="Reason for archiving…"
+                placeholder="Reason for archiving (optional)…"
                 aria-label="Archive reason"
                 maxLength={200}
               />
               <button
                 type="button"
                 className="btn btn--ghost btn--small"
-                disabled={archiveBusy || !archiveReason.trim()}
+                disabled={archiveBusy}
                 onClick={() => void archiveJob()}
               >
                 <Icon name="trash" size={12} /> {archiveBusy ? 'Archiving…' : 'Archive'}

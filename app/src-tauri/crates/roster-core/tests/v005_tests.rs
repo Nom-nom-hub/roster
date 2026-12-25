@@ -345,7 +345,9 @@ fn prompt_is_short_live_and_has_no_closed_jobs_or_repeated_rules() {
     move_job(&dir, closed_id, "done").unwrap();
 
     let prompt = system_prompt(&dir, &jan, "general", &state.hands, false);
-    assert!(prompt.len() < 7000, "prompt is still too big: {} chars", prompt.len());
+    // The handbook look section ("How a real company looks") adds a short fixed
+    // section to every prompt; the prompt still stays well under 7.6k chars.
+    assert!(prompt.len() < 7600, "prompt is still too big: {} chars", prompt.len());
     assert!(!prompt.contains("SECRET CLOSED DETAIL"), "closed job details must not be in the prompt");
     assert!(!prompt.contains("Closed secret job"), "closed jobs must not be in the prompt");
     assert!(prompt.contains("Open job number 1"));
@@ -671,8 +673,8 @@ fn replies_strip_tool_json_duplicate_jobs_fail_with_a_reason_and_sends_are_never
     // A failed move_job chip carries the plain reason.
     let bad = tools::dispatch_tool(&conn, &mara, "move_job", &serde_json::json!({"job": job_id, "status": "review"})).unwrap_err();
     let chip = tools::tool_chip("move_job", &serde_json::json!({"job": job_id, "status": "review"}), &format!("Tool move_job failed. Reason: {bad}"), false);
-    assert!(chip.label.starts_with("move job failed: "));
-    assert!(chip.label.contains("Unknown job status"), "chip must tell the reason: {}", chip.label);
+    assert_eq!(chip.label, "move job did not go through", "the chat chip never shows raw tool error text");
+    assert!(!chip.label.contains("Unknown job status"), "raw reason stays out of chat: {}", chip.label);
 
     // Prompt forbids claiming a send and teaches short incidents.
     let prompt = system_prompt(&dir, &mara, "general", &state.hands, false);
@@ -740,10 +742,11 @@ async fn raw_tool_json_never_reaches_chat_and_a_failed_tool_gets_reason_then_ret
         .unwrap()
         .iter()
         .find_map(|e| match e {
-            ChatEvent::Tool { label, .. } if label.contains("failed") => Some(label.clone()),
+            ChatEvent::Tool { label, .. } if label.contains("did not go through") => Some(label.clone()),
             _ => None,
         })
-        .expect("failed chip is shown");
-    assert!(failed_chip.contains("Unknown job status: review"), "chip must show the reason: {failed_chip}");
+        .expect("failed chip is shown in plain words");
+    assert_eq!(failed_chip, "move job did not go through");
+    assert!(!failed_chip.contains("Unknown job status"), "raw tool error text never reaches chat: {failed_chip}");
     let _ = std::fs::remove_dir_all(&dir);
 }

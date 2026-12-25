@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use roster_core::chat::{system_prompt, voice_failure_line, MODEL_FAILED_LINE};
+use roster_core::chat::{system_prompt, MODEL_FAILED_LINE};
 use roster_core::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -403,12 +403,10 @@ async fn failing_hand_posts_its_own_line_and_the_turn_does_not_fail() {
     let replies = hand_messages(&dir);
     let authors: Vec<&str> = replies.iter().map(|m| m.author.as_str()).collect();
     assert!(authors.contains(&"Mara Chen") && authors.contains(&"June Lin"), "the rest carry on: {authors:?}");
-    let state = load_state(&dir).unwrap();
-    let theo = state.hands.iter().find(|h| h.name == "Theo Park").unwrap();
-    let theo_line = voice_failure_line(theo);
     let theo_msg = replies.iter().find(|m| m.author == "Theo Park").expect("the failing hand posts its own line");
-    assert_eq!(theo_msg.content, theo_line);
-    assert_ne!(theo_msg.content, MODEL_FAILED_LINE);
+    assert_eq!(theo_msg.content, MODEL_FAILED_LINE);
+    assert_eq!(theo_msg.content, "I could not finish that. Try again.");
+    assert_eq!(replies.iter().filter(|m| m.author == "Theo Park").count(), 1, "the plain line is posted once");
     assert!(
         !events.iter().any(|e| matches!(e, ChatEvent::Error { .. })),
         "one hand failing is not a turn error"

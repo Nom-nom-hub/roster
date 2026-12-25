@@ -375,8 +375,8 @@ fn a_hand_can_only_ask_for_a_channel_and_the_owner_approval_creates_it() {
     let state = hire_hand(&dir, "Mara Chen", "chief-of-staff", "").unwrap();
     let mara = state.hands[0].clone();
     let conn = open_db(&dir).unwrap();
-    assert_eq!(ALL_TOOLS.len(), 54);
-    assert_eq!(tools::TOOL_LINES.len(), 54);
+    assert_eq!(ALL_TOOLS.len(), 56);
+    assert_eq!(tools::TOOL_LINES.len(), 56);
     for name in ["set_waiting", "create_channel", "start_direct_chat", "draft_approval", "my_cards", "waiting_on_owner"] {
         assert!(ALL_TOOLS.contains(&name));
         let specs = tools::tool_specs(&ALL_TOOLS.iter().map(|s| s.to_string()).collect::<Vec<_>>());

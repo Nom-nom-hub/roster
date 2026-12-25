@@ -18,13 +18,16 @@ use crate::tools::{dispatch_tool_at, summarize_tool};
 
 pub type EventSink = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 
-const MAX_TOOL_ROUNDS: usize = 6;
+const MAX_TOOL_ROUNDS: usize = 35;
 /// Most hand replies one owner message can start in # general.
 pub const MAX_HAND_REPLIES: usize = 4;
+/// Longest chat message before a reply is split at a clean boundary.
+pub const MAX_MESSAGE_CHARS: usize = 1500;
 
-/// Tool rounds allowed in one turn. The real model smoke job lowers this with
-/// ROSTER_MODEL_MAX_TOOL_ROUNDS so its small model-call budget lasts all checks.
-fn max_tool_rounds() -> usize {
+/// Tool rounds allowed in one turn. The model decides when it is done; the
+/// real model smoke job lowers this with ROSTER_MODEL_MAX_TOOL_ROUNDS so its
+/// small model-call budget lasts all checks.
+pub fn max_tool_rounds() -> usize {
     env_millis("ROSTER_MODEL_MAX_TOOL_ROUNDS")
         .map(|value| value as usize)
         .filter(|value| *value > 0)
@@ -49,8 +52,11 @@ pub fn wants_board_work(text: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-/// Plain line posted in the channel when a model call times out or fails.
-pub const MODEL_FAILED_LINE: &str = "the model did not answer. Check the key in Settings and try again.";
+/// One plain line posted in the channel when a reply still fails after one
+/// silent retry. It is never posted twice for the same message or job.
+pub const FAILURE_LINE: &str = "I could not finish that. Try again.";
+/// Old name kept for callers that still read the model failure line.
+pub const MODEL_FAILED_LINE: &str = FAILURE_LINE;
 
 /// The short Allow ask is written by the app, never by the model. Each role
 /// and tone gets its own plain wording so the line still sounds like the hand.
@@ -221,7 +227,9 @@ fn is_record_read_tool(name: &str) -> bool {
 /// A record or board read is allowed only when the owner's message is about it.
 fn read_tool_allowed(name: &str, owner_text: &str, hand: &Hand, board_mode: bool) -> bool {
     match name {
-        "list_board" | "search_board" => board_mode || text_mentions_board(owner_text),
+        "list_board" | "search_board" => {
+            board_mode || text_mentions_board(owner_text) || looks_like_instruction(owner_text)
+        }
         "sales_records" | "support_records" | "finance_records" | "ops_records" => text_mentions_role_records(owner_text, hand),
         _ => true,
     }
@@ -322,6 +330,7 @@ pub fn wants_hire_command(text: &str) -> bool {
         || lower.trim().trim_end_matches(|c: char| !c.is_alphanumeric()) == "hire"
 }
 
+#[allow(dead_code)]
 fn post_model_failed(
     folder: &Path,
     channel: &str,
@@ -641,6 +650,9 @@ pub fn system_prompt_with_since(
     out.push_str("- Answer about your own abilities from your live tool list. Never say you have no tools, no browser or no internet. If something is truly out of reach, say what it is and the one thing that would fix it.\n");
     out.push_str("- Read the board or your role records only when the owner's message is about them, not on every turn. Never add a job that already exists; update the existing job instead.\n");
     out.push_str("- Work your own jobs: move_job open -> doing -> done, with the real deliverable in detail. assign_job to the hand whose role owns the work.\n");
+    out.push_str("- Pass work with hand_off_job: the job, a short note and your files go with it. The other hand becomes its one owner, wakes, picks it up, and the job shows who it waits on.\n");
+    out.push_str("- One owner per job. Before you build a page, file or draft, check the board first with list_board or search_board so two hands never build the same page.\n");
+    out.push_str("- Pick a look that fits a real company and build it. Never ask the owner to define 'serious company'.\n");
     out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that leaves the app in request_approval.\n");
     out.push_str("- A card shows the owner your exact words, and the owner can edit them before deciding; the edited text is final. Only a real card that the owner approved counts as a decision, never a draft or a chat line.\n");
     out.push_str("- Keep real records in your role tools, never invent one or touch another role's records.\n");
@@ -723,8 +735,12 @@ pub fn system_prompt_with_since(
     // Handbook: the general rules, then the short How hands talk section.
     out.push_str("Company handbook (rules you must follow):\n");
     let talk_rules: Vec<_> = rules.iter().filter(|r| r.source == "How hands talk").collect();
-    let other_rules: Vec<_> = rules.iter().filter(|r| r.source != "How hands talk").collect();
-    if other_rules.is_empty() && talk_rules.is_empty() {
+    let look_rules: Vec<_> = rules.iter().filter(|r| r.source == "How a real company looks").collect();
+    let other_rules: Vec<_> = rules
+        .iter()
+        .filter(|r| r.source != "How hands talk" && r.source != "How a real company looks")
+        .collect();
+    if other_rules.is_empty() && talk_rules.is_empty() && look_rules.is_empty() {
         out.push_str("- (no rules yet)\n");
     }
     for rule in &other_rules {
@@ -733,6 +749,12 @@ pub fn system_prompt_with_since(
     if !talk_rules.is_empty() {
         out.push_str("How hands talk (handbook section):\n");
         for rule in &talk_rules {
+            out.push_str(&format!("- [#{}] {}\n", rule.id, neutral(&rule.text)));
+        }
+    }
+    if !look_rules.is_empty() {
+        out.push_str("How a real company looks (handbook section):\n");
+        for rule in &look_rules {
             out.push_str(&format!("- [#{}] {}\n", rule.id, neutral(&rule.text)));
         }
     }
@@ -1275,7 +1297,7 @@ fn accept_reply(folder: &Path, hand: &Hand, raw: &str, gate: &TurnGate) -> Optio
     if cleaned.is_empty() {
         return None;
     }
-    let mut text = if gate.instruction_mode { cleaned } else { cap_sentences(&cleaned, 3) };
+    let mut text = if gate.group && !gate.instruction_mode { cap_sentences(&cleaned, 3) } else { cleaned };
     text = text.trim().to_string();
     if text.is_empty() {
         return None;
@@ -1320,6 +1342,213 @@ fn accept_reply(folder: &Path, hand: &Hand, raw: &str, gate: &TurnGate) -> Optio
     Some(text)
 }
 
+/// First number that follows a marker such as "(hand #".
+fn number_after(text: &str, marker: &str) -> Option<i64> {
+    let (_, rest) = text.split_once(marker)?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// True when a reply repeats raw tool error text. Such a reply must never show
+/// in chat; the turn counts as failed and the caller retries or posts one line.
+fn contains_raw_tool_error(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    const MARKERS: [&str; 11] = [
+        "failed. reason:",
+        "could not save the comment",
+        "keep a comment to 1000",
+        "keep a comment to 1,000",
+        "keep the job title to 140",
+        "keep the job detail",
+        "keep the job deliverable",
+        "keep the archive reason",
+        "keep an incident to",
+        "tool add_comment",
+        "tool edit_job",
+    ];
+    if MARKERS.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    crate::tools::TOOL_LINES.iter().any(|(name, _)| {
+        let spaced = name.replace('_', " ");
+        lower.contains(&format!("{spaced} failed")) || lower.contains(&format!("{name} failed"))
+    })
+}
+
+fn is_list_line(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("• ") {
+        return true;
+    }
+    let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if !digits.is_empty() {
+        let rest = &t[digits.len()..];
+        if rest.starts_with(". ") || rest.starts_with(") ") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Split text into sentences, keeping each sentence whole.
+fn split_sentences_to_blocks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        current.push(*ch);
+        let end = matches!(ch, '.' | '!' | '?');
+        let next_space = chars.get(i + 1).map(|c| c.is_whitespace()).unwrap_or(true);
+        if end && next_space && i + 1 < chars.len() {
+            let piece = current.trim();
+            if !piece.is_empty() {
+                out.push(piece.to_string());
+            }
+            current.clear();
+        }
+    }
+    let piece = current.trim();
+    if !piece.is_empty() {
+        out.push(piece.to_string());
+    }
+    out
+}
+
+/// Split a long paragraph or item at word boundaries when a single sentence is
+/// still longer than one message.
+fn split_words_to_blocks(text: &str, max_chars: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let extra = if current.is_empty() { 0 } else { 1 };
+        if !current.is_empty() && current.chars().count() + extra + word.chars().count() > max_chars {
+            out.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+/// Split a long reply into two or more messages at clean boundaries: between
+/// paragraphs, between list items, or between sentences. Never mid-sentence and
+/// never mid-list-item.
+pub fn split_reply(text: &str, max_chars: usize) -> Vec<String> {
+    let clean = text.trim();
+    if clean.chars().count() <= max_chars {
+        return vec![clean.to_string()];
+    }
+    let mut blocks: Vec<(String, bool)> = Vec::new();
+    for para in clean.split("\n\n") {
+        let para = para.trim();
+        if para.is_empty() {
+            continue;
+        }
+        let lines: Vec<&str> = para.lines().collect();
+        let all_list = lines.len() > 1 && lines.iter().all(|l| is_list_line(l));
+        if all_list {
+            for line in lines {
+                let line = line.trim();
+                if line.chars().count() > max_chars {
+                    for s in split_sentences_to_blocks(line) {
+                        if s.chars().count() > max_chars {
+                            for p in split_words_to_blocks(&s, max_chars) {
+                                blocks.push((p, true));
+                            }
+                        } else {
+                            blocks.push((s, true));
+                        }
+                    }
+                } else {
+                    blocks.push((line.to_string(), true));
+                }
+            }
+        } else if para.chars().count() > max_chars {
+            for s in split_sentences_to_blocks(para) {
+                if s.chars().count() > max_chars {
+                    for p in split_words_to_blocks(&s, max_chars) {
+                        blocks.push((p, false));
+                    }
+                } else {
+                    blocks.push((s, false));
+                }
+            }
+        } else {
+            blocks.push((para.to_string(), false));
+        }
+    }
+    let mut chunks: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut last_list = false;
+    for (block, is_list) in blocks {
+        let sep = if current.is_empty() {
+            ""
+        } else if is_list && last_list {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        if !current.is_empty()
+            && current.chars().count() + sep.chars().count() + block.chars().count() > max_chars
+        {
+            chunks.push(current.trim().to_string());
+            current = block;
+        } else {
+            current.push_str(sep);
+            current.push_str(&block);
+        }
+        last_list = is_list;
+    }
+    if !current.trim().is_empty() {
+        chunks.push(current.trim().to_string());
+    }
+    if chunks.is_empty() {
+        vec![clean.to_string()]
+    } else {
+        chunks
+    }
+}
+
+/// Post the one plain failure line unless this hand already posted it in this
+/// channel after the message that started the turn. Never twice for one job.
+fn post_failure_line_once(
+    folder: &Path,
+    channel: &str,
+    hand: &Hand,
+    request_id: &str,
+    trigger_id: i64,
+    sink: &EventSink,
+) {
+    let already = with_db(folder, |conn| {
+        let all = list_messages(conn)?;
+        Ok::<_, String>(
+            all.iter()
+                .any(|m| m.channel == channel && m.id > trigger_id && m.content == FAILURE_LINE),
+        )
+    })
+    .unwrap_or(false);
+    if !already {
+        if let Ok(message) = with_db(folder, |conn| {
+            insert_message(conn, channel, "hand", &hand.name, Some(hand.id), FAILURE_LINE)
+        }) {
+            sink(ChatEvent::Message {
+                request_id: request_id.to_string(),
+                message,
+            });
+        }
+    }
+    sink(ChatEvent::TurnEnd {
+        request_id: request_id.to_string(),
+        hand_id: hand.id,
+    });
+    sink(ChatEvent::Refresh);
+}
+
 fn history_messages(folder: &Path, channel: &str, hand: &Hand) -> Result<Vec<WireMessage>, String> {
     with_db(folder, |conn| {
         let all = list_messages(conn)?;
@@ -1354,11 +1583,13 @@ struct TurnOutcome {
     failed: bool,
     skipped: bool,
     reply: Option<String>,
+    /// Hands to wake next in this channel (a handoff receiver).
+    wake: Vec<i64>,
 }
 
 impl TurnOutcome {
     fn failure() -> Self {
-        TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None }
+        TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None, wake: Vec::new() }
     }
 }
 
@@ -1380,6 +1611,7 @@ async fn run_hand_turn(
     hand: &Hand,
     channel: &str,
     request_id: &str,
+    _trigger_id: i64,
     sink: &EventSink,
     cancel: &CancellationToken,
     settings: &Settings,
@@ -1413,7 +1645,9 @@ async fn run_hand_turn(
     let mut nudged = false;
     let mut made_tool_call = false;
     let mut tool_actions: Vec<ToolAction> = Vec::new();
-    let mut failed_tools: HashMap<String, usize> = HashMap::new();
+    let mut last_fail: Option<(String, u32)> = None;
+    let mut tool_failed_twice = false;
+    let mut wake_hands: Vec<i64> = Vec::new();
     let since: Vec<String> = with_db(folder, |conn| consume_notifications_conn(conn, hand.id)).unwrap_or_default();
     let cutoff = with_db(folder, |conn| latest_message_id_conn(conn, channel)).unwrap_or(0);
     let mut messages = match history_messages(folder, channel, hand) {
@@ -1452,15 +1686,8 @@ async fn run_hand_turn(
             list.extend(history);
             list
         }
-        Err(error) => {
-            if group {
-                return TurnOutcome::failure();
-            }
-            sink(ChatEvent::Error {
-                request_id: request_id.to_string(),
-                message: error,
-            });
-            return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
+        Err(_error) => {
+            return TurnOutcome::failure();
         }
     };
 
@@ -1549,20 +1776,13 @@ async fn run_hand_turn(
         let _ = with_db(folder, |conn| record_usage_conn(conn, input_tokens, output_tokens));
 
         if let Some(_error) = stream_error {
-            if group {
-                // In a group turn one failing hand never fails the room; the
-                // caller retries once, then posts its own line in its voice.
-                sink(ChatEvent::TurnEnd {
-                    request_id: request_id.to_string(),
-                    hand_id: hand.id,
-                });
-                sink(ChatEvent::Refresh);
-                return TurnOutcome::failure();
-            }
-            // A timeout or provider error becomes one plain line in the channel;
-            // no hand is left spinning on "thinking".
-            post_model_failed(folder, channel, hand, request_id, sink);
-            return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
+            // The caller retries once silently, then posts one plain line.
+            sink(ChatEvent::TurnEnd {
+                request_id: request_id.to_string(),
+                hand_id: hand.id,
+            });
+            sink(ChatEvent::Refresh);
+            return TurnOutcome::failure();
         }
 
         // A hand's reply is plain text. Tool arguments and JSON never reach chat.
@@ -1659,20 +1879,16 @@ async fn run_hand_turn(
                     }
                     Err(error) => {
                         if error.contains("could not answer") || error.contains("model did not answer") {
-                            if group {
-                                sink(ChatEvent::TurnEnd {
-                                    request_id: request_id.to_string(),
-                                    hand_id: hand.id,
-                                });
-                                sink(ChatEvent::Refresh);
-                                return TurnOutcome::failure();
-                            }
-                            post_model_failed(folder, channel, hand, request_id, sink);
-                            return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
+                            sink(ChatEvent::TurnEnd {
+                                request_id: request_id.to_string(),
+                                hand_id: hand.id,
+                            });
+                            sink(ChatEvent::Refresh);
+                            return TurnOutcome::failure();
                         }
                         (
-                            format!("Tool ask_candidate failed. Reason: {error}. Fix the question and try once more. If it fails again, stop and tell the owner this reason in one plain line."),
-                            format!("ask_candidate failed: {error}"),
+                            format!("Tool ask_candidate failed. Reason: {error}. Fix the question and try once more."),
+                            "ask candidate did not go through".to_string(),
                             false,
                         )
                     }
@@ -1754,6 +1970,7 @@ async fn run_hand_turn(
                                     failed: false,
                                     skipped: false,
                                     reply: Some(ask),
+                                    wake: wake_hands,
                                 };
                             }
                             Err(error) => {
@@ -1772,16 +1989,17 @@ async fn run_hand_turn(
                                     failed: true,
                                     skipped: false,
                                     reply: None,
+                                    wake: Vec::new(),
                                 };
                             }
                         }
                     }
                     Err(error) => (
                         format!(
-                            "Tool {} failed. Reason: {error}. Fix the arguments and try once more. If it fails again, stop and tell the owner this reason in one plain line.",
+                            "Tool {} failed. Reason: {error}. Fix the arguments and try once more.",
                             call.function.name
                         ),
-                        format!("{} failed: {error}", call.function.name),
+                        format!("{} did not go through", call.function.name.replace('_', " ")),
                         false,
                     ),
                 }
@@ -1794,14 +2012,22 @@ async fn run_hand_turn(
             }
             let site_blocked = !ok && content.contains("The owner sees an Allow button in chat now");
             if !ok && !site_blocked {
-                let count = failed_tools.entry(call.function.name.clone()).or_insert(0);
-                *count += 1;
-                if *count >= 2 {
-                    messages.push(WireMessage::user(format!(
-                        "System: the {} tool has failed twice this turn. Do not call it again now. Tell the owner the reason in one plain line, or ask for what you need.",
-                        call.function.name
-                    )));
+                // Stop early only when the same tool call fails twice in a row.
+                let signature = format!(
+                    "{}:{}",
+                    call.function.name,
+                    call.function.arguments.trim()
+                );
+                let count = match &last_fail {
+                    Some((previous, n)) if previous == &signature => *n + 1,
+                    _ => 1,
+                };
+                last_fail = Some((signature, count));
+                if count >= 2 {
+                    tool_failed_twice = true;
                 }
+            } else if ok {
+                last_fail = None;
             }
             let chip = if site_blocked {
                 ToolAction { kind: "note".to_string(), id: None, label: summary.clone() }
@@ -1817,7 +2043,25 @@ async fn run_hand_turn(
                 kind: chip.kind,
                 target_id: chip.id,
             });
+            if ok && call.function.name == "hand_off_job" {
+                if let Some(id) = number_after(&content, "(hand #") {
+                    if id != hand.id && !wake_hands.contains(&id) {
+                        wake_hands.push(id);
+                    }
+                }
+            }
             messages.push(WireMessage::tool(call.id.clone(), content));
+            if tool_failed_twice {
+                break;
+            }
+        }
+        if tool_failed_twice {
+            sink(ChatEvent::TurnEnd {
+                request_id: request_id.to_string(),
+                hand_id: hand.id,
+            });
+            sink(ChatEvent::Refresh);
+            return TurnOutcome::failure();
         }
         sink(ChatEvent::Refresh);
     }
@@ -1847,25 +2091,20 @@ async fn run_hand_turn(
             failed: false,
             skipped: false,
             reply: partial,
+            wake: wake_hands,
         };
     }
 
     let trimmed = full_text.trim().to_string();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || contains_raw_tool_error(&trimmed) {
+        // No model reply, or raw tool error text. Never show it in chat: the
+        // caller retries once silently, then posts one plain line.
         sink(ChatEvent::TurnEnd {
             request_id: request_id.to_string(),
             hand_id: hand.id,
         });
         sink(ChatEvent::Refresh);
-        if group {
-            return TurnOutcome::failure();
-        }
-        sink(ChatEvent::Error {
-            request_id: request_id.to_string(),
-            message: "The model returned an empty reply. Try again, or check the model name in Settings."
-                .to_string(),
-        });
-        return TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None };
+        return TurnOutcome::failure();
     }
     let accepted = accept_reply(folder, hand, &trimmed, gate);
     let Some(final_text) = accepted else {
@@ -1880,25 +2119,32 @@ async fn run_hand_turn(
             failed: false,
             skipped: true,
             reply: None,
+            wake: wake_hands,
         };
     };
-    match with_db(folder, |conn| {
-        insert_message_with_tools(conn, channel, "hand", &hand.name, Some(hand.id), &final_text, &tool_actions)
-    }) {
-        Ok(message) => {
-            record_asks_from_reply(folder, hand, &final_text);
-            gate.prior.lock().unwrap().push((hand.id, final_text.clone()));
-            sink(ChatEvent::Message {
-                request_id: request_id.to_string(),
-                message,
-            });
+    // A long reply arrives whole: split at a clean boundary and post each part
+    // in order. Tools (chips) ride on the first part only.
+    let chunks = split_reply(&final_text, MAX_MESSAGE_CHARS);
+    let mut posted_all = true;
+    for (index, chunk) in chunks.iter().enumerate() {
+        let chips: &[ToolAction] = if index == 0 { &tool_actions } else { &[] };
+        match with_db(folder, |conn| {
+            insert_message_with_tools(conn, channel, "hand", &hand.name, Some(hand.id), chunk, chips)
+        }) {
+            Ok(message) => {
+                sink(ChatEvent::Message {
+                    request_id: request_id.to_string(),
+                    message,
+                });
+            }
+            Err(_error) => {
+                posted_all = false;
+            }
         }
-        Err(error) => {
-            sink(ChatEvent::Error {
-                request_id: request_id.to_string(),
-                message: error,
-            });
-        }
+    }
+    if posted_all {
+        record_asks_from_reply(folder, hand, &final_text);
+        gate.prior.lock().unwrap().push((hand.id, final_text.clone()));
     }
     sink(ChatEvent::TurnEnd {
         request_id: request_id.to_string(),
@@ -1907,10 +2153,11 @@ async fn run_hand_turn(
     sink(ChatEvent::Refresh);
     TurnOutcome {
         stopped: false,
-        errored,
-        failed: false,
+        errored: if posted_all { errored } else { true },
+        failed: !posted_all,
         skipped: false,
         reply: Some(final_text),
+        wake: wake_hands,
     }
 }
 
@@ -2184,6 +2431,7 @@ pub async fn send_message_with_driver(
                                     &spawn_hand,
                                     &spawn_channel,
                                     &spawn_request,
+                                    teck_message_id,
                                     &spawn_sink,
                                     &spawn_cancel,
                                     &settings,
@@ -2201,16 +2449,9 @@ pub async fn send_message_with_driver(
                             .await
                             {
                                 Ok(o) => o,
-                                Err(_) => {
-                                    spawn_sink(ChatEvent::TurnEnd {
-                                        request_id: spawn_request.clone(),
-                                        hand_id: spawn_hand.id,
-                                    });
-                                    spawn_sink(ChatEvent::Refresh);
-                                    TurnOutcome::failure()
-                                }
+                                Err(_) => TurnOutcome::failure(),
                             };
-                            if outcome.failed && group && !spawn_cancel.is_cancelled() {
+                            if outcome.failed && !spawn_cancel.is_cancelled() {
                                 // One retry before this hand gives up.
                                 outcome = match tokio::time::timeout(
                                     budget,
@@ -2219,6 +2460,7 @@ pub async fn send_message_with_driver(
                                         &spawn_hand,
                                         &spawn_channel,
                                         &spawn_request,
+                                        teck_message_id,
                                         &spawn_sink,
                                         &spawn_cancel,
                                         &settings,
@@ -2236,29 +2478,20 @@ pub async fn send_message_with_driver(
                                 .await
                                 {
                                     Ok(o) => o,
-                                    Err(_) => {
-                                        spawn_sink(ChatEvent::TurnEnd {
-                                            request_id: spawn_request.clone(),
-                                            hand_id: spawn_hand.id,
-                                        });
-                                        spawn_sink(ChatEvent::Refresh);
-                                        TurnOutcome::failure()
-                                    }
+                                    Err(_) => TurnOutcome::failure(),
                                 };
                             }
                             slow_timer.abort();
-                            if outcome.failed && group {
-                                // One plain line in the hand's own voice; the room carries on.
-                                let line = voice_failure_line(&spawn_hand);
-                                if let Ok(message) = with_db(&spawn_folder, |conn| {
-                                    insert_message(conn, &spawn_channel, "hand", &spawn_hand.name, Some(spawn_hand.id), &line)
-                                }) {
-                                    spawn_sink(ChatEvent::Message {
-                                        request_id: spawn_request.clone(),
-                                        message,
-                                    });
-                                }
-                                spawn_sink(ChatEvent::Refresh);
+                            if outcome.failed && !spawn_cancel.is_cancelled() {
+                                // One plain line, never twice for the same message.
+                                post_failure_line_once(
+                                    &spawn_folder,
+                                    &spawn_channel,
+                                    &spawn_hand,
+                                    &spawn_request,
+                                    teck_message_id,
+                                    &spawn_sink,
+                                );
                             }
                             let _ = spawn_tx.send(TaskResult { hand_id: spawn_hand.id, outcome });
                         });
@@ -2286,6 +2519,16 @@ pub async fn send_message_with_driver(
                 if result.outcome.stopped {
                     stopped = true;
                     pending.clear();
+                }
+                // A handoff wakes the receiving hand in the same channel, with no
+                // button and no second nudge. Its turn reads the handoff note.
+                for wake_id in &result.outcome.wake {
+                    if *wake_id == result.hand_id || pending.iter().any(|(h, _)| h.id == *wake_id) {
+                        continue;
+                    }
+                    if let Some(hand) = hands.iter().find(|h| h.id == *wake_id) {
+                        pending.push_back((hand.clone(), false));
+                    }
                 }
                 if let Some(reply) = &result.outcome.reply {
                     posted += 1;
