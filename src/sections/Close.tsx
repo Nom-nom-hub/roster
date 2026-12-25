@@ -1,33 +1,32 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import type { CSSProperties } from 'react';
 import {
   BOTS,
   BotFace,
+  DOWNLOAD_URL,
   GITHUB_URL,
-  HumanFace,
   Icon,
   Logo,
   RELEASES_URL,
   WindowDots,
   type Bot,
 } from '../components/art';
-import { useCountUp, useInView, useReducedMotion, useScript, type SceneCue } from '../motion';
+import { useCountUp, useInView } from '../motion';
 
 const TREE_ROWS = [
   { key: 'root', root: true, connector: '', name: 'acme-roster/', note: '' },
   { key: 'roster', connector: '├─', name: 'roster.json', note: 'your team and positions' },
-  { key: 'handbook', connector: '├─', name: 'handbook.md', note: 'rules it learned' },
+  { key: 'handbook', connector: '├─', name: 'handbook.md', note: 'rules and incidents' },
   { key: 'jobs', connector: '├─', name: 'jobs/', note: 'open work and claims' },
   { key: 'approvals', connector: '├─', name: 'approvals/', note: 'waiting on you' },
   { key: 'hands', connector: '├─', name: 'hands/', note: '' },
-  { key: 'theo', connector: '├─', name: 'theo/', note: 'machine + memory', indent: true },
-  { key: 'june', connector: '└─', name: 'june/', note: 'machine + memory', indent: true },
+  { key: 'theo', connector: '├─', name: 'theo/', note: 'machine + files', indent: true },
+  { key: 'june', connector: '└─', name: 'june/', note: 'machine + files', indent: true },
   { key: 'logs', connector: '└─', name: 'logs/', note: 'every action + screenshot' },
 ];
 
 const APPROVAL_DELAYS = ['1.15s', '1.4s', '1.65s'];
 const LOG_DELAYS = ['0.3s', '0.7s', '1.1s'];
 const MORNING_DELAYS = ['0.2s', '0.38s', '0.56s'];
-const PB_DELAYS = ['0.8s', '1.15s', '1.6s'];
 
 export function TrustSection() {
   const machine = useInView<HTMLDivElement>({ once: false, threshold: 0.3 });
@@ -220,7 +219,7 @@ export function TrustSection() {
                     <i />
                   </span>
                   <span>
-                    <b>Drafted a reply to Priya</b>
+                    <b>Saved a note on Priya&rsquo;s order</b>
                     <small>Milo · 09:43:02</small>
                   </span>
                   <Icon name="eye" size={13} />
@@ -310,49 +309,7 @@ export function TrustSection() {
 }
 
 export function DaySection() {
-  const reduced = useReducedMotion();
   const morning = useInView<HTMLDivElement>({ once: true, threshold: 0.25 });
-  const phone = useInView<HTMLDivElement>({ once: false, threshold: 0.25 });
-  const [noteTop, setNoteTop] = useState(reduced);
-  const [approved, setApproved] = useState(reduced);
-  const [noteBottom, setNoteBottom] = useState(reduced);
-  const [tapped, setTapped] = useState(false);
-
-  useEffect(() => {
-    if (!reduced) return;
-    setNoteTop(true);
-    setApproved(true);
-    setNoteBottom(true);
-    setTapped(false);
-  }, [reduced]);
-
-  const cues = useMemo<SceneCue[]>(
-    () => [
-      {
-        at: 0,
-        run: () => {
-          setNoteTop(false);
-          setApproved(false);
-          setNoteBottom(false);
-          setTapped(false);
-        },
-      },
-      { at: 500, run: () => setNoteTop(true) },
-      { at: 3100, run: () => setTapped(true) },
-      {
-        at: 3350,
-        run: () => {
-          setTapped(false);
-          setApproved(true);
-        },
-      },
-      { at: 3900, run: () => setNoteBottom(true) },
-      { at: 8500, run: () => setNoteBottom(false) },
-    ],
-    [],
-  );
-
-  useScript(cues, { duration: 9000, playing: phone.inView && !reduced });
 
   return (
     <section className="section day-section" id="day">
@@ -361,18 +318,18 @@ export function DaySection() {
           <div className="day-copy reveal">
             <span className="eyebrow">Your day</span>
             <h2>
-              A morning briefing. <em>Then the company follows you.</em>
+              A morning briefing. <em>Before the day starts.</em>
             </h2>
             <p className="lead">
               Every morning Roster posts what got done overnight, what is blocked and which approvals are
-              waiting. The same brief follows you to your phone.
+              waiting.
             </p>
 
             <div
               ref={morning.ref}
               className={`morning-card trust-scene trust-scene--morning ${morning.inView ? 'in-view' : ''}`}
               role="img"
-              aria-label="Morning brief for Monday. Done overnight: 14 invoices matched, 3 replies drafted and 2 jobs closed. Blocked: 1 refund needs a second look. Waiting on you: 2 approvals, worth $18,560."
+              aria-label="Morning brief for Monday. Done overnight: 14 invoices matched, 3 notes saved and 2 jobs closed. Blocked: 1 refund needs a second look. Waiting on you: 2 approvals, worth $18,560."
             >
               <div className="morning-card__head" aria-hidden="true">
                 <span>
@@ -389,7 +346,7 @@ export function DaySection() {
                 </span>
                 <span>
                   <strong>Done overnight</strong>
-                  <p>14 invoices matched · 3 replies drafted · 2 jobs closed</p>
+                  <p>14 invoices matched · 3 notes saved · 2 jobs closed</p>
                 </span>
                 <span className="morning-row__faces">
                   <BotFace bot={BOTS.theo} size={22} />
@@ -419,162 +376,6 @@ export function DaySection() {
               </div>
             </div>
 
-            <div className="day-pills">
-              <span>
-                <Icon name="lock" size={14} /> Approve from bed
-              </span>
-              <span>
-                <Icon name="mail" size={14} /> Read the briefing on the train
-              </span>
-            </div>
-          </div>
-
-          <div className="day-visual reveal reveal--delay-1">
-            <div
-              ref={phone.ref}
-              className={`phone-stage trust-scene trust-scene--phone ${phone.inView ? 'in-view' : ''}`}
-            >
-              <div className={`phone-note phone-note--top ${noteTop ? 'is-on' : ''}`} aria-hidden="true">
-              <span className="phone-note__icon">
-                <Icon name="spark" size={15} />
-              </span>
-              <span>
-                <small>7:42 AM</small>
-                <strong>Morning brief is ready</strong>
-              </span>
-            </div>
-
-            <div
-              className="phone"
-              role="img"
-              aria-label="A phone showing the Roster morning brief. It says good morning to Teck, shows 14 jobs done overnight, two approvals with approve and review buttons, and one blocked item: Northwind's PO is missing, which June is chasing. Teck taps Approve on Send 14 invoices, and it changes to Approved: 14 invoices sent. Tabs at the bottom show Home, Jobs, Approvals and Team."
-            >
-              <div className="phone__frame" aria-hidden="true">
-                <span className="phone__island" />
-                <div className="phone__screen">
-                  <div className="phone__status">
-                    <span>7:42</span>
-                    <span className="phone__status-icons">
-                      <i className="phone-signal">
-                        <b />
-                        <b />
-                        <b />
-                        <b />
-                      </i>
-                      <i className="phone-battery">
-                        <b />
-                      </i>
-                    </span>
-                  </div>
-                  <div className="phone__head">
-                    <span>
-                      <small>Monday, 24 March</small>
-                      <strong>Morning, Teck.</strong>
-                    </span>
-                    <HumanFace size={36} />
-                  </div>
-
-                  <div className="phone-brief">
-                    <div className="phone-brief__head">
-                      <span>Your morning brief</span>
-                      <i className="mini-pill mini-pill--green">2 min</i>
-                    </div>
-                    <div className="pb-section" style={{ '--d': PB_DELAYS[0] } as CSSProperties}>
-                      <span className="pb-label">
-                        <i className="pb-icon pb-icon--green">
-                          <Icon name="check" size={11} />
-                        </i>
-                        Done overnight
-                      </span>
-                      <div className="pb-done">
-                        <strong>14 jobs finished</strong>
-                        <span>14 invoices matched</span>
-                        <span>3 replies drafted</span>
-                        <span>2 jobs closed</span>
-                      </div>
-                      <div className="pb-faces">
-                        <BotFace bot={BOTS.theo} size={20} />
-                        <BotFace bot={BOTS.milo} size={20} />
-                        <BotFace bot={BOTS.sana} size={20} />
-                        <small>and 3 more hands worked</small>
-                      </div>
-                    </div>
-                    <div className="pb-section" style={{ '--d': PB_DELAYS[1] } as CSSProperties}>
-                      <span className="pb-label">
-                        <i className="pb-icon pb-icon--orange">
-                          <Icon name="lock" size={11} />
-                        </i>
-                        Needs your yes
-                      </span>
-                      <div
-                        className={`pb-approval pb-approval--action ${approved ? 'is-approved' : ''} ${tapped ? 'is-tapped' : ''}`}
-                      >
-                        <span>
-                          <strong>{approved ? '14 invoices sent' : 'Send 14 invoices'}</strong>
-                          <small>{approved ? 'Sent · 7:48 AM · Theo' : '$18,240 · Theo'}</small>
-                        </span>
-                        <i>{approved ? 'Approved' : 'Approve'}</i>
-                      </div>
-                      <div className="pb-approval">
-                        <span>
-                          <strong>Refund $320 to Acme</strong>
-                          <small>Order 74 days old · Theo</small>
-                        </span>
-                        <i className="pb-approval__review">Review</i>
-                      </div>
-                    </div>
-                    <div className="pb-section pb-section--last" style={{ '--d': PB_DELAYS[2] } as CSSProperties}>
-                      <span className="pb-label">
-                        <i className="pb-icon pb-icon--red">
-                          <Icon name="alert" size={11} />
-                        </i>
-                        Blocked
-                      </span>
-                      <div className="pb-blocked">
-                        <BotFace bot={BOTS.june} size={22} />
-                        <span>
-                          <strong>Northwind&rsquo;s PO is missing</strong>
-                          <small>June is chasing it. The quote is ready.</small>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="phone-ask">
-                    <span>Ask the company…</span>
-                    <i>
-                      <Icon name="arrow" size={13} />
-                    </i>
-                  </div>
-                  <div className="phone-tabs">
-                    <span className="is-active">
-                      <Icon name="spark" size={15} /> Home
-                    </span>
-                    <span>
-                      <Icon name="folder" size={15} /> Jobs
-                    </span>
-                    <span>
-                      <Icon name="lock" size={15} /> Approvals <em>{approved ? '1' : '2'}</em>
-                    </span>
-                    <span>
-                      <Icon name="eye" size={15} /> Team
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-              <div className={`phone-note phone-note--bottom ${noteBottom ? 'is-on' : ''}`} aria-hidden="true">
-                <span className="phone-note__icon phone-note__icon--green">
-                  <Icon name="check" size={15} />
-                </span>
-                <span>
-                  <small>Approved from bed</small>
-                  <strong>14 invoices sent · 7:48 AM</strong>
-                </span>
-              </div>
-            </div>
-            <div className="phone-caption">Your phone · the same company, the same rules</div>
           </div>
         </div>
       </div>
@@ -609,7 +410,7 @@ export function CtaSection() {
             cloud account, no seat fee.
           </p>
           <div className="cta-actions">
-            <a className="btn btn--dark btn--lg" href={RELEASES_URL} target="_blank" rel="noreferrer">
+            <a className="btn btn--dark btn--lg" href={DOWNLOAD_URL} target="_blank" rel="noreferrer">
               <Icon name="download" size={18} /> Download for Windows
             </a>
             <a className="btn btn--ghost btn--lg" href={GITHUB_URL} target="_blank" rel="noreferrer">
@@ -636,6 +437,100 @@ export function CtaSection() {
               </span>
             ))}
           </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* Word for word with app/src/lib/buildFeatures.ts in the desktop app. */
+const BUILD_WORKING = [
+  'One desktop window for the whole company, with no account and no seat fees.',
+  'Your company folder, database and records stay on your own computer.',
+  'Ask the whole company in one room; the right desks answer in their own voice.',
+  'Live desks show each hand as working, waiting or quiet, with the job it holds.',
+  'A real job board: add, assign, comment, move, schedule, archive and clear done jobs.',
+  'Approvals show the real pending cards with their exact text; approve, edit, discard, undo and mark done.',
+  'A handbook of rules every hand reads before it acts, plus incidents and rule proposals.',
+  'Direct chats with each hand, and read-only chats between hands.',
+  'Bring your own model key or run a local model such as Ollama.',
+  'Spend cap, token cost tracking and usage records stop the team at your limit.',
+  'Sales, support, finance and ops records with real counts and money totals.',
+  'Each hand has its own machine folder, with file tools and shell commands.',
+  'Browser tools open pages on sites you allow and save screenshots.',
+  'Playbooks: build steps, run them, pause for approval, and start on a schedule.',
+  'Audit trail of cards, messages, jobs, rules, channels, records and playbooks.',
+  'Handbook, direct chats, machines and per-hand folders are within two clicks.',
+  'Starter companies: Studio, Shop and Agency with real hands, channels and open jobs.',
+];
+
+const BUILD_NOT_YET = [
+  'Shared inbox and sending customer email.',
+  'Handle external service keys in an owner vault.',
+  'Morning brief delivered to your phone.',
+  'Slack and Discord chat.',
+  'Teach a job by recording clicks while you do it.',
+  'Shadow training, job reviews, team votes and clean firing with handover.',
+  'Dry-run day on fake data before going live.',
+  'Per-department daily caps and payroll caps.',
+  'A screenshot saved with every action in the activity log.',
+  "Isolated sandbox for each hand's commands.",
+  'Memory that learns automatically from finished work.',
+];
+
+export function BuildSection() {
+  return (
+    <section className="section build-section" id="build">
+      <div className="container">
+        <div className="section-head split reveal">
+          <div>
+            <span className="eyebrow">This build</span>
+            <h2>
+              What works in 1.0, <em>and what does not yet</em>
+            </h2>
+          </div>
+          <div className="section-side">
+            <p>
+              Every feature the public site claims, one line each, marked Working or Not yet for this build.
+              Not yet means the app does not do it yet.
+            </p>
+          </div>
+        </div>
+
+        <div className="build-grid">
+          <article className="build-card reveal">
+            <div className="build-card__head">
+              <h3>Working</h3>
+              <span className="build-badge build-badge--working">{BUILD_WORKING.length}</span>
+            </div>
+            <p className="build-card__line">These work in this build with real company data.</p>
+            <ul className="build-list">
+              {BUILD_WORKING.map((line) => (
+                <li key={line}>
+                  <Icon name="check" size={13} strokeWidth={2.3} />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </article>
+
+          <article className="build-card build-card--not-yet reveal reveal--delay-1">
+            <div className="build-card__head">
+              <h3>Not yet</h3>
+              <span className="build-badge build-badge--not-yet">{BUILD_NOT_YET.length}</span>
+            </div>
+            <p className="build-card__line">
+              These are on the site but not built here yet. Nothing on this screen pretends they are.
+            </p>
+            <ul className="build-list">
+              {BUILD_NOT_YET.map((line) => (
+                <li key={line}>
+                  <Icon name="clock" size={13} strokeWidth={2.3} />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </article>
         </div>
       </div>
     </section>

@@ -171,7 +171,7 @@ function TeachArt() {
             <Icon name="check" size={12} />
           </li>
           <li style={{ '--step': 3 } as CSSProperties}>
-            <span>4</span> Email the summary
+            <span>4</span> Save the summary
             <Icon name="check" size={12} />
           </li>
         </ol>
@@ -205,7 +205,7 @@ function MemoryArt() {
           <span className="mem-icon">
             <Icon name="spark" size={13} />
           </span>
-          Memory
+          Notes
         </span>
         <span className="mini-pill">24 notes</span>
       </div>
@@ -660,7 +660,7 @@ function FiringArt() {
               <Icon name="check" size={11} />
             </i>
             <span>
-              <b>7</b> rules learned
+              <b>7</b> rules saved
             </span>
             <small>Added to the handbook</small>
           </li>
@@ -685,7 +685,7 @@ function FiringArt() {
         </ul>
       </div>
       <div className="firing-foot">
-        <Icon name="shield" size={13} /> Everything Milo learned stays with the company.
+        <Icon name="shield" size={13} /> Every note and rule Milo saved stays with the company.
       </div>
     </div>
   );
@@ -704,12 +704,12 @@ export function Features() {
           </div>
           <div className="section-side">
             <p>
-              A real position, a computer of its own, and a memory that grows on the job. Each hand can plan,
-              act, ask for help and hand work over.
+              A real position, a computer of its own, and notes and rules every hand can read. Each hand can
+              plan, act, ask for help and hand work over.
             </p>
             <p>
-              Every hand works the same way: pick up a job, use its tools, ask when it matters, write down what
-              it learned.
+              Every hand works the same way: pick up a job, use its tools, ask when it matters, and save notes
+              and rules the team can read.
             </p>
           </div>
         </div>
@@ -730,17 +730,17 @@ export function Features() {
             kicker="Teach once"
             title="Show it once. It runs forever."
             body="Do a job in its browser while it records. The steps become a playbook it can replay on its own, tomorrow and next month."
-            artLabel="A playbook recorder beside a billing page. It records four steps: open invoices, filter overdue, export a CSV and email the summary. The playbook is saved and ready to replay."
+            artLabel="A playbook recorder beside a billing page. It records four steps: open invoices, filter overdue, export a CSV and save the summary. The playbook is saved and ready to replay."
           >
             <TeachArt />
           </FeatureCard>
 
           <FeatureCard
             index="03"
-            kicker="Memory"
-            title="It remembers what your business runs on."
-            body="Your house rules and each client's quirks stay between jobs, so you never explain the same thing twice."
-            artLabel="A memory panel with house rules about invoice dates and refund sign-off, and client notes that Acme always pays late and Northwind needs a PO number."
+            kicker="Notes and rules"
+            title="What your business runs on, saved for every hand."
+            body="Your house rules and each client's quirks can be saved and read by every hand, so you never explain the same thing twice."
+            artLabel="A notes panel with house rules about invoice dates and refund sign-off, and client notes that Acme always pays late and Northwind needs a PO number."
           >
             <MemoryArt />
           </FeatureCard>
@@ -799,7 +799,7 @@ export function Features() {
             index="09"
             kicker="Clean firing"
             title="Letting a hand go leaves nothing behind."
-            body="Fire a hand and it writes an exit handover first: what it learned, who it served, and which open jobs need a new owner."
+            body="Fire a hand and it writes an exit handover first: the notes it saved, who it served, and which open jobs need a new owner."
             artLabel="An exit handover for Milo at Support. His folder is packed with 18 client notes, 7 rules, 5 playbooks and 2 open jobs reassigned to Sana."
             wide
           >

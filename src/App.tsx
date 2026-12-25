@@ -2,9 +2,9 @@ import { useEffect } from 'react';
 import { Header, Hero, TeamSection } from './sections/Top';
 import { Features } from './sections/Features';
 import { BoardSection, HandbookSection, HireSection, OrgSection } from './sections/Company';
-import { DryRunSection, EmailSection, PayrollSection } from './sections/Operations';
+import { DryRunSection, SpendSection } from './sections/Operations';
 import { CatalogSection } from './sections/Catalog';
-import { CtaSection, DaySection, Footer, TrustSection } from './sections/Close';
+import { BuildSection, CtaSection, DaySection, Footer, TrustSection } from './sections/Close';
 
 export default function App() {
   useEffect(() => {
@@ -52,12 +52,12 @@ export default function App() {
         <BoardSection />
         <HireSection />
         <HandbookSection />
-        <PayrollSection />
+        <SpendSection />
         <DryRunSection />
-        <EmailSection />
         <CatalogSection />
         <TrustSection />
         <DaySection />
+        <BuildSection />
         <CtaSection />
       </main>
       <Footer />

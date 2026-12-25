@@ -137,7 +137,7 @@ export function OrgSection() {
             <div className="position-block">
               <span className="position-label">Tools on the desk</span>
               <div className="position-tools">
-                <span>Email</span>
+                <span>Chat</span>
                 <span>CRM</span>
                 <span>Docs</span>
                 <span>Price book</span>
@@ -354,9 +354,9 @@ function BoardMockup() {
                       <Icon name="check" size={9} />
                     </i>
                   </span>
-                  <strong>Triage overnight inbox</strong>
+                  <strong>Update the support records</strong>
                   <div className="task-card__foot">
-                    <span>18 tickets sorted</span>
+                    <span>18 records checked</span>
                     <span>8:12 AM</span>
                   </div>
                 </div>
@@ -837,7 +837,7 @@ function HandbookMockup() {
       ref={ref}
       className={`handbook-shell window-frame reveal ${inView ? 'in-view' : ''} ${typed >= RULE14_TOTAL ? 'is-typed' : ''}`}
       role="img"
-      aria-label="Animated company handbook for Acme Studio, version 14. Rule 14 is new this week and came from incident 9: refunds over $250 need a second look. The rule card pops in, its title and text type in line by line, then the incident log lights up. The incident log says Theo refunded $320 to Acme without checking that the order was 74 days old. The rule went into the handbook and Theo has two shadow jobs. A side panel lists patterns the team noticed, such as Acme always pays late and Fridays are quiet, with small charts that grow."
+      aria-label="Animated company handbook for Acme Studio, version 14. Rule 14 is new this week and came from incident 9: refunds over $250 need a second look. The rule card pops in, its title and text type in line by line, then the incident log lights up. The incident log says Theo refunded $320 to Acme without checking that the order was 74 days old. The rule went into the handbook and Theo has two shadow jobs. A side panel lists saved notes, such as Acme always pays late and Fridays are quiet, with small charts that grow."
     >
       <div className="app-window" aria-hidden="true">
         <div className="win-chrome">
@@ -867,7 +867,7 @@ function HandbookMockup() {
                 Incidents <i>9</i>
               </li>
               <li>
-                Patterns <i>4</i>
+                Notes <i>4</i>
               </li>
             </ul>
             <div className="hb-written">
@@ -882,7 +882,7 @@ function HandbookMockup() {
             <span className="eyebrow">Acme Studio handbook / Money</span>
             <h3>How we handle money</h3>
             <p className="hb-intro">
-              Rules we taught, and rules we learned the hard way. Every hand reads this before it touches a
+              Rules we taught, and rules we added after an incident. Every hand reads this before it touches a
               ledger.
             </p>
 
@@ -896,7 +896,7 @@ function HandbookMockup() {
             <div className="hb-rule">
               <span className="hb-rule__num">13</span>
               <p>Every Northwind invoice needs its PO number attached.</p>
-              <span className="mini-pill">Learned in March</span>
+              <span className="mini-pill">Added in March</span>
             </div>
 
             <div className="hb-rule hb-rule--new">
@@ -960,7 +960,7 @@ function HandbookMockup() {
 
           <aside className="hb-side">
             <div className="side-head">
-              <strong>Patterns noticed</strong>
+              <strong>Notes saved</strong>
               <span className="mini-pill">4</span>
             </div>
             <div className="pattern">
@@ -1003,7 +1003,7 @@ function HandbookMockup() {
             </div>
             <div className="hb-side__note">
               <Icon name="spark" size={13} />
-              Patterns are suggestions. You decide what becomes a rule.
+              Notes are saved here. You decide what becomes a rule.
             </div>
           </aside>
         </div>
@@ -1018,19 +1018,19 @@ export function HandbookSection() {
       <div className="container">
         <div className="section-head split reveal">
           <div>
-            <span className="eyebrow">A company that learns</span>
+            <span className="eyebrow">A company handbook</span>
             <h2>
-              It gets sharper <em>every week.</em>
+              One handbook, <em>read by every hand.</em>
             </h2>
           </div>
           <div className="section-side">
             <p>
-              The company writes its own handbook. It starts with the rules you teach, then adds what happens
-              when a hand gets something wrong.
+              The handbook holds the rules you teach and the rules hands propose. Every hand reads it before
+              it acts.
             </p>
             <p>
-              Every incident gets a short entry and a new rule, so nobody repeats it. The hands also notice
-              patterns and bring them to you.
+              When something goes wrong, an incident entry and a rule can be saved with it. Notes and rules
+              stay here for every hand to read.
             </p>
           </div>
         </div>
@@ -1053,7 +1053,7 @@ export function HandbookSection() {
             </span>
             <span>
               <strong>An incident, written down</strong>
-              <small>The hand records what happened, then writes the rule that prevents it.</small>
+              <small>The hand reports what happened. A rule can be proposed from it.</small>
             </span>
           </div>
           <div className="mini-point">
@@ -1061,8 +1061,8 @@ export function HandbookSection() {
               <Icon name="spark" size={17} />
             </span>
             <span>
-              <strong>A pattern worth knowing</strong>
-              <small>&ldquo;Acme always pays late.&rdquo; &ldquo;Fridays are quiet.&rdquo;</small>
+              <strong>A note worth keeping</strong>
+              <small>Client notes are saved here for every hand to read.</small>
             </span>
           </div>
         </div>
