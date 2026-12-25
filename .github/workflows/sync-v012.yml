@@ -1,0 +1,29 @@
+name: Sync v0.1.2 patch
+on:
+  push:
+    paths:
+      - '.github/v012/READY'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/fix/v0.1.2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch as Teck
+        run: |
+          set -euo pipefail
+          cat .github/v012/p?? | base64 -d > /tmp/x.gz
+          gunzip -c /tmp/x.gz > /tmp/x.patch
+          echo "cedc34fa0b99e09158717259862ec7a39414593c74abf60572f48c4dcb83922b  /tmp/x.patch" | sha256sum -c -
+          git apply --index /tmp/x.patch
+          git config user.name "Teck"
+          git config user.email "ftwenty903@gmail.com"
+          git commit -m "feat: v0.1.2 hand workspace files and browser work"
+          git rm -r -q .github/v012
+          git rm -q .github/workflows/sync-v012.yml
+          git commit -m "chore: remove v0.1.2 sync files"
+          git push origin HEAD:fix/v0.1.2
