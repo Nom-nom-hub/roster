@@ -319,27 +319,27 @@ struct SlowDriver {
 
 impl BrowserDriver for SlowDriver {
     fn open(&mut self, url: &str) -> Result<String, String> {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         Ok(url.to_string())
     }
     fn page_text(&mut self) -> Result<String, String> {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         Ok("Slow page".to_string())
     }
     fn fill(&mut self, _field: &str, _value: &str) -> Result<(), String> {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         Ok(())
     }
     fn click(&mut self, _label: &str) -> Result<(), String> {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         Ok(())
     }
     fn wait_for(&mut self, _condition: &str, _timeout_ms: u64) -> Result<(), String> {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         Ok(())
     }
     fn read_number(&mut self, _what: &str) -> Result<String, String> {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         Ok("5".to_string())
     }
     fn stop(&mut self) {
@@ -367,7 +367,7 @@ fn run_past_the_time_cap_stops_with_a_plain_message() {
     let playbook_id = state.playbooks.last().unwrap().id;
     let stopped = Arc::new(AtomicBool::new(false));
     let mut driver = SlowDriver { stopped: stopped.clone() };
-    let control = RunControl::with_limit(650);
+    let control = RunControl::with_limit(1800);
     let state = run_playbook_with(&dir, playbook_id, None, "manual", &mut driver, &control).unwrap();
     let run = state.playbook_runs.iter().find(|r| r.playbook_id == playbook_id).unwrap();
     assert_eq!(run.status, "stopped", "the time cap stops the run");
