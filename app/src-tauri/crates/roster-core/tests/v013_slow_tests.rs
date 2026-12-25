@@ -100,7 +100,7 @@ async fn slow_hand_shows_thinking_and_others_still_post() {
                                         theo = true;
                                     }
                                     if m.author == "June Lin" {
-                                        jane = true;
+                                        june = true;
                                     }
                                 }
                                 theo && june
