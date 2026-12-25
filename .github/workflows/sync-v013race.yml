@@ -20,34 +20,14 @@ jobs:
           from pathlib import Path
           p = Path('app/src-tauri/crates/roster-core/src/playbooks.rs')
           s = p.read_text()
-          old = '''    if has_run_col == 0 {
-        conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", [])
-            .map_err(|e| format!("Could not add the playbook run column: {e}"))?;
-    }'''
-          new = '''    if has_run_col == 0 {
-        if let Err(e) = conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", []) {
-            // Another connection may add the column at the same moment.
-            if !e.to_string().contains("duplicate column name") {
-                return Err(format!("Could not add the playbook run column: {e}"));
-            }
-        }
-    }'''
+          old = '    if has_run_col == 0 {\n        conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", [])\n            .map_err(|e| format!("Could not add the playbook run column: {e}"))?;\n    }'
+          new = '    if has_run_col == 0 {\n        if let Err(e) = conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", []) {\n            // Another connection may add the column at the same moment.\n            if !e.to_string().contains("duplicate column name") {\n                return Err(format!("Could not add the playbook run column: {e}"));\n            }\n        }\n    }'
           assert old in s
           p.write_text(s.replace(old, new, 1))
           p = Path('app/src-tauri/crates/roster-core/src/db.rs')
           s = p.read_text()
-          old = '''        if !approval_columns.iter().any(|c| c == name) {
-            conn.execute(ddl, [])
-                .map_err(|e| format!("Could not add the approval column {name}: {e}"))?;
-        }'''
-          new = '''        if !approval_columns.iter().any(|c| c == name) {
-            if let Err(e) = conn.execute(ddl, []) {
-                // Another connection may add the column at the same moment.
-                if name != "playbook_run_id" || !e.to_string().contains("duplicate column name") {
-                    return Err(format!("Could not add the approval column {name}: {e}"));
-                }
-            }
-        }'''
+          old = '        if !approval_columns.iter().any(|c| c == name) {\n            conn.execute(ddl, [])\n                .map_err(|e| format!("Could not add the approval column {name}: {e}"))?;\n        }'
+          new = '        if !approval_columns.iter().any(|c| c == name) {\n            if let Err(e) = conn.execute(ddl, []) {\n                // Another connection may add the column at the same moment.\n                if name != "playbook_run_id" || !e.to_string().contains("duplicate column name") {\n                    return Err(format!("Could not add the approval column {name}: {e}"));\n                }\n            }\n        }'
           assert old in s
           p.write_text(s.replace(old, new, 1))
           PY
