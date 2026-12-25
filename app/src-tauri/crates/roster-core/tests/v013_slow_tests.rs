@@ -84,6 +84,7 @@ async fn slow_hand_shows_thinking_and_others_still_post() {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else { return; };
             let bodies = seen_task.clone();
+            let dir_task = dir_wait.clone();
             tokio::spawn(async move {
                 let body = read_full_request(&mut socket).await;
                 bodies.lock().unwrap().push(body.clone());
@@ -91,7 +92,7 @@ async fn slow_hand_shows_thinking_and_others_still_post() {
                     // Wait until the fast hands have really posted, so a slow
                     // Windows runner cannot reorder the replies.
                     for _ in 0..200 {
-                        let ready = load_state(&dir_wait)
+                        let ready = load_state(&dir_task)
                             .map(|s| {
                                 let mut theo = false;
                                 let mut june = false;
