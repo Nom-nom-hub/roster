@@ -1,4 +1,4 @@
-// Roster app build config.
+// Roster app build config for v0.1.3.
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
