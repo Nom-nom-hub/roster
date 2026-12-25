@@ -12,6 +12,8 @@ export interface ActiveRequest {
   channel: string;
 }
 
+const FAILURE_LINE = 'I could not finish that. Try again.';
+
 function isLocal(url: string): boolean {
   const lower = url.toLowerCase();
   return lower.includes('localhost') || lower.includes('127.0.0.1') || lower.includes('0.0.0.0');
@@ -105,7 +107,8 @@ export function Chat({
   const activeHere = activeRequests.filter((r) => r.channel === channel);
   const streaming = activeHere.length > 0;
   const currentDraft = channelDrafts.length > 0 ? channelDrafts[channelDrafts.length - 1] : null;
-  const currentHandName = currentDraft?.handName ?? '';
+  const queuedHere = channelDrafts.some((d) => d.queued);
+  const currentHandName = currentDraft?.handName ?? (hand ? hand.name : '');
   const noKey = !state.settings.apiKey.trim() && !isLocal(state.settings.baseUrl);
   const title =
     channel === 'general'
@@ -281,6 +284,20 @@ export function Chat({
             ? `Message # ${channelRecord.name}… Pick who answers below`
             : 'Message this channel…';
 
+  // A failed turn leaves the owner's message in place. Offer one Retry button
+  // on the plain failure line so the same message can be sent again.
+  const retryTextByFailure = new Map<number, string>();
+  let lastOwnerText = '';
+  for (const message of channelMessages) {
+    if (message.role === 'user') lastOwnerText = message.content;
+    else if (message.content.trim() === FAILURE_LINE && lastOwnerText) retryTextByFailure.set(message.id, lastOwnerText);
+  }
+  const retryFor = (message: Message) => {
+    const retryText = retryTextByFailure.get(message.id);
+    if (!retryText) return undefined;
+    return () => onSend(retryText, isDirectHand ? undefined : recipients.length > 0 ? recipients : undefined);
+  };
+
   let lastDay = '';
   let prevMessage: Message | null = null;
   const rendered: Array<{ day?: string; message?: Message; groupStart?: boolean; showTime?: boolean }> = [];
@@ -315,7 +332,11 @@ export function Chat({
           {streaming ? (
             <span className="chat-progress" role="status">
               <i className="chat-progress__dot" aria-hidden="true" />
-              {currentHandName ? `${firstName(currentHandName)} is answering…` : 'A hand is answering…'}
+              {queuedHere
+                ? `${currentHandName ? firstName(currentHandName) : 'The hand'} is busy. Your message is queued.`
+                : currentHandName
+                  ? `${firstName(currentHandName)} is answering…`
+                  : 'A hand is answering…'}
             </span>
           ) : null}
           {hand ? (
@@ -487,6 +508,7 @@ export function Chat({
               onOpenBoard={onOpenBoard}
               onOpenApproval={onOpenApproval}
               notify={notify}
+              onRetry={retryFor(item.message)}
             />
           ) : null,
         )}
@@ -779,6 +801,7 @@ function MessageRow({
   onOpenBoard,
   onOpenApproval,
   notify,
+  onRetry,
 }: {
   message: Message;
   state: CompanyState;
@@ -787,6 +810,7 @@ function MessageRow({
   onOpenBoard: (jobId?: number) => void;
   onOpenApproval: (approvalId: number) => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
+  onRetry?: () => void;
 }) {
   const isUser = message.role === 'user';
   const hand = isUser ? undefined : state.hands.find((h) => h.id === message.handId);
@@ -832,6 +856,13 @@ function MessageRow({
         <div className="bubble bubble--hand">
           <HandMarkdown text={message.content} />
         </div>
+        {onRetry ? (
+          <div className="chat-msg__retry">
+            <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>
+              <Icon name="arrow" size={12} /> Try again
+            </button>
+          </div>
+        ) : null}
         <ToolChips tools={message.tools} handId={message.handId} folderPath={state.machines?.find((m) => m.handId === message.handId)?.path} onOpenBoard={onOpenBoard} onOpenApproval={onOpenApproval} notify={notify} />
       </div>
     </article>
@@ -855,6 +886,14 @@ function DraftRow({
   const face = hand
     ? { name: hand.name, tone: hand.tone, variant: hand.variant }
     : { name: draft.handName, tone: 'orange' as const, variant: 0 };
+  if (draft.queued && !draft.text && draft.tools.length === 0) {
+    return (
+      <div className="chat-typing msg-in" role="status">
+        <BotFace bot={face} size={22} live state="thinking" />
+        <span>{firstName(draft.handName)} is busy. Your message is queued and will be answered when the current turn ends.</span>
+      </div>
+    );
+  }
   if (!draft.text && draft.tools.length === 0) {
     return (
       <div className="chat-typing msg-in" role="status">

@@ -1,4 +1,4 @@
-// Roster app build config (v0.1.6).
+// Roster app build config (v0.1.7).
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   base: './',
   define: {
-    __APP_VERSION__: JSON.stringify('0.1.6'),
+    __APP_VERSION__: JSON.stringify('0.1.7'),
   },
   plugins: [react()],
   clearScreen: false,

@@ -666,6 +666,7 @@ export interface Bootstrap {
 export type ChatEvent =
   | { type: 'message'; requestId: string; message: Message }
   | { type: 'turnStart'; requestId: string; handId: number; handName: string }
+  | { type: 'queued'; requestId: string; handId: number; handName: string }
   | { type: 'delta'; requestId: string; handId: number; text: string }
   | { type: 'turnEnd'; requestId: string; handId: number }
   | { type: 'stillThinking'; requestId: string; handId: number; handName: string }
@@ -693,6 +694,7 @@ export interface Draft {
   text: string;
   tools: ToolChip[];
   stillThinking?: boolean;
+  queued?: boolean;
 }
 
 export interface ChatError {

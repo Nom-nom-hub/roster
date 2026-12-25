@@ -178,6 +178,14 @@ export default function App() {
           ]);
           break;
         }
+        case 'queued': {
+          const ch = requestChannel.current.get(event.requestId) ?? channelRef.current;
+          setDrafts((list) => [
+            ...list.filter((d) => !(d.requestId === event.requestId && d.handId === event.handId)),
+            { requestId: event.requestId, handId: event.handId, handName: event.handName, channel: ch, text: '', tools: [] as Draft['tools'], stillThinking: false, queued: true },
+          ]);
+          break;
+        }
         case 'delta':
           setDrafts((list) =>
             list.map((d) =>

@@ -220,16 +220,8 @@ function previewBanter(text: string): boolean {
     || lower.includes('does anybody') || lower.includes('anybody else');
 }
 
-function previewFailureLine(hand: Hand): string {
-  switch (hand.position) {
-    case 'chief-of-staff': return "I'm stuck, not gone: my answer didn't come through. Ask me again in a moment.";
-    case 'sales': return "My line dropped for a second and my answer didn't come through. Try me again.";
-    case 'finance': return "My answer did not arrive. Nothing is lost; send it again and I'll pick it up.";
-    case 'support': return 'Sorry, my reply got lost on the way. Ask me once more.';
-    case 'ops': return 'Small hitch on my end: no answer came back. Send it again.';
-    case 'marketing': return "My words didn't load just now. Give me another go in a moment.";
-    default: return `I'm the ${hand.title} and my answer didn't come through. Try me again.`;
-  }
+function previewFailureLine(_hand: Hand): string {
+  return 'I could not finish that. Try again.';
 }
 
 function previewHandLine(hand: Hand, state: CompanyState, text: string, opts: { group: boolean; wrap: boolean; banter: boolean; lead?: string }): string {
@@ -1084,7 +1076,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.1.6',
+        version: '0.1.7',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -2281,7 +2273,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.1.6';
+      const current = '0.1.7';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {

@@ -665,7 +665,9 @@ pub fn system_prompt_with_since(
         let mine = if other.id == hand.id { " (you)" } else { "" };
         out.push_str(&format!("- {} — {} ({}){}\n", other.name, other.title, other.dept, mine));
     }
-    if channel == "general" || get_channel_name(folder, channel).is_some() {
+    if channel.starts_with("hand-") {
+        out.push_str("This is a direct chat between you and the owner. Every owner message here is for you: answer it directly in your own words, briefly, and never stay silent in this chat.\n");
+    } else if channel == "general" || get_channel_name(folder, channel).is_some() {
         let room = get_channel_name(folder, channel).unwrap_or_else(|| "general".to_string());
         let names: Vec<String> = hands.iter().map(|h| format!("@{} ({})", h.name, h.title)).collect();
         out.push_str(&format!(
@@ -1330,6 +1332,11 @@ fn accept_reply(folder: &Path, hand: &Hand, raw: &str, gate: &TurnGate) -> Optio
     if opening.is_empty() {
         return None;
     }
+    if !gate.group {
+        // A direct chat with one hand is a 1:1 talk with the owner. There is no
+        // other hand to echo or repeat, so never drop the answer as room noise.
+        return Some(text);
+    }
     let words = normalize_words(&text);
     if is_bare_agreement(&text) {
         return None;
@@ -1849,6 +1856,9 @@ async fn run_hand_turn(
 
     let mut full_text = String::new();
     let errored = false;
+    // A direct inbox message is its own turn: a later message waits in the
+    // queue and is answered when this turn ends, so one message gets one reply.
+    let direct_inbox = channel.starts_with("hand-");
 
     let max_rounds = max_tool_rounds();
     for round in 0..max_rounds {
@@ -1857,7 +1867,11 @@ async fn run_hand_turn(
         }
         // Steering: a message the owner sent while this hand was thinking is
         // read before the next model step and answered in this same turn.
-        let pending = with_db(folder, |conn| take_unhandled_owner_messages_conn(conn, channel)).unwrap_or_default();
+        let pending = if direct_inbox {
+            Vec::new()
+        } else {
+            with_db(folder, |conn| take_unhandled_owner_messages_conn(conn, channel)).unwrap_or_default()
+        };
         for m in pending {
             messages.push(WireMessage::user(format!("The owner: {}", m.content)));
         }
@@ -1962,7 +1976,7 @@ async fn run_hand_turn(
             }
             // A message that arrived during this last step still gets an
             // answer in this turn: add it and run one more model step.
-            if round + 1 < max_rounds {
+            if !direct_inbox && round + 1 < max_rounds {
                 let pending = with_db(folder, |conn| take_unhandled_owner_messages_conn(conn, channel)).unwrap_or_default();
                 if !pending.is_empty() {
                     for m in pending {
@@ -2356,6 +2370,11 @@ async fn run_hand_turn(
             hand_id: hand.id,
         });
         sink(ChatEvent::Refresh);
+        if !group {
+            // A single hand never stays silent: a dropped answer is a failure,
+            // so the chat says so and the owner can try again.
+            return TurnOutcome::failure();
+        }
         return TurnOutcome {
             stopped: false,
             errored: false,
@@ -2426,15 +2445,24 @@ struct TaskResult {
     outcome: TurnOutcome,
 }
 
-fn channel_lock(folder: &Path, channel: &str) -> Arc<tokio::sync::Mutex<()>> {
+fn turn_lock(key: String) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let key = format!("{}::{}", folder.to_string_lossy(), channel);
     let mut guard = map.lock().unwrap();
     guard
         .entry(key)
         .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
         .clone()
+}
+
+fn channel_lock(folder: &Path, channel: &str) -> Arc<tokio::sync::Mutex<()>> {
+    turn_lock(format!("channel::{}::{}", folder.to_string_lossy(), channel))
+}
+
+/// One turn at a time per hand across every channel. A direct message that
+/// lands while the hand is busy waits here and answers when the turn ends.
+fn hand_lock(folder: &Path, hand_id: i64) -> Arc<tokio::sync::Mutex<()>> {
+    turn_lock(format!("hand::{}::{}", folder.to_string_lossy(), hand_id))
 }
 
 /// Send a message from the owner into a channel and stream the answer from the
@@ -2544,8 +2572,24 @@ pub async fn send_message_with_driver(
     // One turn at a time per channel. A message sent while a hand is talking
     // is saved at once and read by that running turn; this request then waits
     // here and skips a second answer if the running turn already handled it.
+    // In a direct inbox the new message gets its own turn after this one, and
+    // the chat says plainly that it is queued.
     let lock = channel_lock(&folder, &channel);
-    let _turn_guard = lock.lock().await;
+    let _turn_guard = match lock.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            if channel.starts_with("hand-") {
+                if let Some(hand) = responders.first() {
+                    sink(ChatEvent::Queued {
+                        request_id: request_id.clone(),
+                        hand_id: hand.id,
+                        hand_name: hand.name.clone(),
+                    });
+                }
+            }
+            lock.lock().await
+        }
+    };
     if with_db(&folder, |conn| message_handled_conn(conn, teck_message_id)).unwrap_or(true) {
         sink(ChatEvent::Done { request_id });
         return;
@@ -2670,8 +2714,44 @@ pub async fn send_message_with_driver(
                         let spawn_owner = text.clone();
                         let spawn_hand = hand.clone();
                         let spawn_driver = driver.clone();
+                        let spawn_group = group;
                         tokio::spawn(async move {
                             let _ = start_rx.await;
+                            // Queue behind any running turn for this hand. Say so
+                            // plainly in a direct chat; rooms keep their order.
+                            let hand_lock = hand_lock(&spawn_folder, spawn_hand.id);
+                            let _hand_guard = match hand_lock.try_lock() {
+                                Ok(guard) => guard,
+                                Err(_) => {
+                                    if !spawn_group {
+                                        spawn_sink(ChatEvent::Queued {
+                                            request_id: spawn_request.clone(),
+                                            hand_id: spawn_hand.id,
+                                            hand_name: spawn_hand.name.clone(),
+                                        });
+                                    }
+                                    hand_lock.lock().await
+                                }
+                            };
+                            if spawn_cancel.is_cancelled()
+                                || !with_db(&spawn_folder, |conn| {
+                                    message_in_channel_conn(conn, teck_message_id, &spawn_channel)
+                                })
+                                .unwrap_or(false)
+                            {
+                                let _ = spawn_tx.send(TaskResult {
+                                    hand_id: spawn_hand.id,
+                                    outcome: TurnOutcome {
+                                        stopped: spawn_cancel.is_cancelled(),
+                                        errored: false,
+                                        failed: false,
+                                        skipped: true,
+                                        reply: None,
+                                        wake: Vec::new(),
+                                    },
+                                });
+                                return;
+                            }
                             let slow_sink = spawn_sink.clone();
                             let slow_request = spawn_request.clone();
                             let slow_id = spawn_hand.id;

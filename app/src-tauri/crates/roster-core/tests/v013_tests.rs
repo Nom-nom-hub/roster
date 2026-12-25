@@ -346,7 +346,12 @@ async fn hand_does_not_repeat_a_pending_ask_it_already_made() {
     .unwrap();
     drop(conn);
     let line = "Card #1 \"Reply to Northwind\" is waiting on you for approval.";
-    let (url, bodies) = spawn_mock(vec![text_reply(line), text_reply(line)]).await;
+    let (url, bodies) = spawn_mock(vec![
+        text_reply(line),
+        text_reply(line),
+        text_reply("I'll check the supplier orders and shout if one slips."),
+    ])
+    .await;
     point_at(&dir, url);
     let direct = format!("hand-{}", theo.id);
     send_with(&dir, &direct, "anything for me?", None).await;
@@ -356,11 +361,14 @@ async fn hand_does_not_repeat_a_pending_ask_it_already_made() {
         let asks = list_owner_asks_conn(&conn, theo.id).unwrap();
         assert!(asks.iter().any(|(key, _)| key == "card:1"), "the ask is tracked: {asks:?}");
     }
-    send_with(&dir, &direct, "anything else?", None).await;
+    // In a room with another hand, the repeated pending ask stays out of the chat.
+    let mara_id = state.hands.iter().find(|h| h.name == "Mara Chen").unwrap().id;
+    send_with(&dir, "general", "anything else?", Some(vec![theo.id, mara_id])).await;
     let replies = hand_messages(&dir);
-    assert_eq!(replies.len(), 1, "the same pending ask is not posted twice");
+    let authors: Vec<&str> = replies.iter().map(|m| m.author.as_str()).collect();
+    assert_eq!(authors, vec!["Theo Park", "Mara Chen"], "the same pending ask is not posted twice");
     let seen = bodies.lock().unwrap();
-    assert_eq!(seen.len(), 2);
+    assert_eq!(seen.len(), 3);
     assert!(seen[1].contains("You already told the owner (do not repeat these):"), "the next prompt says not to nag");
     assert!(seen[1].contains("Reply to Northwind"));
     drop(seen);

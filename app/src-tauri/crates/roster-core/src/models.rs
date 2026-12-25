@@ -1021,6 +1021,9 @@ pub enum ChatEvent {
     Message { request_id: String, message: Message },
     #[serde(rename_all = "camelCase")]
     TurnStart { request_id: String, hand_id: i64, hand_name: String },
+    /// The hand is busy with an earlier turn; this message waits its turn.
+    #[serde(rename_all = "camelCase")]
+    Queued { request_id: String, hand_id: i64, hand_name: String },
     #[serde(rename_all = "camelCase")]
     Delta { request_id: String, hand_id: i64, text: String },
     #[serde(rename_all = "camelCase")]
