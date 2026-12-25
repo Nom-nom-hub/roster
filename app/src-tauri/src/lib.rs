@@ -201,6 +201,11 @@ fn create_company(app: AppHandle, input: core::NewCompany) -> Result<core::Compa
 }
 
 #[tauri::command]
+fn apply_starter(app: AppHandle, starter: String) -> Result<core::StarterApplyResult, String> {
+    typed_rpc(&app, "apply_starter", json!({ "starter": starter }))
+}
+
+#[tauri::command]
 fn load_state(app: AppHandle) -> Result<core::CompanyState, String> {
     state_rpc(&app, "load_state", json!({}))
 }
@@ -732,6 +737,7 @@ pub fn run() {
             default_company_dir_for,
             open_data_folder,
             create_company,
+            apply_starter,
             load_state,
             hire_hand,
             create_machine,

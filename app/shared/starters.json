@@ -1,0 +1,248 @@
+[
+  {
+    "id": "studio",
+    "name": "Studio",
+    "line": "A small design studio that makes logos, packaging and print pieces for local shops.",
+    "channels": ["studio", "clients"],
+    "hands": [
+      {
+        "name": "Maya Chen",
+        "position": "chief-of-staff",
+        "title": "Studio Manager",
+        "dept": "Leadership",
+        "tone": "purple",
+        "duties": [
+          "Keep the studio calendar and job board moving.",
+          "Check each client brief before work starts.",
+          "Hand print and design work to the right person."
+        ],
+        "signoff": "Any quote or message to a client needs the owner's approval."
+      },
+      {
+        "name": "Jon Bell",
+        "position": "marketing",
+        "title": "Brand Designer",
+        "dept": "Design",
+        "tone": "pink",
+        "duties": [
+          "Draft logo and packaging concepts for each brief.",
+          "Keep working files in the client folder.",
+          "Write one plain note with each concept."
+        ],
+        "signoff": "No design goes to a client before the owner approves the final files."
+      },
+      {
+        "name": "Priya Shah",
+        "position": "sales",
+        "title": "Client Manager",
+        "dept": "Clients",
+        "tone": "orange",
+        "duties": [
+          "Track each enquiry and quote on the board.",
+          "Send follow-ups on quiet projects.",
+          "Write the handover list when a job finishes."
+        ],
+        "signoff": "Every quote and client email needs the owner's sign-off."
+      },
+      {
+        "name": "Eli Ward",
+        "position": "finance",
+        "title": "Studio Bookkeeper",
+        "dept": "Money",
+        "tone": "green",
+        "duties": [
+          "Log invoices and supplier bills.",
+          "Check deposits against finished jobs.",
+          "Flag late payments each Friday."
+        ],
+        "signoff": "No invoice or payment reminder leaves without the owner's approval."
+      }
+    ],
+    "jobs": [
+      {
+        "owner": "Maya Chen",
+        "title": "Sort this week's client briefs",
+        "detail": "Read the three new briefs in the shared folder and put one owner and a due date on each."
+      },
+      {
+        "owner": "Jon Bell",
+        "title": "Sketch three logo options for the bakery",
+        "detail": "Use the brief from the bakery intake form. Save three black-and-white marks in the job folder."
+      },
+      {
+        "owner": "Priya Shah",
+        "title": "Send the print quote to Fern Cafe",
+        "detail": "Price 500 menus on 300gsm card and write the quote in the job before it goes to the owner."
+      },
+      {
+        "owner": "Eli Ward",
+        "title": "Invoice Briar Books for the shop signs",
+        "detail": "Draft the invoice for the finished shop sign job and leave it in approval for the owner."
+      }
+    ]
+  },
+  {
+    "id": "shop",
+    "name": "Shop",
+    "line": "A small online shop that sells home goods and ships orders from one room.",
+    "channels": ["shop", "orders", "stock"],
+    "hands": [
+      {
+        "name": "Nora Fields",
+        "position": "chief-of-staff",
+        "title": "Shop Manager",
+        "dept": "Leadership",
+        "tone": "purple",
+        "duties": [
+          "Keep the orders board and daily pick list current.",
+          "Check stock levels before a restock order goes out.",
+          "Hand order problems to the right person."
+        ],
+        "signoff": "Any change to an order or refund needs the owner's approval."
+      },
+      {
+        "name": "Liam Ortiz",
+        "position": "support",
+        "title": "Customer Support",
+        "dept": "Customers",
+        "tone": "blue",
+        "duties": [
+          "Answer order questions with the real tracking facts.",
+          "Log damaged parcels and returns on the board.",
+          "Escalate refunds to the owner."
+        ],
+        "signoff": "Every customer reply needs the owner's approval before it is sent."
+      },
+      {
+        "name": "Ava Patel",
+        "position": "ops",
+        "title": "Stock and Shipping",
+        "dept": "Operations",
+        "tone": "brown",
+        "duties": [
+          "Count shelf stock and update the low-stock list.",
+          "Plan restock orders with the supplier.",
+          "Track parcels that have not arrived."
+        ],
+        "signoff": "No supplier order leaves without the owner's sign-off."
+      },
+      {
+        "name": "Owen Brooks",
+        "position": "finance",
+        "title": "Shop Finance",
+        "dept": "Money",
+        "tone": "green",
+        "duties": [
+          "Log sales, fees and refunds.",
+          "Match each payout to its orders.",
+          "Flag any order that has no payment."
+        ],
+        "signoff": "No refund is recorded without a matching receipt."
+      }
+    ],
+    "jobs": [
+      {
+        "owner": "Nora Fields",
+        "title": "Make the daily pick list",
+        "detail": "List every paid order from yesterday with item, quantity and shipping address."
+      },
+      {
+        "owner": "Liam Ortiz",
+        "title": "Draft replies to three open order questions",
+        "detail": "Read the three waiting messages and write a short reply with the tracking facts for each."
+      },
+      {
+        "owner": "Ava Patel",
+        "title": "Count shelf stock for the mug line",
+        "detail": "Count boxed stock for each mug colour and update the low-stock list."
+      },
+      {
+        "owner": "Owen Brooks",
+        "title": "Match last week's payouts to orders",
+        "detail": "Compare the payout total with the paid orders list and note any order that is missing."
+      }
+    ]
+  },
+  {
+    "id": "agency",
+    "name": "Agency",
+    "line": "A services agency that plans social media and small ad campaigns for local businesses.",
+    "channels": ["agency", "clients", "campaigns"],
+    "hands": [
+      {
+        "name": "Zoe Kim",
+        "position": "chief-of-staff",
+        "title": "Agency Lead",
+        "dept": "Leadership",
+        "tone": "purple",
+        "duties": [
+          "Turn each client brief into clear jobs with owners.",
+          "Keep the campaign calendar on track.",
+          "Review client work before it goes to the owner."
+        ],
+        "signoff": "All client-facing plans and messages need the owner's approval."
+      },
+      {
+        "name": "Marcus Reed",
+        "position": "marketing",
+        "title": "Campaign Planner",
+        "dept": "Growth",
+        "tone": "pink",
+        "duties": [
+          "Plan campaign calendars with real dates.",
+          "Write short post and ad copy.",
+          "Report results from the campaign records."
+        ],
+        "signoff": "Every post and ad needs the owner's approval before it goes live."
+      },
+      {
+        "name": "Sofia Alvarez",
+        "position": "sales",
+        "title": "New Business",
+        "dept": "Revenue",
+        "tone": "orange",
+        "duties": [
+          "Track leads and proposals on the board.",
+          "Draft one clear proposal for each new lead.",
+          "Follow up with clients who have gone quiet."
+        ],
+        "signoff": "Every proposal and outbound message needs the owner's sign-off."
+      },
+      {
+        "name": "Ben Carter",
+        "position": "finance",
+        "title": "Accounts",
+        "dept": "Money",
+        "tone": "green",
+        "duties": [
+          "Track campaign invoices and ad spend.",
+          "Log supplier bills on the day they arrive.",
+          "Flag overdue payments each week."
+        ],
+        "signoff": "No invoice or payment reminder leaves without the owner's approval."
+      }
+    ],
+    "jobs": [
+      {
+        "owner": "Zoe Kim",
+        "title": "Turn the new client brief into jobs",
+        "detail": "Read the brief from Northline Gym and add one job each for research, copy and launch."
+      },
+      {
+        "owner": "Marcus Reed",
+        "title": "Plan two weeks of posts for Northline Gym",
+        "detail": "Write six short post ideas with dates in the shared calendar."
+      },
+      {
+        "owner": "Sofia Alvarez",
+        "title": "Follow up with the two quiet leads",
+        "detail": "Draft one short message for each lead who has not replied in ten days."
+      },
+      {
+        "owner": "Ben Carter",
+        "title": "Prepare the invoice for the Harbor Cafe campaign",
+        "detail": "List the hours and ad spend from the job notes and draft one invoice in approval."
+      }
+    ]
+  }
+]

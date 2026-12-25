@@ -26,7 +26,7 @@ export const BUILD_FEATURES: BuildFeature[] = [
   { name: 'Playbooks: build steps, run them, pause for approval, and start on a schedule.', state: 'Working' },
   { name: 'Audit trail of cards, messages, jobs, rules, channels, records and playbooks.', state: 'Working' },
   { name: 'Handbook, direct chats, machines and per-hand folders are within two clicks.', state: 'Working' },
-  { name: 'Starter companies, templates and department packs to hire from.', state: 'Not yet' },
+  { name: 'Starter companies: Studio, Shop and Agency with real hands, channels and open jobs.', state: 'Working' },
   { name: 'Shared inbox and sending customer email.', state: 'Not yet' },
   { name: 'Handle external service keys in an owner vault.', state: 'Not yet' },
   { name: 'Morning brief delivered to your phone.', state: 'Not yet' },

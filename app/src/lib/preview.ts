@@ -36,12 +36,14 @@ import type {
   RestoreResult,
   Settings,
   SettingsInput,
+  StarterApplyResult,
   StartFreshResult,
   TestResult,
   Tone,
   UpdateInfo,
 } from '../types';
 import type { RosterApi } from './api';
+import { findStarter, type StarterCompany } from './starters';
 
 const STORE_KEY = 'roster-browser-preview-v1';
 const MACHINE_KEY = 'roster-browser-preview-machines-v1';
@@ -696,6 +698,122 @@ export function createPreviewApi(): RosterApi {
     refId,
   });
 
+  const uniqueFromSet = (base: string, taken: Set<string>, maxLen: number): string => {
+    const clean = base.trim();
+    if (!taken.has(clean.toLowerCase())) {
+      taken.add(clean.toLowerCase());
+      return clean;
+    }
+    let n = 2;
+    for (;;) {
+      const suffix = ` ${n}`;
+      const stem = [...clean].slice(0, Math.max(1, maxLen - suffix.length)).join('');
+      const candidate = `${stem}${suffix}`;
+      if (!taken.has(candidate.toLowerCase())) {
+        taken.add(candidate.toLowerCase());
+        return candidate;
+      }
+      n += 1;
+    }
+  };
+  const applyStarterToState = (base: CompanyState, starter: StarterCompany) => {
+    const now = Date.now();
+    const hands = [...base.hands];
+    const jobs = [...base.jobs];
+    const channels = [...base.channels];
+    const takenNames = new Set(hands.map((h) => h.name.trim().toLowerCase()));
+    const takenTitles = new Set(jobs.map((j) => j.title.trim().toLowerCase()));
+    const takenChannels = new Set(channels.map((c) => c.name.trim().toLowerCase()));
+    const lookup = new Map<string, Hand>();
+    const renamed: string[] = [];
+    let addedHands = 0;
+    let addedChannels = 0;
+    let addedJobs = 0;
+    for (const sh of starter.hands) {
+      const unique = uniqueFromSet(sh.name, takenNames, 32);
+      if (unique.toLowerCase() !== sh.name.trim().toLowerCase()) renamed.push(`${sh.name} -> ${unique}`);
+      const hand: Hand = {
+        id: nextId(hands),
+        name: unique,
+        position: sh.position,
+        title: sh.title,
+        dept: sh.dept,
+        tone: sh.tone as Tone,
+        variant: nameHash(unique) % 4,
+        duties: [...sh.duties],
+        tools: [...ALL_TOOLS],
+        signoff: [sh.signoff],
+        model: '',
+        hiredAt: now,
+        hiredBy: '',
+      };
+      hands.push(hand);
+      lookup.set(sh.name, hand);
+      addedHands += 1;
+    }
+    for (const raw of starter.channels) {
+      const clean = raw.trim().replace(/^#/, '').trim();
+      if (!clean || takenChannels.has(clean.toLowerCase())) continue;
+      const baseId = `ch-${slugify(clean)}`;
+      let id = baseId;
+      let n = 2;
+      while (channels.some((c) => c.id === id)) {
+        id = `${baseId}-${n}`;
+        n += 1;
+      }
+      channels.push({
+        id,
+        name: clean,
+        kind: 'channel',
+        handIds: [],
+        position: Math.max(0, ...channels.map((c) => c.position)) + 1,
+        createdAt: now,
+      });
+      takenChannels.add(clean.toLowerCase());
+      addedChannels += 1;
+    }
+    for (const sj of starter.jobs) {
+      const owner = lookup.get(sj.owner);
+      if (!owner) continue;
+      const title = uniqueFromSet(sj.title, takenTitles, 140);
+      jobs.push({
+        id: nextId(jobs),
+        title,
+        detail: sj.detail,
+        status: 'open',
+        ownerId: owner.id,
+        ownerName: owner.name,
+        ownerTitle: owner.title,
+        ownerTone: owner.tone,
+        ownerVariant: owner.variant,
+        createdAt: now,
+        updatedAt: now,
+        dueDate: '',
+        archived: false,
+        archiveReason: '',
+        waitingOn: '',
+        hasUpdate: false,
+        comments: [],
+        files: [],
+        schedule: null,
+      });
+      addedJobs += 1;
+    }
+    const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    let message = `Added ${starter.name}: ${count(addedHands, 'hand', 'hands')}, ${count(addedChannels, 'channel', 'channels')} and ${count(addedJobs, 'open job', 'open jobs')}.`;
+    if (renamed.length > 0) {
+      message += ` Renamed because the name was already on the team: ${renamed.join('; ')}.`;
+    }
+    const nextState: CompanyState = {
+      ...base,
+      hands,
+      channels,
+      jobs,
+      audit: [auditRow(base, ownerOf(base), null, 'settings', 'starter_added', message, 'settings', starter.id), ...(base.audit ?? [])],
+    };
+    return { state: nextState, message, addedHands, addedChannels, addedJobs, renamed };
+  };
+
   /* ------------------------------------------- playbooks and schedules */
   const BROWSER_OFF = 'No browser surface is connected. Turn on the embedded web view feature to run browser steps.';
   const normalizeHost = (input: string): string => {
@@ -966,7 +1084,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.1.5',
+        version: '0.1.6',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -983,7 +1101,7 @@ export function createPreviewApi(): RosterApi {
     async createCompany(input: NewCompany) {
       const now = Date.now();
       storeMachines({});
-      const state: CompanyState = {
+      let state: CompanyState = {
         company: {
           name: input.name.trim(),
           does: input.does.trim(),
@@ -1016,7 +1134,28 @@ export function createPreviewApi(): RosterApi {
         playbookRuns: [],
         allowedSites: [],
       };
+      const starterId = input.starter?.trim();
+      if (starterId) {
+        const starter = findStarter(starterId);
+        if (!starter) throw new Error(`There is no starter company called "${starterId}". Pick Studio, Shop or Agency.`);
+        state = applyStarterToState(state, starter).state;
+      }
       return commit(state);
+    },
+    async applyStarter(starterId: string): Promise<StarterApplyResult> {
+      const state = require();
+      const starter = findStarter(starterId);
+      if (!starter) throw new Error(`There is no starter company called "${starterId.trim()}". Pick Studio, Shop or Agency.`);
+      const applied = applyStarterToState(state, starter);
+      const next = commit(applied.state);
+      return {
+        state: next,
+        message: applied.message,
+        addedHands: applied.addedHands,
+        addedChannels: applied.addedChannels,
+        addedJobs: applied.addedJobs,
+        renamed: applied.renamed,
+      };
     },
     async loadState() {
       return require();
@@ -2142,7 +2281,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.1.5';
+      const current = '0.1.6';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {

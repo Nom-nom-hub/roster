@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CompanyState, OllamaInfo, PositionView } from '../types';
 import { api } from '../lib/api';
 import { plainError } from '../lib/errors';
+import { STARTERS, firstJobFor, starterChannels } from '../lib/starters';
 import { BotFace, Icon, RosterMark } from './BotFace';
 
 const STEPS = [
   {
-    kicker: 'Question 1 of 5',
+    kicker: 'Question 1 of 6',
     title: 'What does your',
     accent: 'company do?',
     hint: 'One or two plain sentences. The hands read this before every answer, so they know the business.',
@@ -14,7 +15,7 @@ const STEPS = [
     placeholder: 'For example: We design brands for small shops and handle their print.',
   },
   {
-    kicker: 'Question 2 of 5',
+    kicker: 'Question 2 of 6',
     title: 'What do you want',
     accent: 'off your plate?',
     hint: 'Name the work you are tired of carrying. New hands get their duties from the positions you hire for, and they read this every morning.',
@@ -22,7 +23,7 @@ const STEPS = [
     placeholder: 'For example: Chasing late invoices, answering customer emails, posting on socials.',
   },
   {
-    kicker: 'Question 3 of 5',
+    kicker: 'Question 3 of 6',
     title: 'What should we call',
     accent: 'the company?',
     hint: 'Roster creates a company folder with a local database inside. You own the folder. Model keys, messages, jobs and approvals all stay in it.',
@@ -30,7 +31,7 @@ const STEPS = [
     placeholder: 'For example: Acme Studio',
   },
   {
-    kicker: 'Question 4 of 5',
+    kicker: 'Question 4 of 6',
     title: 'What should we call',
     accent: 'you?',
     hint: 'Hands use this name once in their instructions. You can change it later in Settings. Leave it blank and they will say “the owner”.',
@@ -38,12 +39,20 @@ const STEPS = [
     placeholder: 'For example: Alex Rivera',
   },
   {
-    kicker: 'Question 5 of 5',
+    kicker: 'Question 5 of 6',
     title: 'Pick a local',
     accent: 'model.',
     hint: 'Roster asks for no account and no key. It checks Ollama on this machine and lists the models you already have. Leave it blank and pick one later in Settings.',
     label: 'Local model',
     placeholder: 'Pick a model',
+  },
+  {
+    kicker: 'Step 6 of 6',
+    title: 'Start with a company',
+    accent: 'that already works.',
+    hint: 'Pick one to finish. Each adds real hands, channels and open jobs you can change later. Or start empty and build your own.',
+    label: 'Starter company',
+    placeholder: '',
   },
 ];
 
@@ -73,6 +82,7 @@ export function Setup({
   const fieldRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
 
   const current = STEPS[step];
+  const isStarterStep = step === STEPS.length - 1;
   const value = step === 0 ? does : step === 1 ? offPlate : step === 2 ? name : step === 3 ? ownerName : chosenModel;
 
   useEffect(() => {
@@ -122,7 +132,7 @@ export function Setup({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || isStarterStep) return;
     if (step < 4) {
       if (step < 3 && !value.trim()) {
         setError(step === 0 ? 'Say what the company does.' : step === 1 ? 'Say what you want off your plate.' : 'Give the company a name.');
@@ -135,6 +145,12 @@ export function Setup({
       setStep(step + 1);
       return;
     }
+    setError(null);
+    setStep(step + 1);
+  };
+
+  const finish = async (starter: string | null) => {
+    if (busy) return;
     if (!folder.trim()) {
       setError('Choose a folder for the company.');
       return;
@@ -146,7 +162,7 @@ export function Setup({
     setBusy(true);
     setError(null);
     try {
-      let state = await api.createCompany({ folder: folder.trim(), name, does, offPlate, ownerName });
+      let state = await api.createCompany({ folder: folder.trim(), name, does, offPlate, ownerName, starter });
       const model = chosenModel.trim();
       try {
         state = await api.saveSettings({
@@ -182,11 +198,11 @@ export function Setup({
         </span>
         <span className="eyebrow eyebrow--pill">
           <i className="eyebrow__dot" />
-          First run · 5 short questions
+          First run · 6 short steps
         </span>
       </header>
 
-      <main className="setup__card">
+      <main className={`setup__card${isStarterStep ? ' setup__card--starter' : ''}`}>
         <div className="setup__intro">
           <span className="eyebrow">{current.kicker}</span>
           <h1 className="setup__title">
@@ -269,7 +285,7 @@ export function Setup({
               />
               <span className="field__help">The hands call you this once, then say “the owner”. Company name: {name.trim() || 'your company'}.</span>
             </label>
-          ) : (
+          ) : step === 4 ? (
             <div className="setup__ollama">
               <div className="settings__allow-head">
                 <strong>Ollama on this machine</strong>
@@ -297,6 +313,51 @@ export function Setup({
                 </p>
               )}
             </div>
+          ) : (
+            <div className="setup__starter">
+              <div className="starter-cards">
+                {STARTERS.map((starter) => (
+                  <button
+                    key={starter.id}
+                    type="button"
+                    className="starter-card"
+                    disabled={busy}
+                    onClick={() => void finish(starter.id)}
+                    aria-label={`Start with ${starter.name}`}
+                  >
+                    <span className="starter-card__top">
+                      <strong>{starter.name}</strong>
+                      <span>{starter.hands.length} hands · {starter.jobs.length} jobs</span>
+                    </span>
+                    <span className="starter-card__line">{starter.line}</span>
+                    <span className="starter-card__label">Hands and first job</span>
+                    <span className="starter-card__hands">
+                      {starter.hands.map((hand) => {
+                        const job = firstJobFor(starter, hand.name);
+                        return (
+                          <span key={hand.name} className="starter-card__hand">
+                            <span className="starter-card__hand-top"><strong>{hand.name}</strong> · {hand.title}</span>
+                            <span className="starter-card__job">{job?.title ?? 'Open job'}</span>
+                          </span>
+                        );
+                      })}
+                    </span>
+                    <span className="starter-card__channels">
+                      Channels: {starterChannels(starter).map((channel) => `# ${channel}`).join(', ')}
+                    </span>
+                    <span className="starter-card__cta">
+                      {busy ? 'Creating the company…' : `Start with ${starter.name}`} <Icon name="arrow" size={14} />
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="starter-empty-row">
+                <button type="button" className="starter-empty" disabled={busy} onClick={() => void finish(null)}>
+                  Start empty
+                </button>
+                <span>No hands or jobs yet. You can hire and add jobs yourself.</span>
+              </div>
+            </div>
           )}
 
           {pointerError && !error ? (
@@ -318,19 +379,21 @@ export function Setup({
             ) : (
               <span />
             )}
-            <button type="submit" className="btn btn--dark btn--lg" disabled={busy || (step < 3 && !value.trim())}>
-              {busy ? 'Creating the company…' : step < 4 ? (
-                <>
-                  Continue <Icon name="arrow" size={16} />
-                </>
-              ) : (
-                'Create the company'
-              )}
-            </button>
+            {isStarterStep ? (
+              <span className="setup__actions-note">Pick one card above, or start empty.</span>
+            ) : (
+              <button type="submit" className="btn btn--dark btn--lg" disabled={busy || (step < 3 && !value.trim())}>
+                {busy ? 'Creating the company…' : (
+                  <>
+                    Continue <Icon name="arrow" size={16} />
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </form>
 
-        <div className="setup__faces" aria-hidden="true">
+        <div className="setup__faces" aria-hidden="true" style={isStarterStep ? { display: 'none' } : undefined}>
           {positions.map((p, index) => (
             <span key={p.id} className="setup__face" style={{ animationDelay: `${index * 0.35}s` }}>
               <BotFace bot={{ name: p.title, tone: p.tone, variant: p.variant }} size={44} live seed={`setup-${p.id}`} />
@@ -341,7 +404,7 @@ export function Setup({
       </main>
 
       <footer className="setup__foot">
-        <span>Six positions to hire from · local Ollama by default · your folder, your company</span>
+        <span>Three starter companies or start empty · local Ollama by default · your folder, your company</span>
         <span className="setup__foot-dot" />
         <span>v{__APP_VERSION__}</span>
       </footer>

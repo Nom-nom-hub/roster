@@ -3,6 +3,7 @@ import type { CompanyState, ServiceStatus, TestResult } from '../types';
 import { api } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { plainError } from '../lib/errors';
+import { STARTERS } from '../lib/starters';
 import { useCountUp } from '../hooks';
 import { Icon } from './BotFace';
 import { Modal } from './Modal';
@@ -38,6 +39,9 @@ export function SettingsModal({
   const [freshBusy, setFreshBusy] = useState(false);
   const [freshError, setFreshError] = useState<string | null>(null);
   const [freshBackup, setFreshBackup] = useState<string | null>(null);
+  const [starterBusy, setStarterBusy] = useState<string | null>(null);
+  const [starterLine, setStarterLine] = useState<string | null>(null);
+  const [starterError, setStarterError] = useState<string | null>(null);
   const [svc, setSvc] = useState<ServiceStatus | null>(null);
   const [svcBusy, setSvcBusy] = useState<string | null>(null);
   const [svcError, setSvcError] = useState<string | null>(null);
@@ -184,6 +188,23 @@ export function SettingsModal({
       notify('info', folder ? `Company folder: ${folder}` : 'Opened the company folder.');
     } catch (err) {
       notify('error', plainError(err));
+    }
+  };
+
+  const applyStarter = async (starterId: string) => {
+    if (starterBusy) return;
+    setStarterBusy(starterId);
+    setStarterLine(null);
+    setStarterError(null);
+    try {
+      const result = await api.applyStarter(starterId);
+      onState(result.state);
+      setStarterLine(result.message);
+      notify('ok', result.message);
+    } catch (err) {
+      setStarterError(plainError(err, 'Could not add the starter company. Try again.'));
+    } finally {
+      setStarterBusy(null);
     }
   };
 
@@ -602,6 +623,41 @@ export function SettingsModal({
           </div>
           {siteError ? (
             <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {siteError}</p>
+          ) : null}
+        </div>
+
+        <div className="settings__starter">
+          <div className="settings__allow-head">
+            <strong>Start from a starter company</strong>
+            <span className="mini-pill">Adds, never deletes</span>
+          </div>
+          <p className="field__help">
+            Adds the starter&apos;s hands, channels and open jobs to this company. Your current hands, jobs, chats and records stay. If a hand name is already on the team, the new hand gets a number and the line below says so.
+          </p>
+          <div className="settings__starter-grid">
+            {STARTERS.map((starter) => (
+              <button
+                key={starter.id}
+                type="button"
+                className="settings__starter-card"
+                disabled={starterBusy !== null}
+                onClick={() => void applyStarter(starter.id)}
+              >
+                <strong>{starterBusy === starter.id ? `Adding ${starter.name}…` : `Add ${starter.name}`}</strong>
+                <span>{starter.line}</span>
+                <small>{starter.hands.length} hands · {starter.channels.length} channels · {starter.jobs.length} jobs</small>
+              </button>
+            ))}
+          </div>
+          {starterLine ? (
+            <p className="form-note fresh-backup" role="status">
+              <Icon name="check" size={14} /> {starterLine}
+            </p>
+          ) : null}
+          {starterError ? (
+            <p className="form-note form-note--error" role="alert">
+              <Icon name="alert" size={14} /> {starterError}
+            </p>
           ) : null}
         </div>
 

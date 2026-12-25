@@ -496,7 +496,13 @@ export default function App() {
           setState(next);
           setView('chat');
           setChannel('general');
-          notify('ok', `${next.company.name} is ready. Hire your first hand.`);
+          const openJobs = next.jobs.filter((job) => !job.archived && job.status !== 'done').length;
+          notify(
+            'ok',
+            next.hands.length > 0
+              ? `${next.company.name} is ready with ${next.hands.length} hands and ${openJobs} open jobs.`
+              : `${next.company.name} is ready. Hire your first hand.`,
+          );
         }}
       />
     );

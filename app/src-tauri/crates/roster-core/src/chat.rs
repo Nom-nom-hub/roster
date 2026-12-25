@@ -614,7 +614,7 @@ pub fn system_prompt_with_since(
 
     // One short block about the hand's own workspace and what it can really do.
     out.push_str(&format!(
-        "Your machine: you work on your own machine, folder `{machine_folder}`. You can open pages, read and write files and run commands there. Your own workspace folder is `{machine_folder}`, and every file you make belongs there. File tools always return the real full path. Only say a file was saved when write_my_file or edit_my_file succeeded; if a write fails, tell the owner in one plain line why. If the browser cannot start, say so in one plain line and carry on with the rest of the job. You are a bot in this app, not a person.\n\n"
+        "Your machine: you work on your own machine, folder `{machine_folder}`. You can open pages, read and write files and run commands there. Every file you make belongs in that folder. File tools always return the real full path. Only say a file was saved when write_my_file or edit_my_file succeeded; if a write fails, tell the owner in one plain line why. If the browser cannot start, say so in one plain line and carry on with the rest of the job.\n\n"
     ));
 
     // Voice: built from role, tone and the hand's own past lines.
@@ -790,29 +790,42 @@ pub fn system_prompt_with_since(
         out.push_str("- (no open jobs)\n");
     }
     for job in open_jobs.iter().take(15) {
+        let owner = if job.owner_id == hand.id { "you" } else { job.owner_name.as_str() };
         out.push_str(&format!(
             "- #{} [{}] {}: {}\n",
             job.id,
             job.status,
-            job.owner_name,
+            owner,
             neutral(job.title.trim())
         ));
     }
     if open_jobs.len() > 15 {
         out.push_str(&format!("- (+{} more; use list_board)\n", open_jobs.len() - 15));
     }
-    if board_mode {
-        let owned: Vec<String> = open_jobs
+    let owned: Vec<&Job> = open_jobs
+        .iter()
+        .copied()
+        .filter(|j| j.owner_id == hand.id && (j.status == "open" || j.status == "doing"))
+        .collect();
+    if !owned.is_empty() && !board_mode {
+        let mut ids: Vec<String> = owned.iter().take(5).map(|j| format!("#{}", j.id)).collect();
+        if owned.len() > 5 {
+            ids.push(format!("(+{} more)", owned.len() - 5));
+        }
+        out.push_str(&format!(
+            "\nYour jobs now: {}. Take the next step and report briefly.\n",
+            ids.join(", ")
+        ));
+    }
+    if board_mode && !owned.is_empty() {
+        let list: Vec<String> = owned
             .iter()
-            .filter(|j| j.owner_id == hand.id && (j.status == "open" || j.status == "doing"))
             .map(|j| format!("#{} {} ({})", j.id, j.title, j.status))
             .collect();
-        if !owned.is_empty() {
-            out.push_str(&format!(
-                "\nBoard work now: the owner's message is the green light. Take these jobs you own now: {}. Move each one with move_job open -> doing -> done, put the real deliverable in the job detail, and report in two or three lines what moved. Do not ask questions.\n",
-                owned.join("; ")
-            ));
-        }
+        out.push_str(&format!(
+            "\nBoard work now: the owner's message is the green light. Take these jobs you own now: {}. Move each one with move_job open -> doing -> done, put the real deliverable in the job detail, and report in two or three lines what moved. Do not ask questions.\n",
+            list.join("; ")
+        ));
     }
     out
 }

@@ -18,6 +18,7 @@ import type {
   PlaybookStep,
   RestoreResult,
   SettingsInput,
+  StarterApplyResult,
   StartFreshResult,
   TestResult,
   UpdateInfo,
@@ -29,6 +30,7 @@ export interface RosterApi {
   bootstrap(): Promise<Bootstrap>;
   defaultCompanyDir(name: string): Promise<string>;
   createCompany(input: NewCompany): Promise<CompanyState>;
+  applyStarter(starter: string): Promise<StarterApplyResult>;
   loadState(): Promise<CompanyState>;
   hireHand(name: string, position: string, model: string, custom?: CustomRoleInput | null): Promise<CompanyState>;
   addJob(title: string, detail: string, ownerId: number): Promise<CompanyState>;
@@ -106,6 +108,7 @@ const tauriApi: RosterApi = {
   bootstrap: () => invoke<Bootstrap>('bootstrap'),
   defaultCompanyDir: (name) => invoke<string>('default_company_dir_for', { name }),
   createCompany: (input) => invoke<CompanyState>('create_company', { input }),
+  applyStarter: (starter) => invoke<StarterApplyResult>('apply_starter', { starter }),
   loadState: () => invoke<CompanyState>('load_state'),
   hireHand: (name, position, model, custom) => invoke<CompanyState>('hire_hand', { name, position, model, custom: custom ?? null }),
   addJob: (title, detail, ownerId) => invoke<CompanyState>('add_job', { title, detail, ownerId }),
@@ -253,7 +256,7 @@ function createBrowserApi(): RosterApi {
     running,
     port: running ? port : null,
     pid: running ? 4242 : null,
-    version: running ? '0.1.5' : null,
+    version: running ? '0.1.6' : null,
     uptimeMs: running ? Date.now() - started : null,
     databaseOpen: running ? true : null,
     state: running ? 'idle' : null,
@@ -281,7 +284,7 @@ function createBrowserApi(): RosterApi {
     ...base,
     async bootstrap() {
       const boot = await base.bootstrap();
-      return { ...boot, version: '0.1.5', state: boot.state ? localDefault(boot.state) : null };
+      return { ...boot, version: '0.1.6', state: boot.state ? localDefault(boot.state) : null };
     },
     async createCompany(input) {
       return localDefault(await base.createCompany(input));
@@ -292,7 +295,7 @@ function createBrowserApi(): RosterApi {
     async checkUpdate() {
       return {
         status: 'current',
-        currentVersion: '0.1.5',
+        currentVersion: '0.1.6',
         latestVersion: null,
         url: null,
         message: 'Roster runs fully on this machine. To update, run a newer installer.',

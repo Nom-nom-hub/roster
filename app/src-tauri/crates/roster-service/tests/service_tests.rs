@@ -165,7 +165,7 @@ fn service_starts_answers_health_and_refuses_missing_token() {
     let client = start_service(&folder);
 
     let health = client.health().unwrap();
-    assert_eq!(health.get("version").and_then(|v| v.as_str()), Some("0.1.5"));
+    assert_eq!(health.get("version").and_then(|v| v.as_str()), Some("0.1.6"));
     assert!(health.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) > 0);
     assert!(health.get("uptimeMs").is_some());
     assert!(health.get("databaseOpen").is_some());
@@ -393,5 +393,98 @@ fn app_gets_plain_line_when_service_is_down() {
     let health = client.health().unwrap_err();
     assert!(health.contains("The local service is not running"), "a stopped service gives a plain line: {health}");
 
+    fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn starter_company_through_service_adds_records_and_survives_restart() {
+    let folder = temp_dir("starter");
+    let client = start_service(&folder);
+    let created = client
+        .rpc(
+            "create_company",
+            json!({
+                "input": {
+                    "folder": folder.to_string_lossy(),
+                    "name": "Agency One",
+                    "does": "We plan campaigns for local businesses.",
+                    "offPlate": "Client follow-ups and invoices.",
+                    "ownerName": "Alex Rivera",
+                    "starter": "agency"
+                }
+            }),
+        )
+        .unwrap();
+    assert_eq!(created.get("hands").and_then(|v| v.as_array()).unwrap().len(), 4);
+    assert_eq!(created.get("jobs").and_then(|v| v.as_array()).unwrap().len(), 4);
+    assert!(created
+        .get("channels")
+        .and_then(|v| v.as_array())
+        .unwrap()
+        .iter()
+        .any(|c| c.get("name").and_then(|v| v.as_str()) == Some("campaigns")));
+
+    // Adding the same starter again keeps everything and renames the clashes.
+    let again = client.rpc("apply_starter", json!({ "starter": "agency" })).unwrap();
+    assert_eq!(again.get("addedHands").and_then(|v| v.as_i64()), Some(4));
+    assert_eq!(again.get("addedJobs").and_then(|v| v.as_i64()), Some(4));
+    let renamed = again.get("renamed").and_then(|v| v.as_array()).unwrap();
+    assert_eq!(renamed.len(), 4);
+    assert!(renamed.iter().any(|v| v.as_str() == Some("Zoe Kim -> Zoe Kim 2")));
+    let message = again.get("message").and_then(|v| v.as_str()).unwrap();
+    assert!(!message.contains('\n'));
+    assert!(message.contains("Zoe Kim -> Zoe Kim 2"));
+    let state = again.get("state").unwrap();
+    assert_eq!(state.get("hands").and_then(|v| v.as_array()).unwrap().len(), 8);
+    assert_eq!(state.get("jobs").and_then(|v| v.as_array()).unwrap().len(), 8);
+    let channel_names: Vec<String> = state
+        .get("channels")
+        .and_then(|v| v.as_array())
+        .unwrap()
+        .iter()
+        .filter_map(|c| c.get("name").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    assert_eq!(channel_names.iter().filter(|n| n.as_str() == "agency").count(), 1, "existing channel is kept, not duplicated");
+    stop_service(&client);
+
+    let restarted = start_service(&folder);
+    let state = restarted.rpc("load_state", json!({})).unwrap();
+    assert_eq!(state.get("hands").and_then(|v| v.as_array()).unwrap().len(), 8);
+    assert_eq!(state.get("jobs").and_then(|v| v.as_array()).unwrap().len(), 8);
+    assert!(state
+        .get("jobs")
+        .and_then(|v| v.as_array())
+        .unwrap()
+        .iter()
+        .all(|j| j.get("status").and_then(|v| v.as_str()) == Some("open")));
+    stop_service(&restarted);
+    fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn starter_empty_through_service_creates_nothing() {
+    let folder = temp_dir("starter-empty");
+    let client = start_service(&folder);
+    let created = client
+        .rpc(
+            "create_company",
+            json!({
+                "input": {
+                    "folder": folder.to_string_lossy(),
+                    "name": "Plain Co",
+                    "does": "We make things.",
+                    "offPlate": "Paperwork.",
+                    "ownerName": "Alex Rivera",
+                    "starter": ""
+                }
+            }),
+        )
+        .unwrap();
+    assert!(created.get("hands").and_then(|v| v.as_array()).unwrap().is_empty());
+    assert!(created.get("jobs").and_then(|v| v.as_array()).unwrap().is_empty());
+    assert_eq!(created.get("channels").and_then(|v| v.as_array()).unwrap().len(), 1);
+    let bad = client.rpc("apply_starter", json!({ "starter": "bakery" }));
+    assert!(bad.is_err(), "an unknown starter is refused plainly");
+    stop_service(&client);
     fs::remove_dir_all(&folder).ok();
 }
