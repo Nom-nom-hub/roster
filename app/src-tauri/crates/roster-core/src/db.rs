@@ -264,8 +264,12 @@ fn migrate_conn(conn: &Connection) -> Result<(), String> {
         ("playbook_run_id", "ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER"),
     ] {
         if !approval_columns.iter().any(|c| c == name) {
-            conn.execute(ddl, [])
-                .map_err(|e| format!("Could not add the approval column {name}: {e}"))?;
+            if let Err(e) = conn.execute(ddl, []) {
+                // Another connection may add the column at the same moment.
+                if name != "playbook_run_id" || !e.to_string().contains("duplicate column name") {
+                    return Err(format!("Could not add the approval column {name}: {e}"));
+                }
+            }
         }
     }
     conn.execute_batch(

@@ -98,8 +98,12 @@ pub fn ensure_tables(conn: &Connection) -> Result<(), String> {
         )
         .unwrap_or(0);
     if has_run_col == 0 {
-        conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", [])
-            .map_err(|e| format!("Could not add the playbook run column: {e}"))?;
+        if let Err(e) = conn.execute("ALTER TABLE approvals ADD COLUMN playbook_run_id INTEGER", []) {
+            // Another connection may add the column at the same moment.
+            if !e.to_string().contains("duplicate column name") {
+                return Err(format!("Could not add the playbook run column: {e}"));
+            }
+        }
     }
     Ok(())
 }
