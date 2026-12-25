@@ -37,7 +37,15 @@ export default function App() {
   const [errors, setErrors] = useState<ChatError[]>([]);
   const [siteRequests, setSiteRequests] = useState<SiteRequest[]>([]);
   const [activeRequests, setActiveRequests] = useState<ActiveRequest[]>([]);
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [update] = useState<UpdateInfo | null>({
+    status: 'current',
+    currentVersion: __APP_VERSION__,
+    latestVersion: null,
+    url: null,
+    message: 'Roster runs fully on this machine. To update, run a newer installer.',
+  });
+  const [serviceLine, setServiceLine] = useState<string | null>(null);
+  const prevServiceRunning = useRef<boolean | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [modal, setModal] = useState<null | 'hire' | 'settings'>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -90,35 +98,56 @@ export default function App() {
     return () => media.removeEventListener('change', onChange);
   }, []);
 
-  // Startup and every six hours: open the company and run a visible update check.
+  // Open the company on startup. Nothing calls out to the internet here.
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Watch the local service. If it crashes while the window is open, restart it
+  // once and say so in one plain line. A stop from Settings stays stopped.
+  const hasCompany = Boolean(state);
+  useEffect(() => {
+    if (!hasCompany) return;
     let alive = true;
-    const check = () => {
-      api
-        .checkUpdate()
-        .then((info) => {
-          if (alive) setUpdate(info);
-        })
-        .catch((err) => {
-          if (alive) {
-            setUpdate({
-              status: 'error',
-              currentVersion: '',
-              latestVersion: null,
-              url: null,
-              message: `Update check failed: ${String(err)}`,
-            });
+    const check = async () => {
+      try {
+        const health = await api.serviceHealth!();
+        if (!alive) return;
+        const was = prevServiceRunning.current;
+        prevServiceRunning.current = health.running;
+        if (health.running) {
+          setServiceLine(null);
+          return;
+        }
+        const manual = window.sessionStorage.getItem('roster-service-manual-stop') === '1';
+        if (manual) {
+          setServiceLine('The local service is stopped. Press Start in Settings to run it again.');
+          return;
+        }
+        if (was === true) {
+          try {
+            await api.restartService!();
+            if (!alive) return;
+            prevServiceRunning.current = true;
+            setServiceLine('The local service stopped. I restarted it.');
+            notify('info', 'The local service stopped. I restarted it.');
+          } catch (err) {
+            if (alive) setServiceLine(`The local service is not running. ${String(err)}`);
           }
-        });
+        } else {
+          setServiceLine(`The local service is not running. ${health.message}`);
+        }
+      } catch (err) {
+        if (alive) setServiceLine(`The local service is not running. ${String(err)}`);
+      }
     };
-    check();
-    const timer = window.setInterval(check, 6 * 60 * 60 * 1000);
+    void check();
+    const timer = window.setInterval(check, 5000);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [load]);
+  }, [hasCompany, notify]);
 
   const refresh = useCallback(async () => {
     try {
@@ -382,7 +411,7 @@ export default function App() {
       case 'none':
         return `No release published yet · v${update.currentVersion}`;
       default:
-        return `Update check: offline · v${update.currentVersion || '0.0.15'}`;
+        return `Update check: offline · v${update.currentVersion || __APP_VERSION__}`;
     }
   })();
 
@@ -512,6 +541,19 @@ export default function App() {
           </button>
         </div>
       </header>
+      {serviceLine ? (
+        <div className="service-line" role="status">
+          <Icon name="alert" size={14} /> {serviceLine}
+        </div>
+      ) : null}
+      {state && !state.settings.model.trim() && state.hands.length > 0 ? (
+        <div className="service-line" role="status">
+          <Icon name="alert" size={14} /> No model is selected yet. Start Ollama on this machine and pick a model in Settings.
+          <button type="button" className="btn btn--light btn--small" onClick={() => setModal('settings')}>
+            Open Settings
+          </button>
+        </div>
+      ) : null}
 
       <div className="shell">
         <Sidebar

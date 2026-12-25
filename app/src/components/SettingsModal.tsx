@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { CompanyState, TestResult } from '../types';
+import type { CompanyState, ServiceStatus, TestResult } from '../types';
 import { api } from '../lib/api';
-import { formatMoney } from '../lib/format';
+import { formatBytes, formatMoney } from '../lib/format';
 import { useCountUp } from '../hooks';
 import { Icon } from './BotFace';
 import { Modal } from './Modal';
@@ -37,6 +37,43 @@ export function SettingsModal({
   const [freshBusy, setFreshBusy] = useState(false);
   const [freshError, setFreshError] = useState<string | null>(null);
   const [freshBackup, setFreshBackup] = useState<string | null>(null);
+  const [svc, setSvc] = useState<ServiceStatus | null>(null);
+  const [svcBusy, setSvcBusy] = useState<string | null>(null);
+  const [svcError, setSvcError] = useState<string | null>(null);
+
+  const refreshSvc = async () => {
+    try {
+      setSvc(await api.serviceStatus!());
+      setSvcError(null);
+    } catch (err) {
+      setSvcError(String(err));
+    }
+  };
+
+  useEffect(() => {
+    void refreshSvc();
+  }, []);
+
+  const runSvc = async (kind: 'start' | 'stop' | 'restart' | 'autostart', work: () => Promise<ServiceStatus>) => {
+    if (svcBusy) return;
+    setSvcBusy(kind);
+    setSvcError(null);
+    try {
+      const next = await work();
+      setSvc(next);
+      if (kind === 'stop') {
+        window.sessionStorage.setItem('roster-service-manual-stop', '1');
+        notify('info', 'The local service stopped. Work resumes when you press Start.');
+      } else {
+        if (kind !== 'autostart') window.sessionStorage.removeItem('roster-service-manual-stop');
+        notify('ok', kind === 'restart' ? 'The local service restarted.' : kind === 'start' ? 'The local service started.' : 'Sign-in start updated.');
+      }
+    } catch (err) {
+      setSvcError(String(err));
+    } finally {
+      setSvcBusy(null);
+    }
+  };
 
   const startFresh = async () => {
     if (freshBusy) return;
@@ -168,11 +205,63 @@ export function SettingsModal({
   return (
     <Modal
       title="Settings"
-      subtitle="Your key, your model, your spend cap. Everything is stored in your company folder."
+      subtitle="Your local service, your model, your spend cap. Everything is stored on this machine in your company folder."
       onClose={onClose}
       wide
     >
       <form className="settings" onSubmit={save}>
+        <div className="settings__service">
+          <div className="settings__allow-head">
+            <strong>Local service</strong>
+            <button type="button" className="btn btn--ghost btn--small" disabled={svcBusy !== null} onClick={() => void refreshSvc()}>
+              <Icon name="refresh" size={12} /> Refresh
+            </button>
+          </div>
+          <p className="settings__service-line" role="status">
+            <i className={`service-dot ${svc?.running ? 'is-on' : ''}`} aria-hidden="true" />
+            {svc ? (svc.running ? `Local service: running, port ${svc.port}` : 'Local service: not running') : 'Local service: checking…'}
+            {svc?.running && svc.state ? ` · ${svc.state}` : ''}
+            {svc?.running && svc.version ? ` · v${svc.version}` : ''}
+          </p>
+          <div className="settings__service-actions">
+            <button type="button" className="btn btn--light btn--small" disabled={svcBusy !== null || svc?.running !== false} onClick={() => void runSvc('start', () => api.startService!())}>
+              {svcBusy === 'start' ? 'Starting…' : 'Start'}
+            </button>
+            <button type="button" className="btn btn--light btn--small" disabled={svcBusy !== null || !svc?.running} onClick={() => void runSvc('stop', () => api.stopService!())}>
+              {svcBusy === 'stop' ? 'Stopping…' : 'Stop'}
+            </button>
+            <button type="button" className="btn btn--light btn--small" disabled={svcBusy !== null} onClick={() => void runSvc('restart', () => api.restartService!())}>
+              {svcBusy === 'restart' ? 'Restarting…' : 'Restart'}
+            </button>
+          </div>
+          {svc?.platform === 'windows' ? (
+            <div className="settings__autostart">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(svc?.autostart)}
+                className={`machine-switch ${svc?.autostart ? 'is-on' : ''}`}
+                disabled={svcBusy !== null}
+                onClick={() => void runSvc('autostart', () => api.setServiceAutostart!(!svc?.autostart))}
+              >
+                <span className="machine-switch__dot" />
+                <span>{svc?.autostart ? 'On' : 'Off'}</span>
+              </button>
+              <span>Start Roster service when I sign in</span>
+            </div>
+          ) : null}
+          <p className="settings__diagnostics">
+            <strong>Diagnostics</strong> · Data folder: <code>{svc?.dataFolder ?? '—'}</code> · Database check: <b>{svc?.databaseCheck ?? '—'}</b> · Ollama:{' '}
+            <b>{svc?.ollamaReachable == null ? '—' : svc.ollamaReachable ? `reachable (${svc.ollamaModels.length} ${svc.ollamaModels.length === 1 ? 'model' : 'models'})` : 'not reachable'}</b> · Disk free: <b>{svc?.diskFreeBytes != null ? formatBytes(svc.diskFreeBytes) : '—'}</b>
+          </p>
+          {svc?.ollamaReachable === false && svc.ollamaMessage ? (
+            <p className="field__help">{svc.ollamaMessage}</p>
+          ) : null}
+          {svcError ? (
+            <p className="form-note form-note--error" role="alert"><Icon name="alert" size={14} /> {svcError}</p>
+          ) : null}
+        </div>
+
         <div className="settings__spend">
           <div className="settings__spend-top">
             <div>
@@ -211,7 +300,7 @@ export function SettingsModal({
               className="field__input field__input--mono"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://api.openai.com/v1"
+              placeholder="http://127.0.0.1:11434/v1"
               spellCheck={false}
               autoComplete="off"
             />
@@ -226,7 +315,7 @@ export function SettingsModal({
               className="field__input field__input--mono"
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              placeholder="gpt-4o-mini"
+              placeholder="e.g. llama3.2 (pick one from Ollama)"
               spellCheck={false}
               autoComplete="off"
             />
