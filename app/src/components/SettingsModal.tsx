@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { CompanyState, ServiceStatus, TestResult } from '../types';
 import { api } from '../lib/api';
 import { formatMoney } from '../lib/format';
+import { plainError } from '../lib/errors';
 import { useCountUp } from '../hooks';
 import { Icon } from './BotFace';
 import { Modal } from './Modal';
@@ -54,7 +55,7 @@ export function SettingsModal({
       setSvc(await api.serviceStatus!());
       setSvcError(null);
     } catch (err) {
-      setSvcError(String(err));
+      setSvcError(plainError(err));
     }
   };
 
@@ -77,7 +78,7 @@ export function SettingsModal({
         notify('ok', kind === 'restart' ? 'The local service restarted.' : kind === 'start' ? 'The local service started.' : 'Sign-in start updated.');
       }
     } catch (err) {
-      setSvcError(String(err));
+      setSvcError(plainError(err));
     } finally {
       setSvcBusy(null);
     }
@@ -104,7 +105,7 @@ export function SettingsModal({
       setBackupChanged(result.changedDuringCopy);
       notify(result.changedDuringCopy ? 'info' : 'ok', result.message);
     } catch (err) {
-      setBackupError(String(err));
+      setBackupError(plainError(err));
     } finally {
       setBackupBusy(false);
     }
@@ -118,7 +119,7 @@ export function SettingsModal({
       const picked = await api.chooseBackupFile();
       if (picked) setRestoreFile(picked);
     } catch (err) {
-      setRestoreError(String(err));
+      setRestoreError(plainError(err));
     }
   };
 
@@ -135,7 +136,7 @@ export function SettingsModal({
       notify('ok', result.message);
       await refreshSvc();
     } catch (err) {
-      setRestoreError(String(err));
+      setRestoreError(plainError(err));
     } finally {
       setRestoreBusy(false);
     }
@@ -145,7 +146,7 @@ export function SettingsModal({
   const serviceLine = svc
     ? svc.running
       ? `The local service is running on port ${svc.port}.`
-      : 'The local service is not running.'
+      : `The local service is not running. ${plainError(svc.message, '')}`.trim()
     : 'Checking the local service…';
   const modelLine = `Model: ${s.model.trim() || 'no model chosen yet'}${s.baseUrl.trim() ? ` at ${s.baseUrl.trim()}` : ''}.`;
   const computerLines = [
@@ -154,7 +155,7 @@ export function SettingsModal({
     modelLine,
     `Hands: ${state.hands.length}`,
     `Jobs running: ${runningJobs}`,
-    ...(svc?.lastError ? [`Last error: ${svc.lastError}`] : []),
+    ...(svc?.lastError ? [`Last error: ${plainError(svc.lastError)}`] : []),
   ];
 
   const copyDetails = async () => {
@@ -182,7 +183,7 @@ export function SettingsModal({
       const folder = await api.openDataFolder();
       notify('info', folder ? `Company folder: ${folder}` : 'Opened the company folder.');
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     }
   };
 
@@ -201,7 +202,7 @@ export function SettingsModal({
       setFreshConfirm('');
       notify('ok', `Started fresh. Backup saved at ${result.backupPath}`);
     } catch (err) {
-      setFreshError(String(err));
+      setFreshError(plainError(err));
     } finally {
       setFreshBusy(false);
     }
@@ -221,7 +222,7 @@ export function SettingsModal({
       setSiteInput('');
       notify('ok', 'Site allowed for playbook steps');
     } catch (err) {
-      setSiteError(String(err));
+      setSiteError(plainError(err));
     } finally {
       setSiteBusy(false);
     }
@@ -236,7 +237,7 @@ export function SettingsModal({
       onState(next);
       notify('info', `${host} removed from the allowed sites`);
     } catch (err) {
-      setSiteError(String(err));
+      setSiteError(plainError(err));
     } finally {
       setSiteBusy(false);
     }
@@ -271,7 +272,7 @@ export function SettingsModal({
       const result = await api.testProvider(input());
       setTest(result);
     } catch (err) {
-      setTest({ ok: false, message: String(err), reply: '', model: model.trim(), latencyMs: 0 });
+      setTest({ ok: false, message: plainError(err, 'The connection test failed. Check the base URL and model, then try again.'), reply: '', model: model.trim(), latencyMs: 0 });
     } finally {
       setTesting(false);
     }
@@ -308,7 +309,7 @@ export function SettingsModal({
       notify('ok', 'Settings saved');
       onClose();
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
       setBusy(false);
     }
   };
@@ -379,7 +380,7 @@ export function SettingsModal({
             <p>{modelLine}</p>
             <p>Hands: {state.hands.length}</p>
             <p>Jobs running: {runningJobs}</p>
-            {svc?.lastError ? <p>Last error: {svc.lastError}</p> : null}
+            {svc?.lastError ? <p>Last error: {plainError(svc.lastError)}</p> : null}
           </div>
           <div className="settings__service-actions">
             <button type="button" className="btn btn--light btn--small" onClick={() => void copyDetails()}>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CompanyState, MachineInspect, MachineView } from '../types';
 import { api } from '../lib/api';
 import { formatBytes, formatWhen } from '../lib/format';
+import { plainError } from '../lib/errors';
 import { BotFace, Icon } from './BotFace';
 
 /**
@@ -64,7 +65,7 @@ export function Machines({
     try {
       await work();
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setBusyId(null);
     }
@@ -86,7 +87,7 @@ export function Machines({
       } catch (err) {
         setInspect(null);
         setInspectId(handId);
-        setInspectError(String(err));
+        setInspectError(plainError(err));
       }
     });
 

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { CompanyState, Job } from '../types';
 import { api } from '../lib/api';
+import { plainError } from '../lib/errors';
 import { Icon } from './BotFace';
 
 function whenText(ms: number): string {
@@ -77,7 +78,7 @@ export function JobScheduleEditor({
       onState(next);
       notify('ok', 'Schedule saved');
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
     } finally {
       setBusy(false);
     }
@@ -92,7 +93,7 @@ export function JobScheduleEditor({
       onState(next);
       notify('info', 'Schedule removed');
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
     } finally {
       setBusy(false);
     }

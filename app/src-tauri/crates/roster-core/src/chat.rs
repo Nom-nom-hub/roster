@@ -20,8 +20,8 @@ use crate::tools::{dispatch_tool_at, summarize_tool};
 pub type EventSink = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 
 const MAX_TOOL_ROUNDS: usize = 35;
-/// Most hand replies one owner message can start in # general.
-pub const MAX_HAND_REPLIES: usize = 4;
+/// Most hand replies one owner message can start in a room.
+pub const MAX_HAND_REPLIES: usize = 8;
 /// Longest chat message before a reply is split at a clean boundary.
 pub const MAX_MESSAGE_CHARS: usize = 1500;
 
@@ -440,9 +440,11 @@ pub fn pick_responders(hands: &[Hand], channel: &str, text: &str) -> Vec<Hand> {
 }
 
 /// Decide who answers, with optional explicit recipients picked in the composer.
-/// Explicit picks come first in the order given, then @mentions add hands,
-/// then @everyone or a group address adds the whole team. One message starts
-/// at most four hands; direct chats with one hand still go to that hand.
+/// Explicit picks come first in the order given, then @mentions add hands.
+/// A plain message with no name goes to the whole room: the right desk leads
+/// on its topic, every other hand gets a turn, and the Chief of Staff wraps up
+/// last. The room starts at most eight hands. Direct chats with one hand still
+/// go to that hand only.
 pub fn pick_responders_with(hands: &[Hand], channel: &str, text: &str, recipients: Option<&[i64]>) -> Vec<Hand> {
     if let Some(rest) = channel.strip_prefix("hand-") {
         if let Ok(id) = rest.parse::<i64>() {
@@ -479,9 +481,11 @@ pub fn pick_responders_with(hands: &[Hand], channel: &str, text: &str, recipient
             picked.push(hand);
         }
     }
-    if picked.is_empty() && addresses_group(text) {
+    if picked.is_empty() {
+        // A plain message goes to the room. The right desk answers first; the
+        // rest of the team gets its turn and each hand stays silent when it has
+        // nothing real to add. The Chief of Staff wraps up last.
         let mut team = ordered_team(hands);
-        // A clear topic owner answers first and the Chief of Staff wraps up last.
         if let Some(owner) = topic_owner(hands, text) {
             if owner.position != "chief-of-staff" {
                 let chief = team.iter().find(|h| h.position == "chief-of-staff").cloned();
@@ -500,14 +504,8 @@ pub fn pick_responders_with(hands: &[Hand], channel: &str, text: &str, recipient
         }
         picked = team;
     }
-    if !picked.is_empty() {
-        picked.truncate(MAX_HAND_REPLIES);
-        return picked;
-    }
-    if let Some(chief) = hands.iter().find(|h| h.position == "chief-of-staff") {
-        return vec![chief.clone()];
-    }
-    vec![hands[0].clone()]
+    picked.truncate(MAX_HAND_REPLIES);
+    picked
 }
 
 fn now_date() -> String {
@@ -650,14 +648,14 @@ pub fn system_prompt_with_since(
     out.push_str("- A job on the board is the green light: create, move and finish jobs without approval. Act first, then report in two or three lines.\n");
     out.push_str("- Answer about your own abilities from your live tool list. Never say you have no tools, no browser or no internet. If something is truly out of reach, say what it is and the one thing that would fix it.\n");
     out.push_str("- Read the board or your role records only when the owner's message is about them, not on every turn. Never add a job that already exists; update the existing job instead.\n");
-    out.push_str("- Work your own jobs: move_job open -> doing -> done, with the real deliverable in detail. assign_job to the hand whose role owns the work.\n");
-    out.push_str("- Pass work with hand_off_job: the job, a short note and your files go with it. The other hand becomes its one owner, wakes, picks it up, and the job shows who it waits on.\n");
+    out.push_str("- Work your own jobs: move_job open -> doing -> done, with the real deliverable. assign_job to the hand whose role owns the work.\n");
+    out.push_str("- Pass work with hand_off_job: the job, a short note and your files go with it. The other hand becomes its one owner and wakes.\n");
     out.push_str("- One owner per job. Before you build a page, file or draft, check the board first with list_board or search_board so two hands never build the same page.\n");
     out.push_str("- Pick a look that fits a real company and build it. Never ask the owner to define 'serious company'.\n");
-    out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that leaves the app in request_approval.\n");
+    out.push_str("- Never claim an email, message, post or payment was sent or went out. There is no email or internet here. Put anything that leaves the app in request_approval. Never say you checked the board, ledger or inbox unless its tool ran this turn.\n");
     out.push_str("- A card shows the owner your exact words, and the owner can edit them before deciding; the edited text is final. Only a real card that the owner approved counts as a decision, never a draft or a chat line.\n");
-    out.push_str("- Keep real records in your role tools, never invent one or touch another role's records.\n");
-    out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Use report_incident only for a real broken rule with consequences, in one short line, and never spiral into apologies.\n");
+    out.push_str("- Keep real records in your role tools, never invent or touch another role's records.\n");
+    out.push_str("- Reply in plain text; never print tool arguments, JSON or code. Use report_incident only for a real broken rule, in one short line; never spiral into apologies.\n");
     out.push_str("- How hands talk: one owner per topic answers first, no roll call, pass work by name, no restating another hand, cap at 1 to 3 sentences. A joke gets a short human reply, never a legal restatement or \"tell me what's wrong and I'll fix it\"; the Chief of Staff wraps up once.\n");
     out.push_str("- Only the Chief of Staff carries what is waiting on the owner; other hands call waiting_on_owner only when asked. Never repeat a pending ask listed under \"You already told the owner\".\n\n");
 
@@ -1376,6 +1374,127 @@ fn contains_raw_tool_error(text: &str) -> bool {
     })
 }
 
+/// The source a real read tool can honestly report.
+fn checked_source_for_tool(name: &str) -> Option<&'static str> {
+    match name {
+        "list_board" | "search_board" => Some("board"),
+        "finance_records" => Some("ledger"),
+        "support_records" => Some("inbox"),
+        _ => None,
+    }
+}
+
+fn lower_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_string())
+        .collect()
+}
+
+fn phrase_at(words: &[String], start: usize, phrase: &str) -> bool {
+    let parts: Vec<&str> = phrase.split_whitespace().collect();
+    start + parts.len() <= words.len()
+        && parts.iter().enumerate().all(|(offset, word)| words[start + offset] == *word)
+}
+
+/// True when one sentence says the hand checked a source. A negated claim
+/// ("I did not check the board") and a future offer ("I will check the board")
+/// do not count as a claim.
+fn sentence_claims_source(sentence: &str, source: &str) -> bool {
+    let phrases: &[&str] = match source {
+        "board" => &["board"],
+        "ledger" => &["ledger", "finance records", "books"],
+        "inbox" => &["inbox", "support records"],
+        _ => return false,
+    };
+    let words = lower_words(sentence);
+    let verbs = [
+        "checked", "reviewed", "read", "scanned", "opened", "searched", "examined", "audited",
+        "looked", "went", "pulled", "dug",
+    ];
+    for index in 0..words.len() {
+        if !phrases.iter().any(|phrase| phrase_at(&words, index, phrase)) {
+            continue;
+        }
+        // Active voice: "I checked the board", "we looked at the ledger".
+        let low = index.saturating_sub(9);
+        for verb in low..index {
+            if !verbs.contains(&words[verb].as_str()) {
+                continue;
+            }
+            let subject_low = verb.saturating_sub(4);
+            let Some(subject) = (subject_low..verb).rev().find(|&i| words[i] == "i" || words[i] == "we") else {
+                continue;
+            };
+            let negated = words[subject + 1..verb]
+                .iter()
+                .any(|w| w == "not" || w == "never" || w.ends_with("n't"));
+            if !negated {
+                return true;
+            }
+        }
+        // Passive voice: "the board was checked", "the ledger has been reviewed".
+        let high = (index + 4).min(words.len().saturating_sub(1));
+        for aux in (index + 1)..=high {
+            if matches!(words[aux].as_str(), "was" | "were" | "been") {
+                let start = aux + 1;
+                let verb_high = (aux + 3).min(words.len().saturating_sub(1));
+                if start <= verb_high && words[start..=verb_high].iter().any(|w| verbs.contains(&w.as_str())) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Sources a reply claims to have checked without a real successful tool call.
+pub fn unverified_check_sources(reply: &str, checked: &[&str]) -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    for source in ["board", "ledger", "inbox"] {
+        if checked.contains(&source) {
+            continue;
+        }
+        if sentence_parts(reply).iter().any(|sentence| sentence_claims_source(sentence, source)) {
+            missing.push(source);
+        }
+    }
+    missing
+}
+
+/// Replace any sentence that claims an unchecked source with one plain line.
+/// A reply can never report a check that did not run.
+pub fn sanitize_unverified_checks(reply: &str, checked: &[&str]) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    let mut missing: Vec<&'static str> = Vec::new();
+    for sentence in sentence_parts(reply) {
+        let mut bad = false;
+        for source in ["board", "ledger", "inbox"] {
+            if !checked.contains(&source) && sentence_claims_source(&sentence, source) {
+                if !missing.contains(&source) {
+                    missing.push(source);
+                }
+                bad = true;
+            }
+        }
+        if !bad {
+            kept.push(sentence);
+        }
+    }
+    if missing.is_empty() {
+        return reply.trim().to_string();
+    }
+    let labels: Vec<String> = missing.iter().map(|source| format!("the {source}")).collect();
+    let list = match labels.len() {
+        1 => labels[0].clone(),
+        2 => format!("{} or {}", labels[0], labels[1]),
+        _ => format!("{} or {}", labels[..labels.len() - 1].join(", "), labels[labels.len() - 1]),
+    };
+    kept.push(format!("I did not check {list} just now."));
+    kept.join(" ").trim().to_string()
+}
+
 fn is_list_line(line: &str) -> bool {
     let t = line.trim_start();
     if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("• ") {
@@ -1660,6 +1779,7 @@ async fn run_hand_turn(
     let mut worked = false;
     let mut nudged = false;
     let mut made_tool_call = false;
+    let mut checked_sources: Vec<&'static str> = Vec::new();
     let mut tool_actions: Vec<ToolAction> = Vec::new();
     let mut write_failure: Option<(String, String)> = None;
     let mut last_fail: Option<(String, u32)> = None;
@@ -2064,6 +2184,13 @@ async fn run_hand_turn(
             };
             // Any tool call counts as work; a failed write must not trigger a nudge.
             made_tool_call = true;
+            if ok {
+                if let Some(source) = checked_source_for_tool(&call.function.name) {
+                    if !checked_sources.contains(&source) {
+                        checked_sources.push(source);
+                    }
+                }
+            }
             if ok && (call.function.name == "move_job" || call.function.name == "add_job") {
                 worked = true;
             }
@@ -2197,6 +2324,9 @@ async fn run_hand_turn(
         // plain words and keep the job free of a file claim.
         trimmed = format!("I could not save {target}: {reason}.");
     }
+    // A reply that claims a check must match a real successful tool call in
+    // this turn. Otherwise the claim is replaced with a plain denial.
+    trimmed = sanitize_unverified_checks(&trimmed, &checked_sources);
     if trimmed.is_empty() || contains_raw_tool_error(&trimmed) {
         // caller retries once silently, then posts one plain line.
         sink(ChatEvent::TurnEnd {

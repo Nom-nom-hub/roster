@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CompanyState, OllamaInfo, PositionView } from '../types';
 import { api } from '../lib/api';
+import { plainError } from '../lib/errors';
 import { BotFace, Icon, RosterMark } from './BotFace';
 
 const STEPS = [
@@ -86,7 +87,7 @@ export function Setup({
         setOllama(info);
         if (info.models.length > 0 && !chosenModel) setChosenModel(info.models[0]);
       })
-      .catch((err) => setOllama({ reachable: false, models: [], message: String(err) }))
+      .catch((err) => setOllama({ reachable: false, models: [], message: plainError(err, 'Could not check Ollama on this machine. You can still create the company and pick a model later in Settings.') }))
       .finally(() => setOllamaBusy(false));
   };
 
@@ -162,7 +163,7 @@ export function Setup({
       }
       onCreated(state);
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err, 'Could not create the company. Try again.'));
       setBusy(false);
     }
   };

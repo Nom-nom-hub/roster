@@ -3,6 +3,7 @@ import type { Approval, CompanyState, PositionView, Rule } from '../types';
 import type { LiveDeskItem } from '../lib/liveDesks';
 import { api } from '../lib/api';
 import { KIND_LABEL, formatTime, formatWhen } from '../lib/format';
+import { plainError } from '../lib/errors';
 import { BotFace, Icon } from './BotFace';
 import { LiveDesks } from './LiveDesks';
 
@@ -140,7 +141,7 @@ export function SidePanel({
       if (expandedId === approval.id) setExpandedId(null);
       notify('info', approval.status === 'pending' ? 'Pending card deleted.' : 'Removed from approval history.');
     } catch (err) {
-      setApprovalError(String(err));
+      setApprovalError(plainError(err));
     } finally {
       setBusyId(null);
     }
@@ -197,7 +198,7 @@ export function SidePanel({
       setExpandedId((current) => (current === approval.id ? null : current));
       notify('info', `Undone: "${approval.title}" is pending again. Nothing is recorded.`);
     } catch (err) {
-      setApprovalError(String(err));
+      setApprovalError(plainError(err));
     } finally {
       setBusyId(null);
     }
@@ -211,7 +212,7 @@ export function SidePanel({
       onState(next);
       notify('ok', `Marked "${approval.title}" as done by you.`);
     } catch (err) {
-      setApprovalError(String(err));
+      setApprovalError(plainError(err));
     } finally {
       setBusyId(null);
     }
@@ -254,7 +255,7 @@ export function SidePanel({
       }
       setEditingId(null);
     } catch (err) {
-      setApprovalError(String(err));
+      setApprovalError(plainError(err));
     } finally {
       setBusyId(null);
     }
@@ -273,7 +274,7 @@ export function SidePanel({
       notify('info', 'Saved the hire card. It still waits for sign-off.');
       setEditingId(null);
     } catch (err) {
-      setApprovalError(String(err));
+      setApprovalError(plainError(err));
     } finally {
       setBusyId(null);
     }
@@ -294,7 +295,7 @@ export function SidePanel({
       setNewRule('');
       notify('ok', 'Rule added to the handbook');
     } catch (err) {
-      setRuleError(String(err));
+      setRuleError(plainError(err));
     } finally {
       setRuleBusy(false);
     }
@@ -313,7 +314,7 @@ export function SidePanel({
       setEditingRule(null);
       notify('ok', 'Rule saved');
     } catch (err) {
-      setRuleError(String(err));
+      setRuleError(plainError(err));
     } finally {
       setRuleBusy(false);
     }
@@ -327,7 +328,7 @@ export function SidePanel({
       onState(next);
       notify('info', 'Rule deleted');
     } catch (err) {
-      setRuleError(String(err));
+      setRuleError(plainError(err));
     } finally {
       setRuleBusy(false);
     }
@@ -775,7 +776,7 @@ export function SidePanel({
       </section>
 
       {/* --------------------------------------------------------- handbook */}
-      <section className="side-section">
+      <section className="side-section" id="handbook-section">
         <div className="side-head">
           <strong>Handbook</strong>
           <span className="mini-pill">{state.rules.length} rules</span>

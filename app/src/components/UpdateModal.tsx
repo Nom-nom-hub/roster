@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { UpdateInfo } from '../types';
 import { api } from '../lib/api';
+import { plainError } from '../lib/errors';
 import { Icon } from './BotFace';
 import { Modal } from './Modal';
 
@@ -33,7 +34,7 @@ export function UpdateModal({
       setSetupPath(path);
       setPhase('downloaded');
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
       setPhase('error');
     }
   };
@@ -45,9 +46,9 @@ export function UpdateModal({
     try {
       await api.installUpdate(setupPath);
     } catch (err) {
-      setError(String(err));
+      setError(plainError(err));
       setPhase('error');
-      notify('error', String(err));
+      notify('error', plainError(err));
     }
   };
 
@@ -55,7 +56,7 @@ export function UpdateModal({
     try {
       await api.openExternal(url);
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     }
   };
 

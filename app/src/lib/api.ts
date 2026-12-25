@@ -253,7 +253,7 @@ function createBrowserApi(): RosterApi {
     running,
     port: running ? port : null,
     pid: running ? 4242 : null,
-    version: running ? '0.1.4' : null,
+    version: running ? '0.1.5' : null,
     uptimeMs: running ? Date.now() - started : null,
     databaseOpen: running ? true : null,
     state: running ? 'idle' : null,
@@ -281,7 +281,7 @@ function createBrowserApi(): RosterApi {
     ...base,
     async bootstrap() {
       const boot = await base.bootstrap();
-      return { ...boot, version: '0.1.4', state: boot.state ? localDefault(boot.state) : null };
+      return { ...boot, version: '0.1.5', state: boot.state ? localDefault(boot.state) : null };
     },
     async createCompany(input) {
       return localDefault(await base.createCompany(input));
@@ -292,7 +292,7 @@ function createBrowserApi(): RosterApi {
     async checkUpdate() {
       return {
         status: 'current',
-        currentVersion: '0.1.4',
+        currentVersion: '0.1.5',
         latestVersion: null,
         url: null,
         message: 'Roster runs fully on this machine. To update, run a newer installer.',

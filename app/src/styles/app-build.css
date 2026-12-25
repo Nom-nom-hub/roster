@@ -1,0 +1,80 @@
+/* ============================================ v0.1.5: What this build does */
+
+.build-page {
+  overflow-y: auto;
+  padding: 22px 26px 40px;
+}
+.build-section {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface-2);
+}
+.build-section__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.build-section__head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--ink);
+}
+.build-section__line {
+  margin: 4px 0 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.build-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.build-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--mock-line);
+  border-radius: 11px;
+  background: var(--surface-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.build-row__icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.build-row__name {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.build-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.build-badge--working {
+  background: rgba(95, 211, 154, 0.14);
+  color: #8fe3b5;
+}
+.build-badge--not-yet {
+  background: rgba(247, 154, 91, 0.14);
+  color: #ffb98f;
+}

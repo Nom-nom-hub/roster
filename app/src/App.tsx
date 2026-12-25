@@ -3,6 +3,7 @@ import type { AuditEntry, Bootstrap, ChatError, ChatEvent, CompanyState, Draft, 
 import { api, inTauri } from './lib/api';
 import { liveDeskItems } from './lib/liveDesks';
 import { makeId } from './lib/format';
+import { plainError } from './lib/errors';
 import { Setup } from './components/Setup';
 import { Sidebar } from './components/Sidebar';
 import { Chat, type ActiveRequest } from './components/Chat';
@@ -13,6 +14,7 @@ import { Records, recordsTabForRefKind, type RecordsFocus } from './components/R
 import { Workspace } from './components/Workspace';
 import { OrgChart } from './components/OrgChart';
 import { Machines } from './components/Machines';
+import { WhatThisBuildDoes } from './components/WhatThisBuildDoes';
 import { HireModal } from './components/HireModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
@@ -29,7 +31,7 @@ export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [state, setState] = useState<CompanyState | null>(null);
-  const [view, setView] = useState<'chat' | 'board' | 'audit' | 'records' | 'workspace' | 'org' | 'machines'>('chat');
+  const [view, setView] = useState<'chat' | 'board' | 'audit' | 'records' | 'workspace' | 'org' | 'machines' | 'build'>('chat');
   const [workspaceHandId, setWorkspaceHandId] = useState<number | null>(null);
   const [recordsFocus, setRecordsFocus] = useState<RecordsFocus | null>(null);
   const [channel, setChannel] = useState('general');
@@ -82,7 +84,7 @@ export default function App() {
       setBoot(data);
       setState(data.state);
     } catch (err) {
-      setBootError(String(err));
+      setBootError(plainError(err, 'Roster could not open your company. Try again.'));
     }
   }, []);
 
@@ -132,13 +134,13 @@ export default function App() {
             setServiceLine('The local service stopped. I restarted it.');
             notify('info', 'The local service stopped. I restarted it.');
           } catch (err) {
-            if (alive) setServiceLine(`The local service is not running. ${String(err)}`);
+            if (alive) setServiceLine(`The local service is not running. ${plainError(err)}`);
           }
         } else {
-          setServiceLine(`The local service is not running. ${health.message}`);
+          setServiceLine(`The local service is not running. ${plainError(health.message)}`);
         }
       } catch (err) {
-        if (alive) setServiceLine(`The local service is not running. ${String(err)}`);
+        if (alive) setServiceLine(`The local service is not running. ${plainError(err)}`);
       }
     };
     void check();
@@ -308,7 +310,7 @@ export default function App() {
     requestText.current.set(requestId, text);
     setActiveRequests((list) => [...list, { id: requestId, channel: ch }]);
     api.sendMessage(requestId, ch, text, recipients).catch((err) => {
-      const message = String(err);
+      const message = plainError(err);
       requestText.current.delete(requestId);
       setErrors((list) => [...list, { id: makeId(), channel: ch, message, at: Date.now(), text }]);
       notify('error', message);
@@ -320,13 +322,20 @@ export default function App() {
   const stop = (stopChannel: string) => {
     const targets = activeRequests.filter((r) => r.channel === stopChannel);
     for (const target of targets) {
-      api.stopChat(target.id).catch((err) => notify('error', String(err)));
+      api.stopChat(target.id).catch((err) => notify('error', plainError(err)));
     }
   };
 
   const openChat = () => {
     setView('chat');
     setChannel('general');
+  };
+
+  const openHandbook = () => {
+    setView('chat');
+    window.setTimeout(() => {
+      document.getElementById('handbook-section')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, 60);
   };
 
   const openHand = (handId: number) => {
@@ -420,7 +429,7 @@ export default function App() {
       const folder = await api.openDataFolder();
       notify('info', folder ? `Company data folder: ${folder}` : 'Company data folder opened.');
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     }
   };
 
@@ -430,7 +439,7 @@ export default function App() {
         <div className="boot__card">
           <RosterMark size={44} />
           <h1>Roster could not open</h1>
-          <p role="alert">{bootError}</p>
+          <p role="alert">{plainError(bootError)}</p>
           <div className="boot__actions">
             <button type="button" className="btn btn--light" onClick={() => void openDataFolder()}>
               <Icon name="folder" size={14} /> Open data folder
@@ -450,7 +459,7 @@ export default function App() {
         <div className="boot__card">
           <RosterMark size={44} />
           <h1>Roster could not open your company</h1>
-          <p role="alert">{boot.fatalError}</p>
+          <p role="alert">{plainError(boot.fatalError)}</p>
           {boot.dataFolder ? <p className="boot__path">Data folder: {boot.dataFolder}</p> : null}
           <p>Your data file was not changed. Back it up from the data folder before you try again.</p>
           <div className="boot__actions">
@@ -568,6 +577,8 @@ export default function App() {
           onAudit={() => setView('audit')}
           onOrg={() => setView('org')}
           onMachines={() => setView('machines')}
+          onHandbook={openHandbook}
+          onBuild={() => setView('build')}
           onWorkspace={() => openWorkspace(null)}
           onSelectChannel={(next) => {
             setView('chat');
@@ -619,6 +630,8 @@ export default function App() {
             onOpenMachine={openMachine}
             onOpenChat={(handId) => openHand(handId)}
           />
+        ) : view === 'build' ? (
+          <WhatThisBuildDoes />
         ) : view === 'machines' ? (
           <Machines
             state={state}

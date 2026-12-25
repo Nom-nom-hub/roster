@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CompanyState, Draft, FaceState } from '../types';
 import { api } from '../lib/api';
 import { initial } from '../lib/format';
+import { plainError as plainErrorText } from '../lib/errors';
 import { BotFace, HumanFace, Icon } from './BotFace';
 
 export function Sidebar({
@@ -17,13 +18,15 @@ export function Sidebar({
   onMachines,
   onRecords,
   onAudit,
+  onHandbook,
+  onBuild,
   onSelectChannel,
   onHire,
   onState,
   notify,
 }: {
   state: CompanyState;
-  view: 'chat' | 'board' | 'audit' | 'records' | 'workspace' | 'org' | 'machines';
+  view: 'chat' | 'board' | 'audit' | 'records' | 'workspace' | 'org' | 'machines' | 'build';
   channel: string;
   drafts: Draft[];
   newHandId: number | null;
@@ -34,6 +37,8 @@ export function Sidebar({
   onMachines: () => void;
   onRecords: () => void;
   onAudit: () => void;
+  onHandbook: () => void;
+  onBuild: () => void;
   onSelectChannel: (channel: string) => void;
   onHire: () => void;
   onState: (state: CompanyState) => void;
@@ -67,7 +72,7 @@ export function Sidebar({
   const general = channels.find((c) => c.id === 'general');
   const handChats = channels.filter((c) => c.kind === 'hand');
 
-  const plainError = (err: unknown) => (err instanceof Error ? err.message : String(err));
+  const plainError = (err: unknown) => plainErrorText(err);
 
   useEffect(() => {
     if (!menuFor) return;
@@ -386,6 +391,15 @@ export function Sidebar({
           <Icon name="shield" size={16} />
           <span>Audit</span>
           {(state.audit?.length ?? 0) > 0 ? <i className="nav-badge">{state.audit.length}</i> : null}
+        </button>
+        <button type="button" className="rail-nav__item" onClick={onHandbook} title="Open the handbook in the side panel">
+          <Icon name="book" size={16} />
+          <span>Handbook</span>
+          <i className="nav-badge">{state.rules.length}</i>
+        </button>
+        <button type="button" className={`rail-nav__item ${view === 'build' ? 'is-active' : ''}`} onClick={onBuild} aria-current={view === 'build' ? 'page' : undefined}>
+          <Icon name="check" size={16} />
+          <span>What this build does</span>
         </button>
       </nav>
 

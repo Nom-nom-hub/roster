@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CompanyState, OrgHand } from '../types';
 import { formatWhen } from '../lib/format';
+import { liveDeskItems, type LiveDeskItem } from '../lib/liveDesks';
 import { BotFace, HumanFace, Icon } from './BotFace';
 
 /**
@@ -21,6 +22,11 @@ export function OrgChart({
 }) {
   const org = state.org ?? null;
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const desks = useMemo(() => {
+    const map = new Map<number, LiveDeskItem>();
+    for (const item of liveDeskItems(state, [])) map.set(item.hand.id, item);
+    return map;
+  }, [state]);
 
   if (!org || org.handCount === 0) {
     return (
@@ -44,24 +50,33 @@ export function OrgChart({
   }
 
   const selected: OrgHand | null = org.hands.find((h) => h.id === selectedId) ?? null;
+  const selectedDesk = selected ? desks.get(selected.id) ?? null : null;
   const ownerName = org.ownerName;
 
-  const handButton = (hand: OrgHand) => (
-    <button
-      key={hand.id}
-      type="button"
-      className={`org-hand tone-${hand.tone} ${selectedId === hand.id ? 'is-selected' : ''}`}
-      onClick={() => setSelectedId(hand.id)}
-      aria-pressed={selectedId === hand.id}
-    >
-      <BotFace bot={{ name: hand.name, tone: hand.tone, variant: hand.variant }} size={34} live />
-      <span className="org-hand__text">
-        <strong>{hand.name}</strong>
-        <small>{hand.title}</small>
-        <em>{hand.joinedLine}</em>
-      </span>
-    </button>
-  );
+  const handButton = (hand: OrgHand) => {
+    const desk = desks.get(hand.id);
+    const status = desk?.status ?? 'quiet';
+    return (
+      <button
+        key={hand.id}
+        type="button"
+        className={`org-hand tone-${hand.tone} ${selectedId === hand.id ? 'is-selected' : ''}`}
+        onClick={() => setSelectedId(hand.id)}
+        aria-pressed={selectedId === hand.id}
+      >
+        <BotFace bot={{ name: hand.name, tone: hand.tone, variant: hand.variant }} size={34} live={status !== 'quiet'} state={status === 'working' ? 'working' : status === 'waiting' ? 'thinking' : 'idle'} />
+        <span className="org-hand__text">
+          <strong>{hand.name}</strong>
+          <small>{hand.title}</small>
+          <em>{hand.joinedLine}</em>
+          <span className={`org-hand__state org-hand__state--${status}`} title={desk?.jobLine}>
+            <i className={`live-status-dot live-status-dot--${status}`} aria-hidden="true" />
+            {desk?.statusLabel ?? 'Quiet'} · {desk?.job ? `Job #${desk.job.id} ${desk.job.title}` : 'No job yet'}
+          </span>
+        </span>
+      </button>
+    );
+  };
 
   return (
     <main className="main-pane org-page" aria-label="Org chart">
@@ -123,6 +138,10 @@ export function OrgChart({
                   <strong>{selected.name}</strong>
                   <span>{selected.title} · {selected.dept}</span>
                   <small>{selected.joinedLine} · joined {formatWhen(selected.joinedAt)}</small>
+                  <small className={`org-card__state org-hand__state--${selectedDesk?.status ?? 'quiet'}`}>
+                    <i className={`live-status-dot live-status-dot--${selectedDesk?.status ?? 'quiet'}`} aria-hidden="true" />
+                    {selectedDesk?.statusLabel ?? 'Quiet'} · {selectedDesk?.jobLine ?? 'No job yet'}
+                  </small>
                 </div>
               </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import type { ChatError, CompanyState, Draft, Hand, Message, SiteRequest, ToolChip } from '../types';
 import { api } from '../lib/api';
 import { firstName, formatDay, formatTime } from '../lib/format';
+import { plainError } from '../lib/errors';
 import { HandMarkdown } from '../lib/markdown';
 import { useReducedMotion } from '../hooks';
 import { BotFace, HumanFace, Icon, TypingDots } from './BotFace';
@@ -159,7 +160,7 @@ export function Chat({
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || isHandDm) return;
+    if (!trimmed || isHandDm || (isRoom && state.hands.length === 0)) return;
     const wasBusy = streaming;
     const busyHand = currentHandName;
     lastSentRef.current = trimmed;
@@ -223,7 +224,7 @@ export function Chat({
       onSiteHandled(req.requestId);
       notify('ok', `${req.host} allowed and opened by ${req.handName}`);
     } catch (err) {
-      notify('error', String(err));
+      notify('error', plainError(err));
     } finally {
       setAllowingId(null);
     }
@@ -239,7 +240,7 @@ export function Chat({
       onState(next);
       notify('info', 'Chat cleared. No hand was woken.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : String(err));
+      notify('error', plainError(err));
     } finally {
       setClearing(false);
     }
@@ -643,9 +644,9 @@ export function Chat({
             <button
               type="submit"
               className="composer__send"
-              disabled={!text.trim()}
+              disabled={!text.trim() || (isRoom && state.hands.length === 0)}
               aria-label="Send message"
-              title="Send message (Enter)"
+              title={isRoom && state.hands.length === 0 ? 'Hire a hand first' : 'Send message (Enter)'}
             >
               <Icon name="arrow" size={15} />
             </button>
@@ -715,7 +716,7 @@ function ToolChips({
                   title={`Open ${tool.path} in its folder`}
                   aria-label={`Open ${tool.label} in its folder`}
                   onClick={() => {
-                    void api.openHandFile(handId as number, tool.path as string).catch((error) => notify('error', String(error)));
+                    void api.openHandFile(handId as number, tool.path as string).catch((error) => notify('error', plainError(error)));
                   }}
                 >
                   {inner}
