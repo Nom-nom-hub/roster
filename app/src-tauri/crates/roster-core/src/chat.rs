@@ -56,8 +56,17 @@ pub fn wants_board_work(text: &str) -> bool {
 /// One plain line posted in the channel when a reply still fails after one
 /// silent retry. It is never posted twice for the same message or job.
 pub const FAILURE_LINE: &str = "I could not finish that. Try again.";
+/// Plain line when the model could not be reached or kept failing.
+pub const MODEL_UNREACHABLE_LINE: &str = "I could not answer because the model is unreachable. Try again.";
+/// Plain line when the model answered with no text at all.
+pub const MODEL_EMPTY_LINE: &str = "I could not answer because the model sent an empty reply. Try again.";
+/// Plain line when the model did not finish inside its time budget.
+pub const MODEL_TIMEOUT_LINE: &str = "I could not answer because the model did not reply in time. Try again.";
+/// Short reply from a hand in a room whose answer added nothing new. The hand
+/// never stays silent after the owner addressed it or it started a turn.
+pub const QUIET_REPLY_LINE: &str = "I have nothing new to add.";
 /// Old name kept for callers that still read the model failure line.
-pub const MODEL_FAILED_LINE: &str = FAILURE_LINE;
+pub const MODEL_FAILED_LINE: &str = MODEL_UNREACHABLE_LINE;
 
 /// The short Allow ask is written by the app, never by the model. Each role
 /// and tone gets its own plain wording so the line still sounds like the hand.
@@ -340,7 +349,7 @@ fn post_model_failed(
     sink: &EventSink,
 ) {
     if let Ok(message) = with_db(folder, |conn| {
-        insert_message(conn, channel, "hand", &hand.name, Some(hand.id), MODEL_FAILED_LINE)
+        insert_message(conn, channel, "hand", &hand.name, Some(hand.id), MODEL_UNREACHABLE_LINE)
     }) {
         sink(ChatEvent::Message {
             request_id: request_id.to_string(),
@@ -1669,6 +1678,7 @@ fn post_failure_line_once(
     hand: &Hand,
     request_id: &str,
     trigger_id: i64,
+    line: &str,
     sink: &EventSink,
 ) {
     if !turn_message_present(folder, channel, trigger_id) {
@@ -1679,17 +1689,21 @@ fn post_failure_line_once(
         sink(ChatEvent::Refresh);
         return;
     }
+    // One line per hand, per failure: a second hand in the same room still
+    // gets its own line instead of being silenced by the first one.
     let already = with_db(folder, |conn| {
         let all = list_messages(conn)?;
-        Ok::<_, String>(
-            all.iter()
-                .any(|m| m.channel == channel && m.id > trigger_id && m.content == FAILURE_LINE),
-        )
+        Ok::<_, String>(all.iter().any(|m| {
+            m.channel == channel
+                && m.id > trigger_id
+                && m.hand_id == Some(hand.id)
+                && m.content == line
+        }))
     })
     .unwrap_or(false);
     if !already {
         if let Ok(message) = with_db(folder, |conn| {
-            insert_message(conn, channel, "hand", &hand.name, Some(hand.id), FAILURE_LINE)
+            insert_message(conn, channel, "hand", &hand.name, Some(hand.id), line)
         }) {
             sink(ChatEvent::Message {
                 request_id: request_id.to_string(),
@@ -1738,13 +1752,26 @@ struct TurnOutcome {
     failed: bool,
     skipped: bool,
     reply: Option<String>,
+    /// Plain line posted when the turn failed after its one retry.
+    failure_line: &'static str,
     /// Hands to wake next in this channel (a handoff receiver).
     wake: Vec<i64>,
 }
 
 impl TurnOutcome {
     fn failure() -> Self {
-        TurnOutcome { stopped: false, errored: true, failed: true, skipped: false, reply: None, wake: Vec::new() }
+        Self::failure_with(FAILURE_LINE)
+    }
+    fn failure_with(line: &'static str) -> Self {
+        TurnOutcome {
+            stopped: false,
+            errored: true,
+            failed: true,
+            skipped: false,
+            reply: None,
+            failure_line: line,
+            wake: Vec::new(),
+        }
     }
 }
 
@@ -1939,14 +1966,20 @@ async fn run_hand_turn(
         });
         let _ = with_db(folder, |conn| record_usage_conn(conn, input_tokens, output_tokens));
 
-        if let Some(_error) = stream_error {
-            // The caller retries once silently, then posts one plain line.
+        if let Some(error) = stream_error {
+            // The caller retries once silently, then posts one plain line that
+            // names the reason. The raw provider error never reaches chat.
             sink(ChatEvent::TurnEnd {
                 request_id: request_id.to_string(),
                 hand_id: hand.id,
             });
             sink(ChatEvent::Refresh);
-            return TurnOutcome::failure();
+            let line = if error == crate::provider::MODEL_TIMEOUT_MESSAGE {
+                MODEL_TIMEOUT_LINE
+            } else {
+                MODEL_UNREACHABLE_LINE
+            };
+            return TurnOutcome::failure_with(line);
         }
 
         // A hand's reply is plain text. Tool arguments and JSON never reach chat.
@@ -2032,24 +2065,24 @@ async fn run_hand_turn(
                     v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok()))
                 });
                 let question = args.get("question").and_then(|v| v.as_str()).unwrap_or("");
-                let outcome = match candidate_id {
-                    Some(id) => crate::hire::ask_candidate_flow(folder, hand, id, question, settings, cancel.clone()).await,
-                    None => Err("ask_candidate needs the candidate id and a question.".to_string()),
-                };
-                match outcome {
-                    Ok(answer) => {
-                        let label = candidate_id.map(|i| i.to_string()).unwrap_or_else(|| "?".to_string());
-                        (format!("Candidate #{label} answered: {answer}"), summarize_tool("ask_candidate", &args, &answer), true)
-                    }
-                    Err(error) => {
-                        if error.contains("could not answer") || error.contains("model did not answer") {
-                            sink(ChatEvent::TurnEnd {
-                                request_id: request_id.to_string(),
-                                hand_id: hand.id,
-                            });
-                            sink(ChatEvent::Refresh);
-                            return TurnOutcome::failure();
+                                    let outcome = match candidate_id {
+                        Some(id) => crate::hire::ask_candidate_flow(folder, hand, id, question, settings, cancel.clone()).await,
+                        None => Err("ask_candidate needs the candidate id and a question.".to_string()),
+                    };
+                    match outcome {
+                        Ok(answer) => {
+                            let label = candidate_id.map(|i| i.to_string()).unwrap_or_else(|| "?".to_string());
+                            (format!("Candidate #{label} answered: {answer}"), summarize_tool("ask_candidate", &args, &answer), true)
                         }
+                        Err(error) => {
+                            if error.contains("could not answer") || error.contains("model did not answer") {
+                                sink(ChatEvent::TurnEnd {
+                                    request_id: request_id.to_string(),
+                                    hand_id: hand.id,
+                                });
+                                sink(ChatEvent::Refresh);
+                                return TurnOutcome::failure_with(MODEL_UNREACHABLE_LINE);
+                            }
                         (
                             format!("Tool ask_candidate failed. Reason: {error}. Fix the question and try once more."),
                             "ask candidate did not go through".to_string(),
@@ -2095,6 +2128,7 @@ async fn run_hand_turn(
                                 failed: false,
                                 skipped: true,
                                 reply: None,
+                                failure_line: FAILURE_LINE,
                                 wake: Vec::new(),
                             };
                         }
@@ -2154,6 +2188,7 @@ async fn run_hand_turn(
                                     failed: false,
                                     skipped: false,
                                     reply: Some(ask),
+                                    failure_line: FAILURE_LINE,
                                     wake: wake_hands,
                                 };
                             }
@@ -2173,6 +2208,7 @@ async fn run_hand_turn(
                                     failed: true,
                                     skipped: false,
                                     reply: None,
+                                    failure_line: FAILURE_LINE,
                                     wake: Vec::new(),
                                 };
                             }
@@ -2341,6 +2377,7 @@ async fn run_hand_turn(
             failed: false,
             skipped: false,
             reply: partial,
+            failure_line: FAILURE_LINE,
             wake: wake_hands,
         };
     }
@@ -2354,8 +2391,18 @@ async fn run_hand_turn(
     // A reply that claims a check must match a real successful tool call in
     // this turn. Otherwise the claim is replaced with a plain denial.
     trimmed = sanitize_unverified_checks(&trimmed, &checked_sources);
-    if trimmed.is_empty() || contains_raw_tool_error(&trimmed) {
-        // caller retries once silently, then posts one plain line.
+    if trimmed.is_empty() {
+        // An empty model reply is a failed model call: the caller retries once
+        // silently, then posts the plain reason line.
+        sink(ChatEvent::TurnEnd {
+            request_id: request_id.to_string(),
+            hand_id: hand.id,
+        });
+        sink(ChatEvent::Refresh);
+        return TurnOutcome::failure_with(MODEL_EMPTY_LINE);
+    }
+    if contains_raw_tool_error(&trimmed) {
+        // The raw tool error is never posted; the caller retries once.
         sink(ChatEvent::TurnEnd {
             request_id: request_id.to_string(),
             hand_id: hand.id,
@@ -2375,14 +2422,48 @@ async fn run_hand_turn(
             // so the chat says so and the owner can try again.
             return TurnOutcome::failure();
         }
-        return TurnOutcome {
-            stopped: false,
-            errored: false,
-            failed: false,
-            skipped: true,
-            reply: None,
-            wake: wake_hands,
-        };
+        // A room hand whose answer added nothing new still ends its turn with
+        // one short plain line, so the owner never sees a silent empty turn.
+        if !turn_message_present(folder, channel, trigger_id) {
+            return TurnOutcome {
+                stopped: false,
+                errored: false,
+                failed: false,
+                skipped: true,
+                reply: None,
+                failure_line: FAILURE_LINE,
+                wake: wake_hands,
+            };
+        }
+        match with_db(folder, |conn| {
+            insert_message_with_tools(
+                conn,
+                channel,
+                "hand",
+                &hand.name,
+                Some(hand.id),
+                QUIET_REPLY_LINE,
+                &tool_actions,
+            )
+        }) {
+            Ok(message) => {
+                sink(ChatEvent::Message {
+                    request_id: request_id.to_string(),
+                    message,
+                });
+                sink(ChatEvent::Refresh);
+                return TurnOutcome {
+                    stopped: false,
+                    errored: false,
+                    failed: false,
+                    skipped: false,
+                    reply: Some(QUIET_REPLY_LINE.to_string()),
+                    failure_line: FAILURE_LINE,
+                    wake: wake_hands,
+                };
+            }
+            Err(_) => return TurnOutcome::failure(),
+        }
     };
     // A long reply arrives whole: split at a clean boundary and post each part
     // in order. Tools (chips) ride on the first part only. If the owner cleared
@@ -2400,6 +2481,7 @@ async fn run_hand_turn(
             failed: false,
             skipped: true,
             reply: None,
+            failure_line: FAILURE_LINE,
             wake: wake_hands,
         };
     }
@@ -2436,6 +2518,7 @@ async fn run_hand_turn(
         failed: !posted_all,
         skipped: false,
         reply: Some(final_text),
+        failure_line: FAILURE_LINE,
         wake: wake_hands,
     }
 }
@@ -2747,6 +2830,7 @@ pub async fn send_message_with_driver(
                                         failed: false,
                                         skipped: true,
                                         reply: None,
+                                        failure_line: FAILURE_LINE,
                                         wake: Vec::new(),
                                     },
                                 });
@@ -2789,7 +2873,7 @@ pub async fn send_message_with_driver(
                             .await
                             {
                                 Ok(o) => o,
-                                Err(_) => TurnOutcome::failure(),
+                                Err(_) => TurnOutcome::failure_with(MODEL_TIMEOUT_LINE),
                             };
                             if outcome.failed && !spawn_cancel.is_cancelled() {
                                 // One retry before this hand gives up.
@@ -2818,18 +2902,20 @@ pub async fn send_message_with_driver(
                                 .await
                                 {
                                     Ok(o) => o,
-                                    Err(_) => TurnOutcome::failure(),
+                                    Err(_) => TurnOutcome::failure_with(MODEL_TIMEOUT_LINE),
                                 };
                             }
                             slow_timer.abort();
                             if outcome.failed && !spawn_cancel.is_cancelled() {
-                                // One plain line, never twice for the same message.
+                                // One plain line naming the reason, never twice for
+                                // the same hand and message.
                                 post_failure_line_once(
                                     &spawn_folder,
                                     &spawn_channel,
                                     &spawn_hand,
                                     &spawn_request,
                                     teck_message_id,
+                                    outcome.failure_line,
                                     &spawn_sink,
                                 );
                             }

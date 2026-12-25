@@ -5,6 +5,8 @@ import { plainError } from '../lib/errors';
 import { Icon } from './BotFace';
 import { Modal } from './Modal';
 
+const MISMATCH_LINE = 'The update download did not match the checksum. Nothing changed.';
+
 export function UpdateModal({
   update,
   preview,
@@ -16,39 +18,49 @@ export function UpdateModal({
   onClose: () => void;
   notify: (kind: 'ok' | 'info' | 'error', text: string) => void;
 }) {
-  const [phase, setPhase] = useState<'idle' | 'downloading' | 'downloaded' | 'installing' | 'error'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'downloading' | 'installing' | 'installed' | 'mismatch' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
-  const [setupPath, setSetupPath] = useState<string | null>(null);
   const version = update.latestVersion ?? '';
   const notes = update.notes?.trim();
   const releaseUrl = update.url ?? 'https://github.com/Nom-nom-hub/roster/releases';
   const isPortable = Boolean(update.portable);
-  const canInstall = !preview && !isPortable && Boolean(update.setupUrl);
+  const setupUrl = update.setupUrl ?? null;
+  const setupSha256 = update.setupSha256 ?? null;
+  const busy = phase === 'downloading' || phase === 'installing';
+  const canInstall = !preview && !isPortable && Boolean(setupUrl) && Boolean(setupSha256);
 
-  const download = async () => {
-    if (!update.setupUrl || phase === 'downloading') return;
-    setPhase('downloading');
+  const downloadAndInstall = async () => {
+    if (!setupUrl || !setupSha256 || busy) return;
     setError(null);
+    setPhase('downloading');
     try {
-      const path = await api.downloadUpdate(update.setupUrl);
-      setSetupPath(path);
-      setPhase('downloaded');
+      // The desktop command downloads the setup exe and checks its SHA-256
+      // against the release notes. A mismatch deletes the file and stops here.
+      const path = await api.downloadUpdate(setupUrl, setupSha256);
+      setPhase('installing');
+      await api.installUpdate(path);
+      setPhase('installed');
     } catch (err) {
-      setError(plainError(err));
-      setPhase('error');
+      const message = plainError(err);
+      if (message.includes('did not match')) {
+        setError(MISMATCH_LINE);
+        setPhase('mismatch');
+      } else {
+        setError(message);
+        setPhase('error');
+      }
     }
   };
 
-  const install = async () => {
-    if (!setupPath || phase === 'installing') return;
-    setPhase('installing');
+  const restart = async () => {
     setError(null);
     try {
-      await api.installUpdate(setupPath);
+      await api.restartApp();
     } catch (err) {
-      setError(plainError(err));
+      const message = plainError(err);
+      setError(message);
       setPhase('error');
-      notify('error', plainError(err));
+      notify('error', message);
     }
   };
 
@@ -111,8 +123,8 @@ export function UpdateModal({
         ) : preview ? (
           <div className="update-panel">
             <p>
-              This browser preview cannot install an update. In the Windows desktop app, Roster downloads the setup file from this release, installs
-              it silently and reopens with your company folder unchanged.
+              This browser preview cannot install an update. In the Windows desktop app, Roster downloads the setup file from this release, checks
+              its SHA-256 against the release notes, runs it quietly and then offers Restart with your company folder unchanged.
             </p>
             <div className="modal__actions">
               <button type="button" className="btn btn--ghost" onClick={onClose}>
@@ -123,9 +135,9 @@ export function UpdateModal({
               </button>
             </div>
           </div>
-        ) : !update.setupUrl ? (
+        ) : !setupUrl ? (
           <div className="update-panel">
-            <p>This release has no Windows setup file attached. Open the release page to download the build by hand.</p>
+            <p>This release has no Windows setup file. Open the release page to download the build by hand.</p>
             <div className="modal__actions">
               <button type="button" className="btn btn--ghost" onClick={onClose}>
                 Later
@@ -135,12 +147,23 @@ export function UpdateModal({
               </button>
             </div>
           </div>
-        ) : phase === 'downloaded' || phase === 'installing' ? (
+        ) : !setupSha256 ? (
+          <div className="update-panel">
+            <p>This release lists no SHA-256 checksum for its Windows setup file, so Roster will not install it. Open the release page to install it by hand.</p>
+            <div className="modal__actions">
+              <button type="button" className="btn btn--ghost" onClick={onClose}>
+                Later
+              </button>
+              <button type="button" className="btn btn--dark" onClick={() => void openRelease(releaseUrl)}>
+                <Icon name="arrow" size={14} /> Open the release page
+              </button>
+            </div>
+          </div>
+        ) : phase === 'installed' ? (
           <div className="update-panel update-panel--confirm">
-            <strong>Install v{version} now?</strong>
+            <strong>v{version} is installed</strong>
             <p>
-              Roster will close, run <code>{update.setupName ?? 'the setup file'}</code> silently and reopen on the new version. Your company folder
-              and its data stay where they are.
+              The setup file ran quietly. Restart Roster to use v{version}. Your company data, hands, jobs, files and settings stay where they are.
             </p>
             {error ? (
               <p className="form-note form-note--error" role="alert">
@@ -148,26 +171,40 @@ export function UpdateModal({
               </p>
             ) : null}
             <div className="modal__actions">
-              <button type="button" className="btn btn--ghost" onClick={onClose} disabled={phase === 'installing'}>
+              <button type="button" className="btn btn--ghost" onClick={onClose}>
                 Later
               </button>
-              <button type="button" className="btn btn--dark" onClick={() => void install()} disabled={phase === 'installing'}>
-                {phase === 'installing' ? 'Installing and reopening…' : 'Install and reopen'}
+              <button type="button" className="btn btn--dark" onClick={() => void restart()}>
+                Restart
+              </button>
+            </div>
+          </div>
+        ) : phase === 'mismatch' ? (
+          <div className="update-panel">
+            <p className="update-modal__plain" role="alert">
+              {MISMATCH_LINE}
+            </p>
+            <div className="modal__actions">
+              <button type="button" className="btn btn--ghost" onClick={onClose}>
+                Later
+              </button>
+              <button type="button" className="btn btn--dark" onClick={() => void downloadAndInstall()}>
+                <Icon name="arrow" size={14} /> Try download again
               </button>
             </div>
           </div>
         ) : (
           <div className="update-panel">
             <p>
-              Roster downloads the setup file from the GitHub release, installs it with one confirmation, and reopens. Your company folder and its
-              data stay where they are.
+              Roster downloads the Windows setup file from this release, checks its SHA-256 against the release notes and runs it quietly. Then it
+              offers Restart. Your company folder, hands, jobs, files and settings stay where they are.
             </p>
-            {phase === 'downloading' ? (
+            {busy ? (
               <div className="update-progress" role="status" aria-live="polite">
                 <div className="update-progress__bar">
                   <i />
                 </div>
-                <span>Downloading {update.setupName ?? 'setup file'}…</span>
+                <span>{phase === 'downloading' ? `Downloading and checking ${update.setupName ?? 'setup file'}…` : `Installing v${version} quietly…`}</span>
               </div>
             ) : null}
             {error ? (
@@ -176,12 +213,12 @@ export function UpdateModal({
               </p>
             ) : null}
             <div className="modal__actions">
-              <button type="button" className="btn btn--ghost" onClick={onClose} disabled={phase === 'downloading'}>
+              <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
                 Later
               </button>
-              <button type="button" className="btn btn--dark" onClick={() => void download()} disabled={phase === 'downloading' || !canInstall}>
+              <button type="button" className="btn btn--dark" onClick={() => void downloadAndInstall()} disabled={busy || !canInstall}>
                 <Icon name="arrow" size={14} />
-                {phase === 'downloading' ? 'Downloading…' : phase === 'error' ? 'Try download again' : `Download and install v${version}`}
+                {phase === 'downloading' ? 'Downloading…' : phase === 'installing' ? 'Installing…' : phase === 'error' ? 'Try again' : `Download and install v${version}`}
               </button>
             </div>
           </div>

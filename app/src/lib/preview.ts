@@ -1076,7 +1076,7 @@ export function createPreviewApi(): RosterApi {
           })()
         : null;
       return {
-        version: '0.1.7',
+        version: '0.1.8',
         state,
         positions: POSITIONS,
         defaultDir: `~/Documents/Roster/${slugify('')}`,
@@ -2273,7 +2273,7 @@ export function createPreviewApi(): RosterApi {
       };
     },
     async checkUpdate(): Promise<UpdateInfo> {
-      const current = '0.1.7';
+      const current = '0.1.8';
       try {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (res.status === 404) {
@@ -2304,10 +2304,25 @@ export function createPreviewApi(): RosterApi {
           }
         }
         const notes = (body.body ?? '').trim() || null;
+        const shaFor = (text: string, assetName: string): string | null => {
+          const needle = assetName.toLowerCase();
+          for (const line of text.split('\n')) {
+            if (!line.toLowerCase().includes(needle)) continue;
+            const found = line.toLowerCase().match(/[0-9a-f]{64}/);
+            if (found) return found[0];
+          }
+          return null;
+        };
+        const setupSha256 = setupName && notes ? shaFor(notes, setupName) : null;
         if (!tag) {
           return { status: 'none', currentVersion: current, latestVersion: null, url: body.html_url ?? RELEASES_PAGE, notes, portable: false, message: `Update check: no version tag found. You are on v${current}.` };
         }
         if (isNewer(latest, current)) {
+          const message = !setupUrl
+            ? `Update available: v${latest} (you are on v${current}). The release has no Windows setup file; download from the release page.`
+            : !setupSha256
+              ? `Update available: v${latest} (you are on v${current}). The release lists no SHA-256 for its setup file; download from the release page.`
+              : `Update available: v${latest} (you are on v${current}).`;
           return {
             status: 'available',
             currentVersion: current,
@@ -2316,9 +2331,10 @@ export function createPreviewApi(): RosterApi {
             notes,
             setupUrl,
             setupName,
+            setupSha256,
             portableUrl,
             portable: false,
-            message: `Update available: v${latest} (you are on v${current}).`,
+            message,
           };
         }
         return { status: 'current', currentVersion: current, latestVersion: latest, url: body.html_url ?? RELEASES_PAGE, notes, portable: false, message: `Update check: v${current} is the latest version.` };
@@ -2326,11 +2342,14 @@ export function createPreviewApi(): RosterApi {
         return { status: 'error', currentVersion: current, latestVersion: null, url: RELEASES_PAGE, message: `Update check: offline. You are on v${current}.` };
       }
     },
-    async downloadUpdate() {
+    async downloadUpdate(_url: string, _sha256: string) {
       throw new Error('Update install needs the desktop app on Windows.');
     },
-    async installUpdate() {
+    async installUpdate(_setupPath: string) {
       throw new Error('Update install needs the desktop app on Windows.');
+    },
+    async restartApp() {
+      throw new Error('Restart needs the desktop app on Windows.');
     },
     async openExternal(url: string) {
       window.open(url, '_blank', 'noopener,noreferrer');

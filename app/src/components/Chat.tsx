@@ -12,7 +12,16 @@ export interface ActiveRequest {
   channel: string;
 }
 
-const FAILURE_LINE = 'I could not finish that. Try again.';
+const FAILURE_LINES = [
+  'I could not finish that. Try again.',
+  'I could not answer because the model is unreachable. Try again.',
+  'I could not answer because the model sent an empty reply. Try again.',
+  'I could not answer because the model did not reply in time. Try again.',
+];
+
+function isFailureLine(text: string): boolean {
+  return FAILURE_LINES.includes(text.trim());
+}
 
 function isLocal(url: string): boolean {
   const lower = url.toLowerCase();
@@ -290,7 +299,7 @@ export function Chat({
   let lastOwnerText = '';
   for (const message of channelMessages) {
     if (message.role === 'user') lastOwnerText = message.content;
-    else if (message.content.trim() === FAILURE_LINE && lastOwnerText) retryTextByFailure.set(message.id, lastOwnerText);
+    else if (isFailureLine(message.content) && lastOwnerText) retryTextByFailure.set(message.id, lastOwnerText);
   }
   const retryFor = (message: Message) => {
     const retryText = retryTextByFailure.get(message.id);

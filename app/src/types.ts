@@ -646,6 +646,7 @@ export interface UpdateInfo {
   notes?: string | null;
   setupUrl?: string | null;
   setupName?: string | null;
+  setupSha256?: string | null;
   portableUrl?: string | null;
   portable?: boolean;
   message: string;

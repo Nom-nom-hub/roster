@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use roster_core::chat::{
     pick_responders_with, sanitize_unverified_checks, send_message_with_recipients,
-    unverified_check_sources,
+    unverified_check_sources, QUIET_REPLY_LINE,
 };
 use roster_core::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -255,9 +255,11 @@ async fn room_reply_silences_the_hands_that_add_nothing() {
     send_with(&dir, "general", "Can you sort the unpaid invoices today?").await;
     let posted = hand_messages(&dir);
     assert_eq!(bodies.lock().unwrap().len(), 8, "all eight hands had their turn");
-    assert_eq!(posted.len(), 7, "the bare agreement was not posted");
+    assert_eq!(posted.len(), 8, "every addressed hand ends with a reply or a plain line");
     assert_eq!(posted[0].author, "Theo Park", "finance leads on invoices");
     assert!(!posted.iter().any(|m| m.content.trim() == "I agree."));
+    let quiet = posted.iter().find(|m| m.content == QUIET_REPLY_LINE).expect("the hand that agreed still ends its turn");
+    assert!(!quiet.author.is_empty());
     assert!(posted.last().unwrap().content.contains("gather the facts"));
     let _ = std::fs::remove_dir_all(&dir);
 }
