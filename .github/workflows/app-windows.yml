@@ -181,10 +181,21 @@ jobs:
           name: roster-windows
           path: release
 
-      - name: Check the Windows files exist and are not empty
+      - name: Check the setup exe, MSI and portable files exist and are not empty
+        id: files
         run: |
           set -euo pipefail
-          for file in "release/Roster-portable.exe" "release/roster-service.exe"; do
+          setup=$(find release -maxdepth 1 -type f -iname '*setup*.exe' -print -quit)
+          msi=$(find release -maxdepth 1 -type f -iname '*.msi' -print -quit)
+          if [ -z "$setup" ]; then
+            echo "::error::The NSIS setup exe is missing from the Windows artifact."
+            exit 1
+          fi
+          if [ -z "$msi" ]; then
+            echo "::error::The MSI installer is missing from the Windows artifact."
+            exit 1
+          fi
+          for file in "release/Roster-portable.exe" "release/roster-service.exe" "$setup" "$msi"; do
             if [ ! -f "$file" ]; then
               echo "::error::$file is missing from the Windows artifact."
               exit 1
@@ -194,52 +205,93 @@ jobs:
               exit 1
             fi
           done
+          echo "setup=$setup" >> "$GITHUB_OUTPUT"
+          echo "msi=$msi" >> "$GITHUB_OUTPUT"
           find release -maxdepth 1 -type f -printf '%f %s bytes\n'
 
-      - name: Build roster-windows.zip and check it is there and non-zero
+      - name: Build roster-windows.zip, check every file and write SHA-256 notes
+        id: checks
         run: |
           set -euo pipefail
           (cd release && zip -r -q ../roster-windows.zip .)
-          if [ ! -f roster-windows.zip ]; then
-            echo "::error::roster-windows.zip was not created."
-            exit 1
-          fi
-          size=$(stat -c%s roster-windows.zip)
-          if [ "$size" -le 0 ]; then
-            echo "::error::roster-windows.zip is empty (size $size bytes)."
-            exit 1
-          fi
-          echo "roster-windows.zip is $size bytes."
+          setup="${{ steps.files.outputs.setup }}"
+          msi="${{ steps.files.outputs.msi }}"
+          for file in "$setup" "$msi" roster-windows.zip; do
+            if [ ! -f "$file" ]; then
+              echo "::error::$file is missing."
+              exit 1
+            fi
+            size=$(stat -c%s "$file")
+            if [ "$size" -le 0 ]; then
+              echo "::error::$file is empty (size $size bytes)."
+              exit 1
+            fi
+            echo "$file is $size bytes."
+          done
+          setup_name=$(basename "$setup")
+          msi_name=$(basename "$msi")
+          setup_sha=$(sha256sum "$setup" | awk '{print $1}')
+          msi_sha=$(sha256sum "$msi" | awk '{print $1}')
+          zip_sha=$(sha256sum roster-windows.zip | awk '{print $1}')
+          for value in "$setup_sha" "$msi_sha" "$zip_sha"; do
+            if ! printf '%s' "$value" | grep -Eq '^[0-9a-f]{64}$'; then
+              echo "::error::Could not compute a SHA-256 checksum."
+              exit 1
+            fi
+          done
+          tag="${{ github.ref_name }}"
+          {
+            echo "Roster $tag for Windows."
+            echo ""
+            echo "Run $setup_name for a one-click install, or use $msi_name. roster-windows.zip holds the portable app and the installers."
+            echo ""
+            echo "v0.1.7 has no Windows setup file, so v0.1.8 is the first version the app can install by itself."
+            echo ""
+            echo "SHA-256 ($setup_name): $setup_sha"
+            echo "SHA-256 ($msi_name): $msi_sha"
+            echo "SHA-256 (roster-windows.zip): $zip_sha"
+          } > release-notes.md
+          cat release-notes.md > /dev/null
+          echo "setup_name=$setup_name" >> "$GITHUB_OUTPUT"
+          echo "msi_name=$msi_name" >> "$GITHUB_OUTPUT"
+          echo "setup_sha=$setup_sha" >> "$GITHUB_OUTPUT"
+          echo "msi_sha=$msi_sha" >> "$GITHUB_OUTPUT"
+          echo "zip_sha=$zip_sha" >> "$GITHUB_OUTPUT"
 
-      - name: Create the release and upload roster-windows.zip
+      - name: Create the release and upload the setup exe, MSI and zip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           tag="${{ github.ref_name }}"
+          setup="${{ steps.files.outputs.setup }}"
+          msi="${{ steps.files.outputs.msi }}"
           if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$tag" roster-windows.zip --repo "${{ github.repository }}" --clobber
+            gh release upload "$tag" "$setup" "$msi" roster-windows.zip --repo "${{ github.repository }}" --clobber
+            gh release edit "$tag" --repo "${{ github.repository }}" --title "Roster $tag" --notes-file release-notes.md
           else
-            gh release create "$tag" roster-windows.zip --repo "${{ github.repository }}" \
+            gh release create "$tag" "$setup" "$msi" roster-windows.zip --repo "${{ github.repository }}" \
               --title "Roster $tag" \
-              --notes "Windows build for Roster $tag. Download roster-windows.zip for the installers and the portable app." \
+              --notes-file release-notes.md \
               --verify-tag
           fi
 
-      - name: Check the release asset is there and non-zero
+      - name: Check every release asset is there and non-zero
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           tag="${{ github.ref_name }}"
-          size=$(gh release view "$tag" --repo "${{ github.repository }}" --json assets \
-            --jq '.assets[] | select(.name == "roster-windows.zip") | .size')
-          if [ -z "$size" ]; then
-            echo "::error::roster-windows.zip is missing from release $tag."
-            exit 1
-          fi
-          if [ "$size" -le 0 ]; then
-            echo "::error::roster-windows.zip in release $tag is empty (size $size bytes)."
-            exit 1
-          fi
-          echo "Release $tag has roster-windows.zip at $size bytes."
+          assets=$(gh release view "$tag" --repo "${{ github.repository }}" --json assets)
+          for name in "${{ steps.checks.outputs.setup_name }}" "${{ steps.checks.outputs.msi_name }}" "roster-windows.zip"; do
+            size=$(printf '%s' "$assets" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .size')
+            if [ -z "$size" ] || [ "$size" = "null" ]; then
+              echo "::error::$name is missing from release $tag."
+              exit 1
+            fi
+            if [ "$size" -le 0 ]; then
+              echo "::error::$name in release $tag is empty (size $size bytes)."
+              exit 1
+            fi
+            echo "Release $tag has $name at $size bytes."
+          done
