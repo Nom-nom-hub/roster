@@ -25,7 +25,7 @@ jobs:
             for f in .github/v018/chunk_*; do echo "$f $(sha256sum "$f" | awk '{print $1}')"; done
             exit 1
           fi
-          git am /tmp/v018.patch
-          git rm -r .github/v018 .github/workflows/sync-v018.yml
-          git commit -m "chore: sync v0.1.8 patch onto branch"
+          git apply --index --exclude=.github/workflows/app-windows.yml /tmp/v018.patch
+          git rm -r -q .github/v018
+          git commit --author="Teck <ftwenty903@gmail.com>" -m "v0.1.8: self-installing setup updates, round hand avatars, plain hand reply reasons"
           git push origin HEAD:fix/v0.1.8
