@@ -237,6 +237,7 @@ pub struct ServiceStatus {
     pub autostart: bool,
     pub platform: String,
     pub service_exe_found: bool,
+    pub last_error: Option<String>,
 }
 
 pub fn platform_name() -> String {
@@ -291,6 +292,25 @@ pub fn health_for(folder: Option<&Path>) -> ServiceHealth {
     }
 }
 
+fn last_error_for(folder: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(folder.join(SERVICE_LOG)).ok()?;
+    for line in raw.lines().rev() {
+        let low = line.to_lowercase();
+        if low.contains("failed") || low.contains("error") {
+            let text = line.trim();
+            let clean = text
+                .strip_prefix('[')
+                .and_then(|rest| rest.split_once(']'))
+                .map(|(_, rest)| rest.trim())
+                .unwrap_or(text);
+            if !clean.is_empty() {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub fn status_for(folder: Option<&Path>) -> ServiceStatus {
     let health = health_for(folder);
     let autostart = folder.map(autostart_enabled).unwrap_or(false);
@@ -313,6 +333,7 @@ pub fn status_for(folder: Option<&Path>) -> ServiceStatus {
         autostart,
         platform: platform_name(),
         service_exe_found: exe_found,
+        last_error: folder.and_then(last_error_for),
     };
     if health.running {
         if let Some(folder) = folder {

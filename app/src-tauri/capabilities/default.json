@@ -2,5 +2,5 @@
   "identifier": "default",
   "description": "Main window. Core APIs only. The Rust side owns the database, the company folder and every model call.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:default"]
 }

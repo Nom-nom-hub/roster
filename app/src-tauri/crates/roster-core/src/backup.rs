@@ -312,6 +312,12 @@ pub fn create_backup_zip(db_snapshot: &Path, machines_dir: &Path, zip_path: &Pat
         let _ = fs::remove_file(&tmp_path);
         return Err(error);
     }
+    if zip_path.exists() {
+        if let Err(error) = fs::remove_file(zip_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Could not replace the old backup zip: {error}"));
+        }
+    }
     if let Err(error) = fs::rename(&tmp_path, zip_path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(format!("Could not put the backup zip in place: {error}"));

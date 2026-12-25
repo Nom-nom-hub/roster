@@ -426,6 +426,34 @@ fn start_fresh(app: AppHandle, confirm: String) -> Result<core::StartFreshResult
 }
 
 #[tauri::command]
+fn save_backup(app: AppHandle, destination: String) -> Result<core::BackupResult, String> {
+    let folder = company_dir(&app)?;
+    core::backup_company(&folder, std::path::Path::new(&destination))
+}
+
+#[tauri::command]
+fn restore_backup(app: AppHandle, path: String) -> Result<core::RestoreResult, String> {
+    let folder = company_dir(&app)?;
+    let was_running = service::health_for(Some(&folder)).running;
+    service::stop_running(&folder)?;
+    let result = match core::restore_company_backup(&folder, std::path::Path::new(&path)) {
+        Ok(result) => result,
+        Err(error) => {
+            if was_running {
+                let _ = service::ensure_running(&folder);
+            }
+            return Err(error);
+        }
+    };
+    if let Err(error) = service::ensure_running(&folder) {
+        return Err(format!(
+            "Restored the company, but the local service did not start: {error}. Start it in Settings."
+        ));
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 fn create_playbook(
     app: AppHandle,
     hand_id: i64,
@@ -698,6 +726,7 @@ fn stop_chat(app: AppHandle, request_id: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             default_company_dir_for,
@@ -740,6 +769,8 @@ pub fn run() {
             delete_rule,
             save_settings,
             start_fresh,
+            save_backup,
+            restore_backup,
             test_provider,
             check_update,
             download_update,

@@ -5,9 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    Approval, AuditEntry, CardFact, Channel, ChannelDraft, Company, CompanyState, CustomRoleInput, Hand, Incident, Job,
-    JobComment, JobPatch, LogEntry, Message, Notification, Rule, Settings, SettingsInput, ToolAction, APPROVAL_KINDS,
-    JOB_STATUSES, TONES,
+    Approval, AuditEntry, BackupResult, CardFact, Channel, ChannelDraft, Company, CompanyState, CustomRoleInput, Hand,
+    Incident, Job, JobComment, JobPatch, LogEntry, Message, Notification, RestoreResult, Rule, Settings, SettingsInput,
+    ToolAction, APPROVAL_KINDS, JOB_STATUSES, TONES,
 };
 use crate::positions::{find_position, ALL_TOOLS};
 
@@ -3478,6 +3478,340 @@ pub fn start_fresh(folder: &Path, confirm: &str) -> Result<crate::models::StartF
     Ok(crate::models::StartFreshResult {
         backup_path: zip_path.to_string_lossy().to_string(),
         state,
+    })
+}
+
+const BAD_RESTORE_LINE: &str = "That file is not a Roster backup, or it is damaged.";
+
+fn unique_stamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn clean_file_part(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() { "company".to_string() } else { out }
+}
+
+/// Save one whole-company backup zip: a consistent SQLite snapshot of the
+/// database (all records, chats, jobs, hands and settings) plus every hand's
+/// folder and files under `hands/`. Safe while hands are working: VACUUM INTO
+/// takes one read snapshot, and `PRAGMA data_version` tells us if another
+/// connection committed while the copy was made.
+pub fn backup_company(folder: &Path, destination: &Path) -> Result<BackupResult, String> {
+    if folder.as_os_str().is_empty() {
+        return Err("Open a company before saving a backup.".to_string());
+    }
+    if destination.as_os_str().is_empty() {
+        return Err("Choose where to save the backup first.".to_string());
+    }
+    if destination.is_dir() {
+        return Err("Choose a file name for the backup, not a folder.".to_string());
+    }
+    if folder.join(DB_FILE) == destination {
+        return Err("Choose another place for the backup. That is the live company database.".to_string());
+    }
+    let file_name = destination
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Choose a file name for the backup first.".to_string())?
+        .to_string();
+    if let Some(parent) = destination.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("Could not open the backup folder: {e}"))?;
+        }
+    }
+    let conn = open_db(folder)?;
+    let snapshot = folder.join(format!(".roster-backup-snapshot-{}.db", unique_stamp()));
+    let _ = fs::remove_file(&snapshot);
+    let before: i64 = conn
+        .query_row("PRAGMA data_version", [], |row| row.get(0))
+        .unwrap_or(0);
+    let copied = (|| -> Result<(), String> {
+        conn.execute("VACUUM INTO ?1", params![snapshot.to_string_lossy().to_string()])
+            .map_err(|e| format!("Could not copy the company database: {e}"))?;
+        let check = Connection::open(&snapshot).map_err(|e| format!("Could not check the database copy: {e}"))?;
+        let quick: String = check
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .map_err(|e| format!("Could not check the database copy: {e}"))?;
+        if quick != "ok" {
+            return Err("The database copy did not pass its check, so no backup was saved.".to_string());
+        }
+        drop(check);
+        crate::backup::create_backup_zip(&snapshot, &folder.join("hands"), destination)
+    })();
+    let _ = fs::remove_file(&snapshot);
+    if let Err(error) = copied {
+        return Err(format!("Could not save the backup: {error}"));
+    }
+    let after: i64 = conn
+        .query_row("PRAGMA data_version", [], |row| row.get(0))
+        .unwrap_or(before);
+    let changed = after != before;
+    let message = if changed {
+        format!(
+            "Saved {file_name}. The company changed while the copy was made, so the backup is a moment behind. Run Save a backup again for the newest changes."
+        )
+    } else {
+        format!("Saved {file_name}.")
+    };
+    Ok(BackupResult {
+        path: destination.to_string_lossy().to_string(),
+        changed_during_copy: changed,
+        message,
+    })
+}
+
+fn safe_zip_entry_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.starts_with('/')
+        || name.starts_with('\\')
+        || name.contains('\\')
+        || name.contains(':')
+        || name.contains('\0')
+    {
+        return false;
+    }
+    let trimmed = name.strip_suffix('/').unwrap_or(name);
+    if trimmed.is_empty() {
+        return false;
+    }
+    !trimmed.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+}
+
+fn remove_restore_stage(stage_dir: &Path) {
+    let _ = fs::remove_dir_all(stage_dir);
+}
+
+/// Restore one whole-company backup zip over the current company. A bad or
+/// unrelated zip is refused with one plain line before anything is changed.
+/// Before the swap, the current company is saved as a safety copy next to the
+/// company folder. The current model API key is kept, never overwritten by the
+/// key that was in the backup.
+pub fn restore_company_backup(folder: &Path, zip_path: &Path) -> Result<RestoreResult, String> {
+    if folder.as_os_str().is_empty() {
+        return Err("Open a company before restoring a backup.".to_string());
+    }
+    let current_conn = open_db(folder)?;
+    let current_key: String = current_conn
+        .query_row("SELECT api_key FROM settings WHERE id = 1", [], |row| row.get(0))
+        .optional()
+        .map_err(|e| format!("Could not read the current settings: {e}"))?
+        .unwrap_or_default();
+    drop(current_conn);
+
+    let entries = match crate::backup::read_zip(zip_path) {
+        Ok(entries) if !entries.is_empty() => entries,
+        _ => return Err(BAD_RESTORE_LINE.to_string()),
+    };
+    let mut db_entry: Option<&crate::backup::ZipEntry> = None;
+    let mut seen = std::collections::HashSet::new();
+    for entry in &entries {
+        if !safe_zip_entry_name(&entry.name) || !seen.insert(entry.name.clone()) {
+            return Err(BAD_RESTORE_LINE.to_string());
+        }
+        if entry.name == DB_FILE {
+            db_entry = Some(entry);
+        } else if entry.name.starts_with("hands/") {
+            // Hand folders and files are extracted after the zip is checked.
+        } else {
+            return Err(BAD_RESTORE_LINE.to_string());
+        }
+    }
+    let db_entry = db_entry.ok_or_else(|| BAD_RESTORE_LINE.to_string())?;
+    if !db_entry.data.starts_with(b"SQLite format 3\0") {
+        return Err(BAD_RESTORE_LINE.to_string());
+    }
+
+    let zip_file_name = zip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("backup.zip")
+        .to_string();
+    let parent = folder.parent().unwrap_or(folder);
+    fs::create_dir_all(parent).map_err(|e| format!("Could not open the company folder's parent: {e}"))?;
+    let stage_dir = parent.join(format!(".roster-restore-stage-{}.tmp", unique_stamp()));
+    fs::create_dir_all(stage_dir.join("hands"))
+        .map_err(|e| format!("Could not prepare the restore folder: {e}"))?;
+    let stage_db = stage_dir.join(DB_FILE);
+    let stage_hands = stage_dir.join("hands");
+    let prepared = (|| -> Result<(), String> {
+        fs::write(&stage_db, &db_entry.data)
+            .map_err(|e| format!("Could not prepare the restored database: {e}"))?;
+        for entry in &entries {
+            if entry.name == DB_FILE {
+                continue;
+            }
+            let rel = entry.name.trim_start_matches("hands/").trim_end_matches('/');
+            if rel.is_empty() {
+                continue;
+            }
+            let dest = stage_hands.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if entry.name.ends_with('/') {
+                fs::create_dir_all(&dest).map_err(|e| format!("Could not prepare the hand folders: {e}"))?;
+            } else {
+                if let Some(dir) = dest.parent() {
+                    fs::create_dir_all(dir).map_err(|e| format!("Could not prepare the hand folders: {e}"))?;
+                }
+                fs::write(&dest, &entry.data).map_err(|e| format!("Could not prepare the hand files: {e}"))?;
+            }
+        }
+        let check = Connection::open(&stage_db).map_err(|_| BAD_RESTORE_LINE.to_string())?;
+        let quick: String = check
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .map_err(|_| BAD_RESTORE_LINE.to_string())?;
+        if quick != "ok" {
+            return Err(BAD_RESTORE_LINE.to_string());
+        }
+        for table in [
+            "meta", "settings", "hands", "channels", "jobs", "messages", "audit_log", "sales_contacts",
+            "support_tickets", "finance_spend", "ops_suppliers",
+        ] {
+            let found: Option<String> = check
+                .query_row(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    params![table],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|_| BAD_RESTORE_LINE.to_string())?;
+            if found.is_none() {
+                return Err(BAD_RESTORE_LINE.to_string());
+            }
+        }
+        let has_settings: Option<i64> = check
+            .query_row("SELECT id FROM settings WHERE id = 1", [], |row| row.get(0))
+            .optional()
+            .map_err(|_| BAD_RESTORE_LINE.to_string())?;
+        if has_settings.is_none() {
+            return Err(BAD_RESTORE_LINE.to_string());
+        }
+        let company_name: Option<String> = check
+            .query_row("SELECT value FROM meta WHERE key = 'name'", [], |row| row.get(0))
+            .optional()
+            .map_err(|_| BAD_RESTORE_LINE.to_string())?;
+        if company_name.unwrap_or_default().trim().is_empty() {
+            return Err(BAD_RESTORE_LINE.to_string());
+        }
+        check
+            .execute("UPDATE settings SET api_key = ?1 WHERE id = 1", params![current_key])
+            .map_err(|e| format!("Could not keep the current model key: {e}"))?;
+        let kept: String = check
+            .query_row("SELECT api_key FROM settings WHERE id = 1", [], |row| row.get(0))
+            .map_err(|e| format!("Could not check the current model key: {e}"))?;
+        if kept != current_key {
+            return Err("Could not keep the current model key, so nothing was replaced.".to_string());
+        }
+        Ok(())
+    })();
+    if let Err(error) = prepared {
+        remove_restore_stage(&stage_dir);
+        return Err(error);
+    }
+
+    let safety_name = format!(
+        "roster-safety-{}-{}.zip",
+        clean_file_part(
+            folder
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("company")
+        ),
+        now_ms()
+    );
+    let safety_path = parent.join(&safety_name);
+    let safety = match backup_company(folder, &safety_path) {
+        Ok(result) => result,
+        Err(error) => {
+            remove_restore_stage(&stage_dir);
+            return Err(format!(
+                "Could not save a safety copy of the current company, so nothing was replaced: {error}"
+            ));
+        }
+    };
+    if safety.changed_during_copy {
+        remove_restore_stage(&stage_dir);
+        return Err("The company changed while the safety copy was made. Nothing was replaced. Try Restore again.".to_string());
+    }
+
+    let old_db = folder.join(DB_FILE);
+    let old_hands = folder.join("hands");
+    let token = unique_stamp().to_string();
+    let mut moved: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    let mut placed_db = false;
+    let mut placed_hands = false;
+    let swap = (|| -> Result<(), String> {
+        for (name, suffix) in [
+            (DB_FILE, "db"),
+            ("roster.db-wal", "wal"),
+            ("roster.db-shm", "shm"),
+            ("roster.db-journal", "journal"),
+        ] {
+            let from = folder.join(name);
+            if from.exists() {
+                let to = folder.join(format!(".roster-replaced-{suffix}-{token}"));
+                fs::rename(&from, &to).map_err(|e| format!("could not move the old {name}: {e}"))?;
+                moved.push((from, to));
+            }
+        }
+        if old_hands.exists() {
+            let to = folder.join(format!(".roster-replaced-hands-{token}"));
+            fs::rename(&old_hands, &to).map_err(|e| format!("could not move the old hand folders: {e}"))?;
+            moved.push((old_hands.clone(), to));
+        }
+        fs::rename(&stage_db, &old_db).map_err(|e| format!("could not put the restored database in place: {e}"))?;
+        placed_db = true;
+        fs::rename(&stage_hands, &old_hands).map_err(|e| format!("could not put the restored hand folders in place: {e}"))?;
+        placed_hands = true;
+        Ok(())
+    })();
+    if swap.is_err() {
+        if placed_db {
+            let _ = fs::remove_file(&old_db);
+        }
+        if placed_hands {
+            let _ = fs::remove_dir_all(&old_hands);
+        }
+        for (from, to) in moved.iter().rev() {
+            let _ = fs::rename(to, from);
+        }
+        remove_restore_stage(&stage_dir);
+        return Err(format!(
+            "Could not replace the company. Your current company was left in place. Safety copy: {}",
+            safety_path.display()
+        ));
+    }
+    for (_, old) in &moved {
+        if old.is_dir() {
+            let _ = fs::remove_dir_all(old);
+        } else {
+            let _ = fs::remove_file(old);
+        }
+    }
+    remove_restore_stage(&stage_dir);
+    let conn = open_db(folder).map_err(|e| {
+        format!(
+            "The backup was restored, but the company could not be opened: {e}. Safety copy: {}",
+            safety_path.display()
+        )
+    })?;
+    let state = load_state_conn(&conn, folder)?;
+    Ok(RestoreResult {
+        state,
+        safety_backup_path: safety_path.to_string_lossy().to_string(),
+        message: format!(
+            "Restored the company from {zip_file_name}. The previous company was saved as {safety_name}."
+        ),
     })
 }
 
