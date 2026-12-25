@@ -17,7 +17,7 @@ jobs:
       - name: Apply v0.1.5 patch
         run: |
           cat .github/v015/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v015.patch
-          echo "8582424bd4f0b56a9b4b2c8e9a1b0ef4e26f0d4b0c0d3e8c6a2b7f5d9e1c3a7b  /tmp/v015.patch" | sha256sum -c -
+          echo "469e85e4a4983749b30c10737f849236d2eb42086ef6c5f5a688f666e4e93771  /tmp/v015.patch" | sha256sum -c -
           git apply --index /tmp/v015.patch
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.1.5: make site claims real, live desks and honest build page"
           git rm -r .github/v015 .github/workflows/sync-v015.yml
