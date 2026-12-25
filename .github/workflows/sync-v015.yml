@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 0
       - name: Apply v0.1.5 patch
         run: |
-          cat .github/v015/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v015.patch
+          cat .github/v015/chunk_* | grep -v '^#' | tr -d '\n' | base64 -d | gunzip > /tmp/v015.patch
           echo "469e85e4a4983749b30c10737f849236d2eb42086ef6c5f5a688f666e4e93771  /tmp/v015.patch" | sha256sum -c -
           git apply --index /tmp/v015.patch
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.1.5: make site claims real, live desks and honest build page"
