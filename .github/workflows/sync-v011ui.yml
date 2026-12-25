@@ -1,0 +1,26 @@
+name: Sync v0.1.1 UI patch
+on:
+  push:
+    branches: [fix/v0.1.1]
+    paths:
+      - '.github/v011ui/READY'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.1.1
+          fetch-depth: 0
+      - name: Apply v0.1.1 UI patch
+        run: |
+          for f in .github/v011ui/chunk_*; do cat "$f"; echo; done | tr -d '\n' > /tmp/v011ui.b64
+          echo "34f634f663cf0efb7a096e09673eeb31c8e4d5ad5ae1a3b750fa50beb9bf3570  /tmp/v011ui.b64" | sha256sum -c -
+          base64 -d /tmp/v011ui.b64 | gunzip > /tmp/v011ui.patch
+          git apply --index /tmp/v011ui.patch
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.1.1 UI: board height, Done fold, job archive and history, list scroll, handbook looks, version 0.1.1"
+          git rm -r .github/v011ui .github/workflows/sync-v011ui.yml
+          git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "chore: sync v0.1.1 UI patch onto branch"
+          git push origin HEAD:fix/v0.1.1
