@@ -19,7 +19,8 @@ jobs:
           git config user.name "Teck"
           git config user.email "ftwenty903@gmail.com"
           cat .github/v017/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v017.patch
-          git am /tmp/v017.patch
+          git apply --index --exclude=.github/workflows/app-windows.yml /tmp/v017.patch
+          git commit -m "v0.1.7: wake a hand from its direct inbox once and queue while busy"
           git rm -r .github/v017 .github/workflows/sync-v017.yml
           git commit -m "chore: sync v0.1.7 patch onto branch"
           git push origin HEAD:fix/v0.1.7
