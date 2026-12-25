@@ -1,0 +1,31 @@
+name: Sync v0.1.8 patch
+on:
+  push:
+    branches: [fix/v0.1.8]
+    paths:
+      - '.github/v018/READY'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/v0.1.8
+          fetch-depth: 0
+      - name: Apply v0.1.8 patch
+        run: |
+          git config user.name "Teck"
+          git config user.email "ftwenty903@gmail.com"
+          cat .github/v018/chunk_* | tr -d '\n' | base64 -d | xz -d > /tmp/v018.patch
+          actual=$(sha256sum /tmp/v018.patch | awk '{print $1}')
+          echo "patch sha256: $actual"
+          if [ "$actual" != "79e0b9bbe4d47c125f8a6265047b79b918b0aacfa29a947df0abd183628460ff" ]; then
+            for f in .github/v018/chunk_*; do echo "$f $(sha256sum "$f" | awk '{print $1}')"; done
+            exit 1
+          fi
+          git am /tmp/v018.patch
+          git rm -r .github/v018 .github/workflows/sync-v018.yml
+          git commit -m "chore: sync v0.1.8 patch onto branch"
+          git push origin HEAD:fix/v0.1.8
