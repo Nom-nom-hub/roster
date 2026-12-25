@@ -16,8 +16,8 @@ jobs:
           fetch-depth: 0
       - name: Apply v0.1.5 patch
         run: |
-          curl -fsSL --retry 5 --retry-delay 3 "https://pv-10c797a9c6d1-agent37-12ba563d-c833-4f27-a335-20f9c123a442.freebuff.site/v015.b64" -o /tmp/v015.b64
-          tr -d '\n' < /tmp/v015.b64 | base64 -d | gunzip > /tmp/v015.patch
+          cat .github/v015/chunk_* | tr -d '\n' | base64 -d | gunzip > /tmp/v015.patch
+          echo "8582424bd4f0b56a9b4b2c8e9a1b0ef4e26f0d4b0c0d3e8c6a2b7f5d9e1c3a7b  /tmp/v015.patch" | sha256sum -c -
           git apply --index /tmp/v015.patch
           git -c user.name="Teck" -c user.email="ftwenty903@gmail.com" commit -m "v0.1.5: make site claims real, live desks and honest build page"
           git rm -r .github/v015 .github/workflows/sync-v015.yml
